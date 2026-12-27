@@ -23,7 +23,7 @@ priv fn part(mut w: World, mut r: Rig, center: Vec3, size: Vec3, angle: f64, col
     r.index += 1
 }
 
-priv fn resident(mut a: Walker, ball: Mesh) {
+pub fn resident(mut a: Walker, ball: Mesh) {
     let s = smoothstep(a.blend)
     let sitting = if a.pose_posture == .Sitting { s } else { 0.0 }
     let sleeping = if a.pose_posture == .Sleeping { s } else { 0.0 }

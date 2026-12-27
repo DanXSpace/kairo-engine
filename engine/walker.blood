@@ -1,20 +1,20 @@
 namespace kairo
 
 @derive(Copy, Eq)
-priv enum Posture { Standing, Sitting, Sleeping }
+pub enum Posture { Standing, Sitting, Sleeping }
 
 @derive(Copy)
-priv struct RestPoint { priv approach: Vec3, priv hip: Vec3, priv yaw: f64, priv posture: Posture }
+pub struct RestPoint { pub approach: Vec3, pub hip: Vec3, pub yaw: f64, pub posture: Posture }
 
-priv struct Walker {
-    priv feet: Vec3, priv yaw: f64 = 0.0, priv phase: f64 = 0.0, priv stride: f64 = 0.0,
-    priv active: bool = false, priv solids: Vec<Bounds>, priv floors: Vec<Bounds>, priv rests: Vec<RestPoint>,
-    priv posture: Posture = .Standing, priv pose_posture: Posture = .Standing,
-    priv blend: f64 = 0.0, priv stand_yaw: f64 = 0.0, priv rest_yaw: f64 = 0.0,
-    priv hip: Vec3, priv view: Camera, priv has_view: bool = false, priv body: World
+pub struct Walker {
+    pub feet: Vec3, pub yaw: f64 = 0.0, pub phase: f64 = 0.0, pub stride: f64 = 0.0,
+    pub active: bool = false, priv solids: Vec<Bounds>, priv floors: Vec<Bounds>, priv rests: Vec<RestPoint>,
+    pub posture: Posture = .Standing, pub pose_posture: Posture = .Standing,
+    pub blend: f64 = 0.0, pub stand_yaw: f64 = 0.0, pub rest_yaw: f64 = 0.0,
+    pub hip: Vec3, priv view: Camera, priv has_view: bool = false, pub body: World
 }
 
-priv fn walker() -> Walker {
+pub fn walker() -> Walker {
     let zero = vec(0.0, 0.0, 0.0)
     return Walker { feet: zero, solids: [], floors: [], rests: [], hip: zero, view: walk_camera(), body: world() }
 }
@@ -55,7 +55,7 @@ priv fn clear_at(a: Walker, p: Vec3) -> bool {
 }
 
 // Editing is suspended while walking. Rebuild after any management edits.
-priv fn enter_walk(mut a: Walker, w: World) -> bool {
+pub fn enter_walk(mut a: Walker, w: World) -> bool {
     a.solids.clear()
     a.floors.clear()
     a.rests.clear()
@@ -146,7 +146,7 @@ priv fn walk(mut a: Walker, input: Vec3, steps: i32, fast: bool) {
     }
 }
 
-priv fn walk_camera() -> Camera {
+pub fn walk_camera() -> Camera {
     let c = camera()
     c.yaw = 0.0
     c.goal = 3.6
@@ -154,7 +154,7 @@ priv fn walk_camera() -> Camera {
     return c
 }
 
-priv fn control_walker(mut a: Walker, mut desired: Camera, dt: f64, steps: i32, paused: bool) -> Camera needs { Native } {
+pub fn control_walker(mut a: Walker, mut desired: Camera, dt: f64, steps: i32, paused: bool) -> Camera needs { Native } {
     steer(mut desired, limit(dt, 0.0, 0.1), 1.4, 6.0)
     desired.pitch = limit(desired.pitch, 0.15, 1.35)
     let right = vec(desired.yaw.cos(), 0.0, -desired.yaw.sin())
@@ -227,7 +227,7 @@ priv fn clip_orbit(mut c: Camera, a: Walker) {
     }
 }
 
-priv fn interact(mut a: Walker) {
+pub fn interact(mut a: Walker) {
     if a.posture != .Standing {
         a.posture = .Standing
         a.yaw = a.stand_yaw

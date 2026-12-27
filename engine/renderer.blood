@@ -3,14 +3,14 @@ namespace kairo
 @derive(Copy)
 pub struct FrameStats { pub draws: i32, pub triangles: i32 }
 
-priv fn column(mut buffer: Vec<f64>, v: Vec4) {
+pub fn column(mut buffer: Vec<f64>, v: Vec4) {
     buffer.push(v.x)
     buffer.push(v.y)
     buffer.push(v.z)
     buffer.push(v.w)
 }
 
-priv fn submit_matrix(slot: i32, m: Mat4, mut buffer: Vec<f64>) needs { Native } {
+pub fn submit_matrix(slot: i32, m: Mat4, mut buffer: Vec<f64>) needs { Native } {
     buffer.clear()
     column(mut buffer, m.a)
     column(mut buffer, m.b)
@@ -38,7 +38,7 @@ pub fn render(w: World, vp: Mat4, time: f64, mut scratch: Vec<f64>, normals: boo
     return draw_objects(w, time, mut scratch, normals, selection, mut stats)
 }
 
-priv fn draw_objects(w: World, time: f64, mut scratch: Vec<f64>, normals: bool, selection: Entity, mut stats: FrameStats) -> bool needs { Native } {
+pub fn draw_objects(w: World, time: f64, mut scratch: Vec<f64>, normals: bool, selection: Entity, mut stats: FrameStats) -> bool needs { Native } {
     let i: u64 = 0
     while i < w.slots.len() {
         if visible(w, i) {

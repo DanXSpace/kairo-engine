@@ -160,7 +160,7 @@ priv fn dining(mut w: World, kit: Kit) {
     panel(mut w, center.x, 2.49, center.z, 0.025, 0.44, 0.025, 0x29271e, 8)
 }
 
-priv fn apartment(mut w: World, mut g: Geometry) -> Camera {
+pub fn apartment(mut w: World, mut g: Geometry) -> Camera {
     let kit = Kit { ball: sphere(mut g, 20, 12), drum: cylinder(mut g, 24) }
     w.half_width = 5.8
     w.half_depth = 3.6
