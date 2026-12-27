@@ -106,6 +106,29 @@ priv fn walk(mut a: Walker, input: Vec3, steps: i32, fast: bool) {
     }
 }
 
+priv fn walk_camera() -> Camera {
+    let c = camera()
+    c.yaw = 0.0
+    c.goal = 3.6
+    c.radius = c.goal
+    return c
+}
+
+priv fn control_walker(mut a: Walker, mut desired: Camera, dt: f64, steps: i32, paused: bool) -> Camera needs { Native } {
+    steer(mut desired, limit(dt, 0.0, 0.1), 1.4, 6.0)
+    desired.pitch = limit(desired.pitch, 0.15, 1.35)
+    let right = vec(desired.yaw.cos(), 0.0, -desired.yaw.sin())
+    let front = cross(vec(0.0, 1.0, 0.0), right)
+    let input = add(scale(right, key_pair(4, 3)), scale(front, key_pair(1, 2)))
+    if Native.key(57) != 0 && !paused {
+        interact(mut a)
+    }
+    walk(mut a, input, steps, Native.key(11) != 0)
+    let view_camera = desired
+    follow(mut view_camera, a)
+    return view_camera
+}
+
 // Clip the rendered camera only. The caller retains the requested orbit.
 priv fn follow(mut c: Camera, a: Walker) {
     c.focus = add(a.feet, vec(0.0, 1.1, 0.0))

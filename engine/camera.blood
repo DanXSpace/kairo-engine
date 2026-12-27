@@ -41,7 +41,7 @@ pub fn move_camera(mut c: Camera, initial: Camera, seconds: f64) needs { Native 
         c.ortho = !c.ortho
     }
     let origin = eye(c)
-    steer(mut c, dt)
+    steer(mut c, dt, 1.2, 65.0)
     let up = vec(0.0, 1.0, 0.0)
     let right = unit(cross(up, backward(c)))
     let forward = cross(up, right)
@@ -58,11 +58,11 @@ pub fn move_camera(mut c: Camera, initial: Camera, seconds: f64) needs { Native 
     c.focus = add(c.focus, scale(unit(velocity), speed * dt))
 }
 
-priv fn steer(mut c: Camera, dt: f64) needs { Native } {
+priv fn steer(mut c: Camera, dt: f64, minimum: f64, maximum: f64) needs { Native } {
     c.yaw += key_pair(8, 7) * dt * 1.6 - Native.axis(4) * 0.005
     c.pitch = limit(c.pitch + key_pair(10, 9) * dt * 1.4 + Native.axis(5) * 0.005, -1.5, 1.5)
     let zoom = -Native.axis(6) * 0.12
-    c.goal = limit(c.goal * zoom.exp(), 1.2, 65.0)
+    c.goal = limit(c.goal * zoom.exp(), minimum, maximum)
     let lag = -12.0 * dt
     c.radius += (c.goal - c.radius) * (1.0 - lag.exp())
 }

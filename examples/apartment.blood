@@ -145,21 +145,22 @@ priv fn legs(mut w: World, x: f64, z: f64, sx: f64, sz: f64, h: f64, color: u32)
 }
 
 priv fn dining(mut w: World, kit: Kit) {
+    let center = vec(-0.25, 0.0, -1.80)
     let start = w.slots.len()
-    panel(mut w, -0.25, 0.76, -1.80, 1.94, 0.095, 0.94, 0xb27c4f, 9)
-    legs(mut w, -0.25, -1.80, 1.68, 0.73, 0.72, 0x644431)
+    panel(mut w, center.x, 0.76, center.z, 1.94, 0.095, 0.94, 0xb27c4f, 9)
+    legs(mut w, center.x, center.z, 1.68, 0.73, 0.72, 0x644431)
     for i in 0..4 {
-        let x = -0.76 + (i%2).to_f64()*1.02
+        let x = center.x - 0.51 + (i%2).to_f64()*1.02
         let side = (i/2).to_f64()*2.0 - 1.0
-        let z = -1.80 + side*0.74
+        let z = center.z + side*0.74
         legs(mut w, x, z, 0.38, 0.38, 0.43, 0x765135)
         panel(mut w, x, 0.47, z, 0.51, 0.09, 0.51, 0x64847a, 8)
         panel(mut w, x, 0.73, z+side*0.23, 0.51, 0.49, 0.064, 0x895d3b, 9)
-        piece(mut w, kit.drum, transform(vec(x, 0.82, -1.80 + side*0.23), vec(0.31, 0.025, 0.31), 0.0), 0xf6f1e3, 8)
+        piece(mut w, kit.drum, transform(vec(x, 0.82, center.z + side*0.23), vec(0.31, 0.025, 0.31), 0.0), 0xf6f1e3, 8)
     }
     bundle_parts(mut w, start)
-    piece(mut w, kit.ball, transform(vec(-0.25, 2.12, -1.80), vec(0.75, 0.46, 0.75), 0.0), 0xffda8c, 14)
-    panel(mut w, -0.25, 2.49, -1.80, 0.025, 0.44, 0.025, 0x29271e, 8)
+    piece(mut w, kit.ball, transform(vec(center.x, 2.12, center.z), vec(0.75, 0.46, 0.75), 0.0), 0xffda8c, 14)
+    panel(mut w, center.x, 2.49, center.z, 0.025, 0.44, 0.025, 0x29271e, 8)
 }
 
 priv fn apartment(mut w: World, mut g: Geometry) -> Camera {
