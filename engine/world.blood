@@ -1,0 +1,126 @@
+namespace kairo
+
+@derive(Copy)
+pub enum Shape { Box, Sphere, Cylinder, Ground }
+@derive(Copy)
+pub struct Mesh { pub first: u32, pub count: u32, pub shape: Shape = .Box }
+@derive(Copy)
+pub struct Material { pub color: Vec3, pub mode: i32, pub power: f64 = 0.0 }
+@derive(Copy)
+pub struct MeshRenderer { pub mesh: Mesh, pub material: Material, pub spin: f64, pub placed: bool = false }
+@derive(Copy)
+pub struct Entity { pub index: u64, pub generation: u64 }
+@derive(Copy)
+priv struct Slot { priv generation: u64, priv alive: bool, priv next: u64, priv wall: i32 = 0, priv hidden: bool = false, priv fixed: bool = false, priv group: u64 = 0 }
+
+// The free-list stores index + 1 so that zero always means empty.
+pub struct World { priv slots: Vec<Slot>, priv poses: Vec<Transform>, priv velocity: Vec<Vec3>, priv visuals: Vec<MeshRenderer>, priv free_head: u64, pub active: i32, pub half_width: f64 = 75.0, pub half_depth: f64 = 75.0 }
+
+pub fn world() -> World {
+    let slots: Vec<Slot> = []
+    let poses: Vec<Transform> = []
+    let velocity: Vec<Vec3> = []
+    let visuals: Vec<MeshRenderer> = []
+    return World { slots: slots, poses: poses, velocity: velocity, visuals: visuals, free_head: 0, active: 0 }
+}
+
+pub fn valid(w: World, id: Entity) -> bool {
+    return id.index < w.slots.len() && w.slots[id.index].alive && w.slots[id.index].generation == id.generation
+}
+
+pub fn spawn(mut w: World, pose: Transform, velocity: Vec3) -> Entity {
+    let none = Mesh { first: 0, count: 0 }
+    let blank = Material { color: vec(0.0, 0.0, 0.0), mode: 0 }
+    let hidden = MeshRenderer { mesh: none, material: blank, spin: 0.0 }
+    let i = w.slots.len()
+    if w.free_head == 0 {
+        w.slots.push(Slot { generation: 1, alive: true, next: 0 })
+        w.poses.push(pose.clone())
+        w.velocity.push(velocity)
+        w.visuals.push(hidden)
+    } else {
+        i = w.free_head - 1
+        w.free_head = w.slots[i].next
+        let generation = w.slots[i].generation
+        w.slots[i] = Slot { generation, alive: true, next: 0 }
+        w.poses[i] = pose.clone()
+        w.velocity[i] = velocity
+        w.visuals[i] = hidden
+    }
+    w.active += 1
+    return Entity { index: i, generation: w.slots[i].generation }
+}
+
+pub fn destroy(mut w: World, id: Entity) -> bool {
+    if !valid(w, id) {
+        return false
+    }
+    w.slots[id.index].alive = false
+    w.slots[id.index].generation += 1
+    w.slots[id.index].next = w.free_head
+    w.free_head = id.index + 1
+    w.active -= 1
+    return true
+}
+
+pub fn attach(mut w: World, id: Entity, renderer: MeshRenderer) -> bool {
+    if !valid(w, id) {
+        return false
+    }
+    w.visuals[id.index] = renderer
+    return true
+}
+
+pub fn visible(w: World, i: u64) -> bool {
+    return i < w.slots.len() && w.slots[i].alive && !w.slots[i].hidden && w.visuals[i].mesh.count > 0
+}
+
+pub fn simulate(mut w: World, steps: i32) {
+    let step: i32 = 0
+    while step < steps {
+        let i: u64 = 0
+        while i < w.slots.len() {
+            if w.slots[i].alive {
+                let delta = scale(w.velocity[i], 1.0 / 60.0)
+                let pos = add(w.poses[i].position, delta)
+                w.poses[i].position = pos
+            }
+            i += 1
+        }
+        step += 1
+    }
+}
+
+priv fn pose_at(w: World, i: u64, time: f64) -> Transform {
+    let t = w.poses[i].clone()
+    let spin = w.visuals[i].spin
+    if spin != 0.0 {
+        let tick = time * 60.0
+        let start = tick.floor()
+        let up = vec(0.0, 1.0, 0.0)
+        let a = axis_angle(up, start * spin / 60.0)
+        let b = axis_angle(up, (start + 1.0) * spin / 60.0)
+        t.rotation = nlerp(a, b, tick - start)
+    }
+    return t
+}
+
+// Wall numbers are outward-facing normals along +X, -X, +Z and -Z.
+pub fn cutaway(mut w: World, direction: Vec3) {
+    for i in 0..w.slots.len() {
+        let side = w.slots[i].wall
+        if side != 0 {
+            let x = (side == 1 && direction.x > 0.0) || (side == 2 && direction.x <= 0.0)
+            let z = (side == 3 && direction.z > 0.0) || (side == 4 && direction.z <= 0.0)
+            w.slots[i].hidden = x || z
+        }
+    }
+}
+
+pub fn selected(w: World, id: Entity, i: u64) -> bool {
+    if !valid(w, id) || i >= w.slots.len() {
+        return false
+    }
+    let group = w.slots[id.index].group
+    return id.index == i || (group != 0 && w.slots[i].group == group)
+}

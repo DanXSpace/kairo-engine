@@ -1,0 +1,21 @@
+namespace kairo
+
+// 44 columns by 25 rows. Four interleaved columns rotate, forty stay still.
+// No shared draw or instancing, so this measures the ordinary submission path.
+priv fn benchmark_grid(mut w: World) -> Camera {
+    for row in 0..25 {
+        for col in 0..44 {
+            let x = col.to_f64() - 21.5
+            let z = row.to_f64() - 12.0
+            let p = vec(x, 0.0, z)
+            if col % 11 == 5 {
+                block(mut w, p, vec(0.71, 0.44, 0.39), vec(1.0, 0.43, 0.16), 1.1)
+            } else {
+                let t = (x + 21.5) / 43.0
+                let tint = lerp(vec(0.05, 0.23, 0.46), vec(0.03, 0.72, 0.62), t)
+                block(mut w, p, vec(0.68, 0.44, 0.68), tint, 0.0)
+            }
+        }
+    }
+    return Camera { focus: vec(0.0, 0.0, 0.0), yaw: 0.0, pitch: 1.48, radius: 33.0, goal: 33.0, orbit: true, ortho: true }
+}

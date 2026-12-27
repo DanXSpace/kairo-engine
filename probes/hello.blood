@@ -1,0 +1,7 @@
+namespace kairo.probe
+
+pub fn main() -> u8 {
+    let result: u64 = 6 * 7
+    assert result == 42
+    return 0
+}

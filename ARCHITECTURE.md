@@ -1,0 +1,38 @@
+# Kairo architecture
+
+One package and namespace keep the initial Blood surface small. The source files separate responsibilities. External package reuse still needs a library split and official package tests.
+
+| Owner | Responsibility |
+|---|---|
+| examples/ | Configuration, procedural layouts, material palette and grid benchmark |
+| engine/core.blood and clock.blood | Context lifetime, polling, simulation, presentation, capture and status reporting |
+| engine/math.blood and camera.blood | Numeric value types, transforms, camera state and projection |
+| engine/world.blood, collision.blood, placement.blood | Generational slots, component columns, integration, intersections, picking and furniture groups |
+| engine/geometry.blood, contact.blood, renderer.blood | Mesh generation, indexed ranges, floor texture, materials and draw submission |
+| engine/platform.blood | Explicit Native service with scalar values and borrowed slices |
+| native/platform.c and gles.c | Single X11/EGL context, events, monotonic timestamps, shader compilation, GPU object operations and framebuffer readback |
+| shaders/ | GLSL ES 3.00 forward pass |
+
+## Frame contract
+
+Initialize once. Upload the combined vertex and index arrays and contact map. Each frame polls input, updates the clock, runs fixed steps, moves the camera, resolves clicks, submits visible objects, optionally captures and swaps. Release GL resources before destroying the context. No worker threads or GPU pointer retention. Uniform staging reuses a vector after initial growth.
+
+The monotonic clock drives interactive elapsed time. Clamp real delta to 250 ms and rate to 0–4. Integrate at 60 Hz, capped at eight steps per frame. Drop remaining whole ticks after stalls. Rotation samples ticks plus fractional remainder. Position integration uses completed ticks. Pausing freezes the timeline and allows one step per press. The camera follows frame time independently. Fixed capture uses a synthetic frame interval. The simulation is tested for equivalent step grouping within one build only.
+
+## Space and math
+
+Right-handed, +Y up, local forward −Z, one unit per metre, angles in radians. Column-major matrices multiply column vectors. Model = translation × rotation × scale. Clip = projection × view × model × position. OpenGL NDC depth ranges from −1 to +1. CCW fronts and less-than depth testing. The viewport origin is bottom left, X11 pointer coordinates and saved images use top left.
+
+Vec3 has arithmetic, dot, cross, normalization and interpolation. Vec2, Vec4 and Mat3 are mainly data types. Mat4 supports multiplication, inverse, perspective, orthographic and view transforms. Tiny determinants fail inversion. Zero normalization returns zero. Camera construction requires distinct eye and target and nonparallel up. Quaternion rotation assumes unit inputs. Interpolation uses normalized short-arc linear interpolation.
+
+## Entity storage
+
+Use generation and index pairs. Each slot indexes parallel arrays for transform, velocity and optional visual data. A zero index count hides an entity. Free slots are reused in LIFO order. Destruction advances the generation. Simulation visits live slots in ascending order even without a visible mesh. Draws and picks use the same sampled orientation. Picking transforms a normalized screen ray into local space, preserving the ray parameter for nearest-hit comparisons. Box, sphere and finite cylinder shapes have separate intersection routines.
+
+Static interior parts can be fixed or assembled into numbered furniture groups. A placement edit snaps the clicked part to the ground grid, validates every translated part against room limits and other bounds, then applies the delta atomically. Cutaways hide side-tagged pieces without deleting entities or changing placement constraints. The initial implementation uses local group numbers assigned at construction. These are transient and separate from persistent game identity.
+
+This choice favors predictable iteration and cheap creation for a small fixed set of common components. Sparse sets could reduce storage for rare components. Archetypes could accelerate frequent multi-component queries at the cost of moving entities on edits. Neither alternative has been benchmarked. Measure occupancy and query costs before changing storage. Current scans include holes.
+
+## Boundaries
+
+The native bridge is single-context and main-thread only. The renderer uses ordinary uniforms, an interleaved static vertex buffer, a 32-bit index buffer, a VAO and one R8 texture. The sandbox shader has a directional light, ambient and a point source. Interior materials use up to eight visible warm lights packed from Blood. The 256×256 contact map darkens grounded footprints. Group placement triggers a fresh bake and texture update. There is no dynamic shadow pass. See [ADR 001](GRAPHICS_BACKEND.md).

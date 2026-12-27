@@ -1,0 +1,52 @@
+namespace kairo
+
+priv fn block(mut items: World, p: Vec3, size: Vec3, color: Vec3, spin: f64) {
+    let cube_mesh = Mesh { first: 3, count: 36 }
+    let matte = Material { color: color, mode: 1 }
+    let id = spawn(mut items, transform(p, size, 0.0), vec(0.0, 0.0, 0.0))
+    let ok = attach(mut items, id, MeshRenderer { mesh: cube_mesh, material: matte, spin: spin })
+    assert ok
+}
+
+priv fn make_scene(mut items: World) {
+    let porcelain = vec(0.95, 0.92, 0.84)
+    let ink = vec(0.105, 0.17, 0.26)
+    let coral = vec(0.99, 0.285, 0.17)
+    let azure = vec(0.065, 0.52, 0.98)
+    let honey = vec(1.0, 0.69, 0.09)
+    block(mut items, vec(0.0, 1.54, 0.0), vec(2.15, 2.15, 2.15), azure, 0.85)
+    block(mut items, vec(0.0, 0.35, 0.0), vec(3.18, 0.2, 3.18), porcelain, 0.0)
+    block(mut items, vec(0.0, 0.23, 0.0), vec(3.08, 0.06, 3.08), honey, 0.0)
+    block(mut items, vec(0.0, 0.1, 0.0), vec(3.24, 0.2, 3.24), ink, 0.0)
+    block(mut items, vec(-3.0, 0.75, 0.25), vec(1.5, 1.5, 1.5), coral, 0.0)
+    block(mut items, vec(-3.0, 1.98, 0.25), vec(0.96, 0.96, 0.96), porcelain, -0.62)
+    block(mut items, vec(2.98, 0.54, -0.45), vec(1.08, 1.08, 1.08), honey, 0.0)
+    block(mut items, vec(2.5, 0.28, 0.88), vec(0.56, 0.56, 0.56), ink, 0.0)
+    block(mut items, vec(-1.4, 0.23, 2.0), vec(0.46, 0.46, 0.46), honey, 0.0)
+    let floor_mesh = Mesh { first: 39, count: 6, shape: .Ground }
+    let tile = Material { color: vec(0.68, 0.76, 0.84), mode: 2 }
+    let floor_pose = transform(vec(0.0, 0.0, 0.0), vec(150.0, 1.0, 150.0), 0.0)
+    let floor_id = spawn(mut items, floor_pose, vec(0.0, 0.0, 0.0))
+    let ok = attach(mut items, floor_id, MeshRenderer { mesh: floor_mesh, material: tile, spin: 0.0 })
+    assert ok
+}
+
+priv fn solid(mut w: World, mesh: Mesh, p: Vec3, size: Vec3, tint: Vec3) {
+    let id = spawn(mut w, transform(p, size, 0.0), vec(0.0, 0.0, 0.0))
+    let material = Material { color: tint, mode: 5 }
+    let attached = attach(mut w, id, MeshRenderer { mesh: mesh, material: material, spin: 0.0 })
+    assert attached
+}
+
+priv fn sandbox(mut w: World, mut g: Geometry) {
+    let ball = sphere(mut g, 48, 24)
+    let drum = cylinder(mut g, 48)
+    let cream = vec(0.95, 0.92, 0.87)
+    let tomato = vec(1.0, 0.29, 0.16)
+    let teal = vec(0.045, 0.68, 0.61)
+    solid(mut w, ball, vec(3.23, 1.66, -0.48), vec(1.16, 1.16, 1.16), tomato)
+    solid(mut w, drum, vec(-2.28, 0.47, 2.0), vec(0.95, 0.94, 0.95), teal)
+    solid(mut w, ball, vec(-2.28, 1.25, 2.0), vec(0.62, 0.62, 0.62), cream)
+    solid(mut w, drum, vec(1.25, 0.15, 2.23), vec(0.94, 0.3, 0.94), cream)
+    solid(mut w, ball, vec(1.25, 0.68, 2.23), vec(0.76, 0.76, 0.76), teal)
+}

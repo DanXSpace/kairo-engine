@@ -1,0 +1,27 @@
+namespace kairo
+
+test "fixed steps accumulate and long stalls are capped" {
+    let c = timeline()
+    assert advance(mut c, 1.0 / 120.0, false) == 0
+    assert advance(mut c, 1.0 / 120.0, false) == 1
+    assert advance(mut c, 30.0, false) == 8
+    assert advance(mut c, 0.0, false) == 0
+    assert c.ticks == 9
+}
+
+test "pause step and time scaling" {
+    let c = timeline()
+    c.paused = true
+    assert advance(mut c, 1.0, false) == 0
+    assert advance(mut c, 1.0, true) == 1
+    c.paused = false
+    c.rate = 2.0
+    assert advance(mut c, 1.0 / 60.0, false) == 2
+    assert c.ticks == 3
+}
+
+test "triangle stream" {
+    let g = geometry()
+    triangle(mut g)
+    assert g.vertices.len() == 27 && g.indices.len() == 3
+}

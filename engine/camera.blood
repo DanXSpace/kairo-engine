@@ -1,0 +1,64 @@
+namespace kairo
+
+@derive(Copy)
+pub struct Camera { pub focus: Vec3, pub yaw: f64, pub pitch: f64, pub radius: f64, pub goal: f64, pub orbit: bool, pub ortho: bool }
+
+pub fn camera() -> Camera {
+    return Camera { focus: vec(0.0, 0.95, 0.0), yaw: 0.54, pitch: 0.46, radius: 10.8, goal: 10.8, orbit: true, ortho: false }
+}
+
+pub fn backward(c: Camera) -> Vec3 {
+    return vec(c.yaw.sin() * c.pitch.cos(), c.pitch.sin(), c.yaw.cos() * c.pitch.cos())
+}
+
+pub fn eye(c: Camera) -> Vec3 {
+    return add(c.focus, scale(backward(c), c.radius))
+}
+
+pub fn camera_matrix(c: Camera, aspect: f64) -> Mat4 {
+    let view_matrix = look_at(eye(c), c.focus, vec(0.0, 1.0, 0.0))
+    if c.ortho {
+        return multiply(orthographic(c.radius * 0.8, aspect, 0.05, 160.0), view_matrix)
+    }
+    return multiply(perspective(0.76, aspect, 0.05, 160.0), view_matrix)
+}
+
+priv fn key_pair(plus: i32, minus: i32) -> f64 needs { Native } {
+    let value = Native.key(plus) - Native.key(minus)
+    return value.to_f64()
+}
+
+pub fn move_camera(mut c: Camera, initial: Camera, seconds: f64) needs { Native } {
+    let dt = limit(seconds, 0.0, 0.1)
+    if Native.key(48) != 0 {
+        c = initial
+        return
+    }
+    if Native.key(49) != 0 {
+        c.orbit = !c.orbit
+    }
+    if Native.key(50) != 0 {
+        c.ortho = !c.ortho
+    }
+    let origin = eye(c)
+    c.yaw += key_pair(8, 7) * dt * 1.6 - Native.axis(4) * 0.005
+    c.pitch = limit(c.pitch + key_pair(10, 9) * dt * 1.4 + Native.axis(5) * 0.005, -1.5, 1.5)
+    let zoom = -Native.axis(6) * 0.12
+    c.goal = limit(c.goal * zoom.exp(), 1.2, 65.0)
+    let lag = -12.0 * dt
+    c.radius += (c.goal - c.radius) * (1.0 - lag.exp())
+    let up = vec(0.0, 1.0, 0.0)
+    let right = unit(cross(up, backward(c)))
+    let forward = cross(up, right)
+    if !c.orbit {
+        forward = scale(backward(c), -1.0)
+        c.focus = add(origin, scale(forward, c.radius))
+    }
+    let velocity = add(scale(right, key_pair(4, 3)), scale(forward, key_pair(1, 2)))
+    velocity = add(velocity, scale(up, key_pair(6, 5)))
+    let speed: f64 = 3.5
+    if Native.key(11) != 0 {
+        speed = 10.0
+    }
+    c.focus = add(c.focus, scale(unit(velocity), speed * dt))
+}

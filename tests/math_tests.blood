@@ -1,0 +1,76 @@
+namespace kairo
+
+priv fn close_enough(a: f64, b: f64) -> bool {
+    let delta = a - b
+    return delta.abs() < 0.0000001
+}
+
+test "right handed basis and zero normalization" {
+    let x = vec(1.0, 0.0, 0.0)
+    let y = vec(0.0, 1.0, 0.0)
+    assert dot(x, y) == 0.0
+    assert cross(x, y).z == 1.0
+    assert magnitude(unit(sub(x, x))) == 0.0
+    assert close_enough(magnitude(unit(vec(3.0, 4.0, 0.0))), 1.0)
+}
+
+test "quaternion short arc and unit rotation" {
+    let y = vec(0.0, 1.0, 0.0)
+    let q = axis_angle(y, 1.5707963267948966)
+    let v = vec(1.0, 0.0, 0.0)
+    assert close_enough(rotate(q, v).z, -1.0)
+    let mid = nlerp(axis_angle(y, 0.0), q, 0.5)
+    assert close_enough(rotate(mid, v).x, 0.707106781)
+    let opposite = Quaternion { v: scale(q.v, -1.0), w: -q.w }
+    assert close_enough(rotate(nlerp(q, opposite, 0.5), v).z, -1.0)
+}
+
+test "projection clip endpoints and view inverse" {
+    let p = perspective(0.9, 1.7, 0.1, 50.0)
+    let n = apply4(p, v4(0.0, 0.0, -0.1, 1.0))
+    let f = apply4(p, v4(0.0, 0.0, -50.0, 1.0))
+    assert close_enough(n.z / n.w, -1.0) && close_enough(f.z / f.w, 1.0)
+    let v = look_at(vec(4.0, 3.0, 8.0), vec(0.0, 1.0, 0.0), vec(0.0, 1.0, 0.0))
+    let vp = multiply(p, v)
+    let inv = v.clone()
+    assert invert(vp, mut inv)
+    let point = v4(-2.0, 3.0, 4.0, 1.0)
+    let result = apply4(inv, apply4(vp, point))
+    assert close_enough(distance(xyz(point), xyz(result)), 0.0)
+    assert close_enough(result.w, 1.0)
+    let broken = v
+    broken.a = v.b
+    assert !invert(broken, mut inv)
+}
+
+test "parent rotation moves translated child" {
+    let size = vec(1.0, 1.0, 1.0)
+    let parent = model_matrix(transform(vec(2.0, 0.0, 0.0), size, 1.5707963267948966))
+    let child = model_matrix(transform(vec(3.0, 0.0, 0.0), size, 0.0))
+    let world = multiply(parent, child)
+    assert close_enough(world.d.x, 2.0) && close_enough(world.d.z, -3.0)
+}
+
+test "orbit camera centers its target in both projections" {
+    let cam = camera()
+    let p = homogeneous(cam.focus, 1.0)
+    let a = apply4(camera_matrix(cam, 1.4), p)
+    assert close_enough(a.x, 0.0) && close_enough(a.y, 0.0) && a.w > 0.0
+    cam.yaw += 1.1
+    cam.ortho = true
+    let b = apply4(camera_matrix(cam, 1.8), p)
+    assert close_enough(b.x, 0.0) && close_enough(b.y, 0.0) && b.w == 1.0
+}
+
+test "mesh atlas indices stay within the vertex stream" {
+    let g = geometry()
+    triangle(mut g)
+    cube(mut g)
+    plane(mut g)
+    assert g.indices.len() == 45 && g.vertices.len() == 279
+    let i: u64 = 0
+    while i < g.indices.len() {
+        assert g.indices[i] < 31
+        i += 1
+    }
+}

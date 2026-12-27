@@ -1,0 +1,25 @@
+# Development log
+
+## 2026-12-27 · Linux proof
+
+* Inspected the tagged upstream release, examples, guide, skill and package sources. Pinned 0.0.25. Shell networking and binary transfer blocked installation. Local subset probe exited zero. Mesa EGL probe returned (255,0,255).
+* Offline debug tests passed for bounded stepping, pause and scaling, triangle geometry. Captured and inspected docs/captures/triangle.png. Native X11 initialization failed cleanly with no display. Xvfb failed to bind sockets.
+* Discarded submission-only timing. With offscreen glFinish, 240 release frames at 960×540 took 0.317 ms/frame on llvmpipe. No hardware or official compiler claim.
+* Added right-handed math, inverse matrices, quaternion interpolation, camera controls, a procedural cube and ground, forward lighting and normal visualization. Nine offline tests and both frame checks passed. Inspected docs/captures/cube.png at tick 90. The floor draws last to expose depth regressions. At 960×540, 600 release frames averaged 0.772 ms on llvmpipe. Live input is still unverified.
+* Began sandbox work with generational slots, transform and velocity arrays, optional visuals, pick rays and box selection. Thirteen offline tests passed in debug and release. A release run of 10,000 non-rendered entities for 600 fixed ticks measured 0.0469 ms/update. This is a position integration test only.
+* Added the sandbox, indexed spheres and cylinders, an R8 contact texture, highlight and surface-normal modes. Inspection exposed a square patch beneath each cylinder. Adjusted the bake for circular footprints and inspected again. Saved four PNGs under docs/captures. The application loop now lives in engine/core.blood.
+* Fourteen tests passed in both offline configurations. Frame checks and lifecycle checks passed in debug. Measured 600 frames per release workload, including the 1080p sandbox. See PERFORMANCE.md.
+* Release smoke and lifecycle checks passed. The release PNGs matched all four debug PNGs byte for byte on this host. Added the architecture, operating guide, roadmap, performance record and issue reproductions. No remote configured.
+
+## 2026-12-27 · Official compiler and GPU
+
+* With network and device access restored, verified the pinned release digest, installed Blood and Clang locally and moved symlink-bearing dependencies outside the package. Used a Clang wrapper to resolve isolated include and library directories.
+* Official Blood ran the hello probe and all 14 existing tests, including native release and VM runs. Both Mesa and the RTX 3070 Ti ran the engine. The Mesa tick-90 sandbox matched the earlier baseline exactly. The hardware run passed all four framebuffer checks and lifecycle tests. Removed the temporary translator. Lint flagged six APIs only used from tests and three large Copy records for follow-up.
+* Added opt-in X11 readback presentation for the case where Xvfb and the GPU are separate. The regular path still swaps directly. XTest exercised window map, portrait and landscape resizing, Escape shutdown in all three examples plus pause, step, selection, normals, projection, right drag, wheel and free movement in the sandbox. Passed with direct Xvfb Mesa and readback on NVIDIA in debug, and NVIDIA release. Inspected the actual X11 image in docs/captures/window.png.
+* Blood check, lint (zero findings), probe, 17 debug and release tests and the renderer passed. Added analytic sphere and cylinder picking, tick interpolation, explicit clones for larger numeric records, and snap-to-ground copy placement with bounds checks. Tested B and Delete via X11 input. Copies share GPU mesh ranges.
+* Built demo 3, a procedural four-room apartment with timber flooring, city window shaders, local light sources, grouped furniture and camera-dependent cutaways. First reverse capture exposed wall cabinets after the wall vanished. Assigned them to the same cutaway side and inspected again. XTest moved the coffee table with its cup and books, then turned the camera around. At the default angle the apartment submitted 302 draws and 30,548 triangles across 316 active entities. The official suite passed 19 tests and five framebuffer checks.
+* Added the 44 × 25 draw-call benchmark. Checked projected centers in Blood and 1,100 individual colors in the captured frame. Official debug, release and VM suites each passed 20 tests, with zero lint findings. Ran the 600-tick workloads recorded in PERFORMANCE.md.
+
+## 2026-12-27 · Public preview
+
+* Prepared a source snapshot with clone and build instructions, a contributor guide, bug report and pull request templates. The license decision remains open.

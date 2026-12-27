@@ -1,0 +1,38 @@
+namespace kairo
+
+test "opposite camera directions reverse cutaways without destroying entities" {
+    let w = world()
+    let g = geometry()
+    let cam = apartment(mut w, mut g)
+    let active = w.active
+    cutaway(mut w, backward(cam))
+    for i in 0..w.slots.len() {
+        let wall = w.slots[i].wall
+        assert visible(w, i) == (wall != 1 && wall != 3)
+    }
+    cutaway(mut w, scale(backward(cam), -1.0))
+    for j in 0..w.slots.len() {
+        let side = w.slots[j].wall
+        assert visible(w, j) == (side != 2 && side != 4)
+    }
+    assert active == w.active
+}
+
+test "group relocation rejects overlaps before changing any part" {
+    let w = world()
+    let size = vec(1.0, 1.0, 1.0)
+    block(mut w, vec(0.0, 0.5, 0.0), size, size, 0.0)
+    block(mut w, vec(1.0, 0.5, 0.0), size, size, 0.0)
+    bundle_parts(mut w, 0)
+    block(mut w, vec(4.0, 0.5, 0.0), size, size, 0.0)
+    let ray = Ray { origin: vec(0.0, 4.0, 0.0), direction: vec(0.0, -1.0, 0.0) }
+    let id = pick(w, ray, 0.0)
+    assert selected(w, id, 1) && !selected(w, id, 2)
+    ray.origin.x = 2.5
+    assert !relocate(mut w, id, ray)
+    assert w.poses[0].position.x == 0.0 && w.poses[1].position.x == 1.0
+    ray.origin.x = -3.12
+    assert relocate(mut w, id, ray)
+    assert w.poses[0].position.x == -3.0 && w.poses[1].position.x == -2.0
+    assert w.poses[2].position.x == 4.0
+}

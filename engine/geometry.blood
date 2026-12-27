@@ -1,0 +1,141 @@
+namespace kairo
+
+pub struct Geometry { pub vertices: Vec<f64>, pub indices: Vec<u32> }
+
+pub fn geometry() -> Geometry {
+    let v: Vec<f64> = []
+    let i: Vec<u32> = []
+    return Geometry { vertices: v, indices: i }
+}
+
+priv fn vertex(mut g: Geometry, x: f64, y: f64, z: f64, nx: f64, ny: f64, nz: f64, r: f64, green: f64, b: f64) {
+    g.vertices.push(x)
+    g.vertices.push(y)
+    g.vertices.push(z)
+    g.vertices.push(nx)
+    g.vertices.push(ny)
+    g.vertices.push(nz)
+    g.vertices.push(r)
+    g.vertices.push(green)
+    g.vertices.push(b)
+}
+
+pub fn triangle(mut g: Geometry) {
+    vertex(mut g, -0.4, -0.62, 0.0, 0.0, 0.0, 1.0, 0.24, 0.32, 1.0)
+    vertex(mut g, 0.4, -0.62, 0.0, 0.0, 0.0, 1.0, 0.06, 1.0, 0.83)
+    vertex(mut g, 0.0, 0.65, 0.0, 0.0, 0.0, 1.0, 1.0, 0.24, 0.34)
+    g.indices.push(0)
+    g.indices.push(1)
+    g.indices.push(2)
+}
+
+priv fn corner(mut g: Geometry, p: Vec3, n: Vec3) {
+    vertex(mut g, p.x, p.y, p.z, n.x, n.y, n.z, 1.0, 1.0, 1.0)
+}
+
+priv fn quad_indices(mut g: Geometry, i: u32) {
+    g.indices.push(i)
+    g.indices.push(i + 1)
+    g.indices.push(i + 2)
+    g.indices.push(i)
+    g.indices.push(i + 2)
+    g.indices.push(i + 3)
+}
+
+pub fn quad(mut g: Geometry, center: Vec3, u: Vec3, v: Vec3) {
+    let n = unit(cross(u, v))
+    let count = g.vertices.len() / 9
+    let p = sub(center, scale(add(u, v), 0.5))
+    corner(mut g, p, n)
+    corner(mut g, add(p, u), n)
+    corner(mut g, add(add(p, u), v), n)
+    corner(mut g, add(p, v), n)
+    quad_indices(mut g, count.to_u32())
+}
+
+pub fn cube(mut g: Geometry) {
+    let x = vec(1.0, 0.0, 0.0)
+    let y = vec(0.0, 1.0, 0.0)
+    let z = vec(0.0, 0.0, 1.0)
+    quad(mut g, scale(z, 0.5), x, y)
+    quad(mut g, scale(z, -0.5), y, x)
+    quad(mut g, scale(x, 0.5), y, z)
+    quad(mut g, scale(x, -0.5), z, y)
+    quad(mut g, scale(y, 0.5), z, x)
+    quad(mut g, scale(y, -0.5), x, z)
+}
+
+pub fn plane(mut g: Geometry) {
+    quad(mut g, vec(0.0, 0.0, 0.0), vec(0.0, 0.0, 1.0), vec(1.0, 0.0, 0.0))
+}
+
+priv fn radial(i: u32, segments: u32) -> Vec3 {
+    let angle = 6.283185307179586 * i.to_f64() / segments.to_f64()
+    return vec(angle.cos(), 0.0, angle.sin())
+}
+
+priv fn cap(mut g: Geometry, a: Vec3, b: Vec3, n: Vec3) {
+    let base = g.vertices.len() / 9
+    let i = base.to_u32()
+    corner(mut g, scale(n, 0.5), n)
+    corner(mut g, scale(add(n, a), 0.5), n)
+    corner(mut g, scale(add(n, b), 0.5), n)
+    g.indices.push(i)
+    g.indices.push(i + 1)
+    g.indices.push(i + 2)
+}
+
+pub fn cylinder(mut g: Geometry, segments: u32) -> Mesh {
+    assert segments >= 3 && segments <= 512
+    let first = g.indices.len()
+    let up = vec(0.0, 1.0, 0.0)
+    let i: u32 = 0
+    while i < segments {
+        let a = radial(i, segments)
+        let b = radial(i + 1, segments)
+        let base = g.vertices.len() / 9
+        corner(mut g, scale(sub(a, up), 0.5), a)
+        corner(mut g, scale(add(a, up), 0.5), a)
+        corner(mut g, scale(add(b, up), 0.5), b)
+        corner(mut g, scale(sub(b, up), 0.5), b)
+        quad_indices(mut g, base.to_u32())
+        cap(mut g, b, a, up)
+        cap(mut g, a, b, scale(up, -1.0))
+        i += 1
+    }
+    return Mesh { first: first.to_u32(), count: segments * 12, shape: .Cylinder }
+}
+
+pub fn sphere(mut g: Geometry, segments: u32, rings: u32) -> Mesh {
+    assert segments >= 3 && rings >= 2 && segments <= 256 && rings <= 128
+    let first = g.indices.len()
+    let base = g.vertices.len() / 9
+    let j: u32 = 0
+    while j <= rings {
+        let latitude = 3.141592653589793 * (j.to_f64() / rings.to_f64() - 0.5)
+        let i: u32 = 0
+        while i < segments {
+            let n = scale(radial(i, segments), latitude.cos())
+            n.y = latitude.sin()
+            corner(mut g, scale(n, 0.5), n)
+            if j < rings {
+                let a = base.to_u32() + j * segments + i
+                let b = base.to_u32() + j * segments + (i + 1) % segments
+                if j + 1 < rings {
+                    g.indices.push(a)
+                    g.indices.push(a + segments)
+                    g.indices.push(b + segments)
+                }
+                if j > 0 {
+                    g.indices.push(a)
+                    g.indices.push(b + segments)
+                    g.indices.push(b)
+                }
+            }
+            i += 1
+        }
+        j += 1
+    }
+    let count = g.indices.len() - first
+    return Mesh { first: first.to_u32(), count: count.to_u32(), shape: .Sphere }
+}

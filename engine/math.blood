@@ -1,0 +1,179 @@
+namespace kairo
+
+@derive(Copy)
+pub struct Vec2 { pub x: f64, pub y: f64 }
+@derive(Copy)
+pub struct Vec3 { pub x: f64, pub y: f64, pub z: f64 }
+@derive(Copy)
+pub struct Vec4 { pub x: f64, pub y: f64, pub z: f64, pub w: f64 }
+pub struct Mat3 { pub a: Vec3, pub b: Vec3, pub c: Vec3 }
+pub struct Mat4 { pub a: Vec4, pub b: Vec4, pub c: Vec4, pub d: Vec4 }
+@derive(Copy)
+pub struct Quaternion { pub v: Vec3, pub w: f64 }
+pub struct Transform { pub position: Vec3, pub rotation: Quaternion, pub size: Vec3 }
+
+pub fn vec(x: f64, y: f64, z: f64) -> Vec3 {
+    return Vec3 { x: x, y: y, z: z }
+}
+
+pub fn add(a: Vec3, b: Vec3) -> Vec3 {
+    return vec(a.x + b.x, a.y + b.y, a.z + b.z)
+}
+
+pub fn sub(a: Vec3, b: Vec3) -> Vec3 {
+    return vec(a.x - b.x, a.y - b.y, a.z - b.z)
+}
+
+pub fn scale(a: Vec3, s: f64) -> Vec3 {
+    return vec(a.x * s, a.y * s, a.z * s)
+}
+
+pub fn dot(a: Vec3, b: Vec3) -> f64 {
+    return a.x * b.x + a.y * b.y + a.z * b.z
+}
+
+pub fn cross(a: Vec3, b: Vec3) -> Vec3 {
+    return vec(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+}
+
+pub fn magnitude(v: Vec3) -> f64 {
+    let square = dot(v, v)
+    return square.sqrt()
+}
+
+pub fn distance(a: Vec3, b: Vec3) -> f64 {
+    return magnitude(sub(a, b))
+}
+
+pub fn unit(v: Vec3) -> Vec3 {
+    let length = magnitude(v)
+    if length < 0.000000000001 {
+        return vec(0.0, 0.0, 0.0)
+    }
+    return scale(v, 1.0 / length)
+}
+
+pub fn lerp(a: Vec3, b: Vec3, t: f64) -> Vec3 {
+    return add(a, scale(sub(b, a), t))
+}
+
+pub fn axis_angle(axis: Vec3, radians: f64) -> Quaternion {
+    let half_angle = radians * 0.5
+    let n = unit(axis)
+    if dot(n, n) == 0.0 {
+        return Quaternion { v: n, w: 1.0 }
+    }
+    return Quaternion { v: scale(n, half_angle.sin()), w: half_angle.cos() }
+}
+
+// Normalized linear interpolation on the short arc.
+pub fn nlerp(a: Quaternion, b: Quaternion, t: f64) -> Quaternion {
+    let sign: f64 = 1.0
+    if dot(a.v, b.v) + a.w * b.w < 0.0 {
+        sign = -1.0
+    }
+    let v = lerp(a.v, scale(b.v, sign), t)
+    let w = a.w + (sign * b.w - a.w) * t
+    let length2 = dot(v, v) + w * w
+    assert length2 > 0.0
+    let inv = 1.0 / length2.sqrt()
+    return Quaternion { v: scale(v, inv), w: w * inv }
+}
+
+pub fn rotate(q: Quaternion, p: Vec3) -> Vec3 {
+    let t = scale(cross(q.v, p), 2.0)
+    return add(p, add(scale(t, q.w), cross(q.v, t)))
+}
+
+pub fn v4(x: f64, y: f64, z: f64, w: f64) -> Vec4 {
+    return Vec4 { x: x, y: y, z: z, w: w }
+}
+
+pub fn xyz(v: Vec4) -> Vec3 {
+    return vec(v.x, v.y, v.z)
+}
+
+pub fn homogeneous(v: Vec3, w: f64) -> Vec4 {
+    return v4(v.x, v.y, v.z, w)
+}
+
+pub fn apply4(m: Mat4, p: Vec4) -> Vec4 {
+    let x = m.a.x * p.x + m.b.x * p.y + m.c.x * p.z + m.d.x * p.w
+    let y = m.a.y * p.x + m.b.y * p.y + m.c.y * p.z + m.d.y * p.w
+    let z = m.a.z * p.x + m.b.z * p.y + m.c.z * p.z + m.d.z * p.w
+    let w = m.a.w * p.x + m.b.w * p.y + m.c.w * p.z + m.d.w * p.w
+    return v4(x, y, z, w)
+}
+
+pub fn multiply(m: Mat4, n: Mat4) -> Mat4 {
+    return Mat4 { a: apply4(m, n.a), b: apply4(m, n.b), c: apply4(m, n.c), d: apply4(m, n.d) }
+}
+
+pub fn model_matrix(t: Transform) -> Mat4 {
+    let x = rotate(t.rotation, vec(t.size.x, 0.0, 0.0))
+    let y = rotate(t.rotation, vec(0.0, t.size.y, 0.0))
+    let z = rotate(t.rotation, vec(0.0, 0.0, t.size.z))
+    return Mat4 { a: homogeneous(x, 0.0), b: homogeneous(y, 0.0), c: homogeneous(z, 0.0), d: homogeneous(t.position, 1.0) }
+}
+
+pub fn transform(p: Vec3, size: Vec3, yaw: f64) -> Transform {
+    return Transform { position: p, rotation: axis_angle(vec(0.0, 1.0, 0.0), yaw), size: size }
+}
+
+pub fn look_at(eye: Vec3, target: Vec3, up: Vec3) -> Mat4 {
+    let z = unit(sub(eye, target))
+    let x = unit(cross(up, z))
+    assert dot(x, x) > 0.0
+    let y = cross(z, x)
+    let a = v4(x.x, y.x, z.x, 0.0)
+    let b = v4(x.y, y.y, z.y, 0.0)
+    let c = v4(x.z, y.z, z.z, 0.0)
+    let d = v4(-dot(x, eye), -dot(y, eye), -dot(z, eye), 1.0)
+    return Mat4 { a: a, b: b, c: c, d: d }
+}
+
+pub fn perspective(fov: f64, aspect: f64, near: f64, far: f64) -> Mat4 {
+    assert near > 0.0 && far > near && aspect > 0.0 && fov > 0.0 && fov < 3.141592653589793
+    let angle = fov * 0.5
+    let s = 1.0 / angle.tan()
+    let a = v4(s / aspect, 0.0, 0.0, 0.0)
+    let b = v4(0.0, s, 0.0, 0.0)
+    let c = v4(0.0, 0.0, (near + far) / (near - far), -1.0)
+    let d = v4(0.0, 0.0, 2.0 * far * near / (near - far), 0.0)
+    return Mat4 { a: a, b: b, c: c, d: d }
+}
+
+pub fn orthographic(height: f64, aspect: f64, near: f64, far: f64) -> Mat4 {
+    assert height > 0.0 && aspect > 0.0 && near < far
+    let a = v4(2.0 / (height * aspect), 0.0, 0.0, 0.0)
+    let b = v4(0.0, 2.0 / height, 0.0, 0.0)
+    let c = v4(0.0, 0.0, 2.0 / (near - far), 0.0)
+    let d = v4(0.0, 0.0, (near + far) / (near - far), 1.0)
+    return Mat4 { a: a, b: b, c: c, d: d }
+}
+
+// Invert via the four rows of the adjugate. Leave result unchanged on failure.
+pub fn invert(m: Mat4, mut result: Mat4) -> bool {
+    let a = xyz(m.a)
+    let b = xyz(m.b)
+    let c = xyz(m.c)
+    let d = xyz(m.d)
+    let s = cross(a, b)
+    let t = cross(c, d)
+    let u = sub(scale(a, m.b.w), scale(b, m.a.w))
+    let v = sub(scale(c, m.d.w), scale(d, m.c.w))
+    let det = dot(s, v) + dot(t, u)
+    if det.abs() < 0.000000000001 {
+        return false
+    }
+    let f = 1.0 / det
+    let i = scale(add(cross(b, v), scale(t, m.b.w)), f)
+    let j = scale(sub(cross(v, a), scale(t, m.a.w)), f)
+    let k = scale(add(cross(d, u), scale(s, m.d.w)), f)
+    let l = scale(sub(cross(u, c), scale(s, m.c.w)), f)
+    result.a = v4(i.x, j.x, k.x, l.x)
+    result.b = v4(i.y, j.y, k.y, l.y)
+    result.c = v4(i.z, j.z, k.z, l.z)
+    result.d = v4(-dot(b, t) * f, dot(a, t) * f, -dot(d, s) * f, dot(c, s) * f)
+    return true
+}

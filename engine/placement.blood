@@ -1,0 +1,101 @@
+namespace kairo
+
+// The ground tool supports upright primitives. Reserve the full yaw sweep
+// for a spinning object so it cannot clip an adjacent prop next tick.
+priv fn occupied(pose: Transform, spinning: bool) -> Bounds {
+    let h = scale(pose.size, 0.5)
+    if spinning {
+        let radius = magnitude(vec(h.x, 0.0, h.z))
+        h = vec(radius, h.y, radius)
+    } else {
+        let m = model_matrix(pose)
+        let x = m.a.x.abs() + m.b.x.abs() + m.c.x.abs()
+        let y = m.a.y.abs() + m.b.y.abs() + m.c.y.abs()
+        let z = m.a.z.abs() + m.b.z.abs() + m.c.z.abs()
+        h = scale(vec(x, y, z), 0.5)
+    }
+    return Bounds { low: sub(pose.position, h), high: add(pose.position, h) }
+}
+
+// Return the previous selection on a miss, blocked placement or invalid source.
+pub fn place_copy(mut w: World, source: Entity, ray: Ray) -> Entity {
+    if !valid(w, source) || !visible(w, source.index) {
+        return source
+    }
+    let visual = w.visuals[source.index]
+    if visual.mesh.shape is .Ground {
+        return source
+    }
+    let t = ray_plane(ray, Plane { normal: vec(0.0, 1.0, 0.0), offset: 0.0 })
+    if t < 0.0 {
+        return source
+    }
+    let hit = add(ray.origin, scale(ray.direction, t))
+    let size = w.poses[source.index].size
+    let x = (hit.x * 4.0).round() * 0.25
+    let z = (hit.z * 4.0).round() * 0.25
+    let zero = vec(0.0, 0.0, 0.0)
+    let pose = transform(vec(x, size.y * 0.5, z), size, 0.0)
+    let candidate = occupied(pose, false)
+    if distance(zero, candidate.low) > 75.0 || distance(zero, candidate.high) > 75.0 {
+        return source
+    }
+    for i in 0..w.slots.len() {
+        if visible(w, i) && !(w.visuals[i].mesh.shape is .Ground) {
+            let bounds = occupied(w.poses[i], w.visuals[i].spin != 0.0)
+            if intersects(candidate, bounds) {
+                return source
+            }
+        }
+    }
+    let id = spawn(mut w, pose, zero)
+    let copy = MeshRenderer { mesh: visual.mesh, material: visual.material, spin: 0.0, placed: true }
+    let ok = attach(mut w, id, copy)
+    assert ok
+    return id
+}
+
+pub fn remove_copy(mut w: World, id: Entity) -> bool {
+    if !valid(w, id) || !w.visuals[id.index].placed {
+        return false
+    }
+    return destroy(mut w, id)
+}
+
+// Translate every part or none. Hidden cutaway walls still block placement.
+pub fn relocate(mut w: World, source: Entity, ray: Ray) -> bool {
+    if !valid(w, source) || w.slots[source.index].group == 0 {
+        return false
+    }
+    let group = w.slots[source.index].group
+    let t = ray_plane(ray, Plane { normal: vec(0.0, 1.0, 0.0), offset: 0.0 })
+    if t < 0.0 {
+        return false
+    }
+    let hit = add(ray.origin, scale(ray.direction, t))
+    let p = w.poses[source.index].position
+    let delta = vec((hit.x * 4.0).round() * 0.25 - p.x, 0.0, (hit.z * 4.0).round() * 0.25 - p.z)
+    for i in 0..w.slots.len() {
+        if w.slots[i].alive && w.slots[i].group == group {
+            let b = occupied(w.poses[i], false)
+            let a = Bounds { low: add(b.low, delta), high: add(b.high, delta) }
+            if a.low.x < -w.half_width || a.low.z < -w.half_depth || a.high.x > w.half_width || a.high.z > w.half_depth {
+                return false
+            }
+            for j in 0..w.slots.len() {
+                if w.slots[j].alive && w.slots[j].group != group && !(w.visuals[j].mesh.shape is .Ground) {
+                    if intersects(a, occupied(w.poses[j], false)) {
+                        return false
+                    }
+                }
+            }
+        }
+    }
+    for i in 0..w.slots.len() {
+        if w.slots[i].alive && w.slots[i].group == group {
+            let dest = add(w.poses[i].position, delta)
+            w.poses[i].position = dest
+        }
+    }
+    return true
+}

@@ -1,0 +1,64 @@
+"""Validate raw framebuffer captures and save a lossless PNG for inspection."""
+from math import sin
+import sys
+from PIL import Image, ImageChops
+
+scene, source, dest = sys.argv[1:4]
+im = Image.open(source)
+assert im.mode == "RGB"
+assert im.size == {"apartment": (1600, 1000), "grid": (1920, 1080)}.get(scene, (960, 540))
+if scene == "triangle":
+    assert im.getpixel((5, 5)) == (10, 14, 25)
+    r, g, b = im.getpixel((480, 125))
+    assert r > 200 and b < 120 and g < 110
+    assert im.getpixel((320, 415))[2] > 210
+    assert im.getpixel((640, 415))[1] > 210
+    count = im.width * im.height - max(im.getcolors(im.width * im.height))[0]
+    assert 65000 < count < 67000
+elif scene == "cube":
+    # The floor is submitted last. Losing depth testing covers the blue cube.
+    for xy in [(405, 255), (530, 250), (480, 320)]:
+        r, g, b = im.getpixel(xy)
+        assert r < 40 and b > 150 and g > r
+    assert im.getpixel((310, 250))[0] > 160
+    assert im.getpixel((670, 310))[1] > 130
+    assert im.getpixel((405, 255))[2] > im.getpixel((530, 250))[2] + 20
+    before = Image.open(sys.argv[4])
+    bounds = ImageChops.difference(before, im).getbbox()
+    assert bounds and bounds[0] >= 260 and bounds[2] <= 600
+    assert bounds[2] - bounds[0] > 250
+elif scene == "sandbox":
+    r, g, b = im.getpixel((475, 230))
+    assert r > 230 and g > 180 and b < 65  # selected edge
+    assert im.getpixel((470, 378))[1] > 140
+    assert im.getpixel((685, 270))[0] > 200
+    assert im.getpixel((480, 442))[0] < 150  # contact texture
+elif scene == "grid":
+    # Sample all projected centers. Four orange columns spin among the static rows.
+    density = 1080 / (33 * .8)
+    for row in range(25):
+        for col in range(44):
+            x = round(960 + (col - 21.5) * density)
+            y = round(540 + (row - 12) * density * sin(1.48))
+            r, g, b = im.getpixel((x, y))
+            if col % 11 == 5:
+                assert r > 210 and b < 80, (row, col)
+            else:
+                assert r < 50 and b > 80, (row, col)
+elif scene == "apartment":
+    assert im.getpixel((10, 10)) == (31, 41, 51)
+    r, g, b = im.getpixel((632, 389))
+    assert r > g > b and r > 180  # oak
+    assert im.getpixel((854, 342))[1] > 200  # paper shade
+    assert im.getpixel((900, 300))[0] < 100  # glazed skyline
+    assert im.getpixel((1245, 479))[1] > 150  # bath
+    assert im.getpixel((1090, 708))[1] > im.getpixel((1090, 708))[0]  # blanket
+    assert im.getpixel((460, 544))[1] > im.getpixel((460, 544))[0]  # book
+elif scene == "normals":
+    assert im.getpixel((100, 400))[1] == 255
+    assert im.getpixel((405, 255))[2] > 230
+    assert im.getpixel((530, 250))[0] > 230
+else:
+    raise ValueError(scene)
+im.save(dest)
+print("Verified", dest)

@@ -1,0 +1,64 @@
+namespace kairo
+
+@derive(Copy)
+pub struct FrameStats { pub draws: i32, pub triangles: i32 }
+
+priv fn column(mut buffer: Vec<f64>, v: Vec4) {
+    buffer.push(v.x)
+    buffer.push(v.y)
+    buffer.push(v.z)
+    buffer.push(v.w)
+}
+
+priv fn submit_matrix(slot: i32, m: Mat4, mut buffer: Vec<f64>) needs { Native } {
+    buffer.clear()
+    column(mut buffer, m.a)
+    column(mut buffer, m.b)
+    column(mut buffer, m.c)
+    column(mut buffer, m.d)
+    Native.matrix(slot, buffer)
+}
+
+pub fn render(w: World, vp: Mat4, time: f64, mut scratch: Vec<f64>, normals: bool, selection: Entity, sky: Vec3, mut stats: FrameStats) -> bool needs { Native } {
+    Native.begin(1, sky.x, sky.y, sky.z)
+    submit_matrix(0, vp, mut scratch)
+    // One packed vec4 per visible local light. Positions follow the prop.
+    scratch.clear()
+    for index in 0..w.slots.len() {
+        if visible(w, index) && w.visuals[index].material.power > 0.0 {
+            column(mut scratch, homogeneous(w.poses[index].position, w.visuals[index].material.power))
+            if scratch.len() == 32 {
+                break
+            }
+        }
+    }
+    Native.lights(scratch)
+    stats.draws = 0
+    stats.triangles = 0
+    let i: u64 = 0
+    while i < w.slots.len() {
+        if visible(w, i) {
+            let obj = w.visuals[i]
+            let rgb = obj.material.color
+            let mode = obj.material.mode
+            if selected(w, selection, i) {
+                if obj.mesh.shape is .Cylinder | .Sphere {
+                    mode = 6
+                } else {
+                    mode = 4
+                }
+            }
+            if normals {
+                mode = 3
+            }
+            submit_matrix(1, model_matrix(pose_at(w, i, time)), mut scratch)
+            if Native.draw(obj.mesh.first, obj.mesh.count, mode, rgb.x, rgb.y, rgb.z) == 0 {
+                return false
+            }
+            stats.draws += 1
+            stats.triangles += obj.mesh.count.to_i32() / 3
+        }
+        i += 1
+    }
+    return true
+}

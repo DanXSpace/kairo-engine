@@ -1,2 +1,97 @@
-# kairo-engine
-3D Engine Written in Blood
+# Kairo Engine
+
+Kairo is an experimental 3D game engine written in [Blood](https://github.com/anomalyco/blood) with a small C bridge for Linux graphics and input. Its first interactive environment is a furnished apartment with an orbit camera, automatic wall cutaways and movable furniture.
+
+[Build and run](#build-and-run) · [Contributing](CONTRIBUTING.md) · [Roadmap](ROADMAP.md) · [Known limitations](KNOWN_ISSUES.md) · [License status](#license-status)
+
+![Kairo apartment rendered on the RTX 3070 Ti](docs/captures/apartment.png)
+
+[Reverse view](docs/captures/reverse.png) · [Moved table](docs/captures/moved.png) · [Triangle](docs/captures/triangle.png) · [Cubes](docs/captures/cube.png) · [Sandbox](docs/captures/sandbox.png) · [Normals](docs/captures/normals.png) · [Benchmark](docs/captures/grid.png)
+
+## Build and run
+
+The tested platform is **Linux x86-64-v3** with Blood 0.0.25, Clang 16+, EGL, OpenGL ES 3 and X11. macOS and Windows support is planned.
+
+On Ubuntu, install the build and test dependencies.
+
+```sh
+sudo apt install git curl make clang libx11-dev libegl-dev libgl-dev libgles-dev \
+    python3 python3-pil xvfb xauth xdotool
+git clone https://github.com/DanXSpace/kairo-engine.git
+cd kairo-engine
+```
+
+Follow the [pinned Blood installation instructions](BLOOD_NOTES.md#installation). If you already have Blood 0.0.25 on PATH, skip the download. Run the following commands from the repository root so the engine can locate its shaders.
+
+```sh
+. tools/env.sh
+blood --version
+make official
+make MODE=release build
+KAIRO_DEMO=3 KAIRO_WIDTH=1600 KAIRO_HEIGHT=1000 build/release/kairo
+```
+
+The last command opens an X11 window. Right-drag to rotate, scroll to zoom and click the coffee table to select it. Point at an empty area of floor and press **B** to move the table and everything on it.
+
+### Without a desktop
+
+To render a single apartment frame on a compatible EGL driver, run the following command after building.
+
+```sh
+KAIRO_DEMO=3 KAIRO_WIDTH=1600 KAIRO_HEIGHT=1000 KAIRO_OFFSCREEN=1 \
+    KAIRO_CAPTURE=build/apartment.ppm build/release/kairo
+```
+
+For simulation alone, use `KAIRO_HEADLESS=1`. See [validation](#validation) for test commands and [the graphics decision](GRAPHICS_BACKEND.md) for the virtual display path.
+
+## Examples
+
+| KAIRO_DEMO | Scene |
+|---|---|
+| 0 (default) | Lit rotating cubes on a tiled plane |
+| 1 | Indexed colored triangle |
+| 2 | Sandbox with procedural spheres, cylinders and cubes |
+| 3 | Apartment with furniture groups, wood floors and local lights |
+| 4 | 1,000 static and 100 rotating objects, framed for 16:9 |
+
+| Input | Action |
+|---|---|
+| WASD, Q/E, left Shift | Move, lower/raise, move faster |
+| Arrow keys or right drag | Rotate camera |
+| Wheel | Smooth orbit distance or orthographic scale |
+| Tab, O, R | Toggle orbit/free movement, toggle projection, reset scene camera |
+| Left click, N | Select an object or group, toggle surface normals |
+| B | Point at open floor and move selected apartment furniture there. In the sandbox, place a copy. |
+| Delete | Remove a placed sandbox copy |
+| Space, period, minus/equal | Pause, step while paused, halve/double rate |
+| Escape or window close | Quit |
+
+Placement snaps to a 25 cm grid. A blocked move leaves the original arrangement intact. Edits last until exit. Free perspective uses view-aligned forward motion and wheel changes focus distance. Interval statistics appear in the title and console.
+
+## Validation
+
+```sh
+make official
+make MODE=release test
+blood test --engine vm --all-reaching
+make smoke
+make window-test
+make bench
+KAIRO_HEADLESS=1 KAIRO_ENTITIES=10000 KAIRO_FRAMES=600 build/release/kairo
+```
+
+Official runs include the hello probe, check, native tests, build and lint. Smoke tests verify framebuffer pixels and lifecycle errors and save PNGs in build/. Window tests use an isolated Xvfb instance. Set KAIRO_X11_READBACK=1 to use GPU readback on a virtual display without direct GPU presentation. Check the renderer string. Headless simulation skips EGL entirely but links the same native libraries.
+
+## Configuration
+
+Numeric flags use 1 for enabled. KAIRO_WIDTH and KAIRO_HEIGHT default to 960 and 540. KAIRO_FRAMES bounds a run. KAIRO_OFFSCREEN creates an EGL pbuffer. KAIRO_FIXED feeds 1/60 second per frame. KAIRO_CAPTURE overwrites its target with a binary PPM of the final frame before swap. Offscreen, capture and headless runs default to one frame. KAIRO_PICK selects the screen center on frame one. KAIRO_NORMALS starts in normal view.
+
+See [architecture](ARCHITECTURE.md), [graphics decision](GRAPHICS_BACKEND.md), [measurements](PERFORMANCE.md), [open issues](KNOWN_ISSUES.md), [roadmap](ROADMAP.md), [development history](DEVELOPMENT_LOG.md), [agent guidance](AGENTS.md) and [Empire](EMPIRE_DESIGN.md).
+
+## Contributing
+
+Bug reports, reproductions and feedback on running Kairo on other Linux systems are welcome. Start with the [contributor guide](CONTRIBUTING.md) and [open issues](https://github.com/DanXSpace/kairo-engine/issues).
+
+## License status
+
+Kairo is public for review. An open-source license has not been selected yet.

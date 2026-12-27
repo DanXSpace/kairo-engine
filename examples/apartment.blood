@@ -1,0 +1,277 @@
+namespace kairo
+
+// Small material palette. 7 oak planks, 8 matte, 9 wood, 10 emissive,
+// 11 city glazing, 12 fabric, 13 tile, 14 paper lantern.
+@derive(Copy)
+priv struct Kit { priv ball: Mesh, priv drum: Mesh }
+
+priv fn rgb(color: u32) -> Vec3 {
+    return vec((color / 65536).to_f64() / 255.0, (color / 256 % 256).to_f64() / 255.0, (color % 256).to_f64() / 255.0)
+}
+
+priv fn piece(mut w: World, mesh: Mesh, pose: Transform, color: u32, mode: i32) {
+    let id = spawn(mut w, pose, vec(0.0, 0.0, 0.0))
+    w.slots[id.index].fixed = true
+    let power: f64 = match mode {
+        14 => pose.size.x * 0.91,
+        15 => 0.23,
+        _ => 0.0,
+    }
+    let mat = Material { color: rgb(color), mode, power }
+    let ok = attach(mut w, id, MeshRenderer { mesh, material: mat, spin: 0.0 })
+    assert ok
+}
+
+priv fn panel(mut w: World, x: f64, y: f64, z: f64, sx: f64, sy: f64, sz: f64, color: u32, mode: i32) {
+    let mesh = Mesh { first: 3, count: 36 }
+    if mode == 7 || mode == 12 || mode == 13 || y < 0.0 {
+        mesh.shape = .Ground
+    }
+    piece(mut w, mesh, transform(vec(x, y, z), vec(sx, sy, sz), 0.0), color, mode)
+}
+
+priv fn bundle_parts(mut w: World, start: u64) {
+    for i in start..w.slots.len() {
+        w.slots[i].fixed = false
+        w.slots[i].group = start + 1
+    }
+}
+
+priv fn wall_parts(mut w: World, start: u64, side: i32) {
+    for i in start..w.slots.len() {
+        w.slots[i].wall = side
+    }
+}
+
+priv fn pot(mut w: World, kit: Kit, x: f64, z: f64, s: f64) {
+    let first = w.slots.len()
+    piece(mut w, kit.drum, transform(vec(x, 0.21*s, z), vec(0.57*s, 0.42*s, 0.57*s), 0.0), 0xf1ddbd, 8)
+    piece(mut w, kit.drum, transform(vec(x, 0.42*s, z), vec(0.5*s, 0.02*s, 0.5*s), 0.0), 0x463224, 8)
+    piece(mut w, kit.drum, transform(vec(x, 0.72*s, z), vec(0.04*s, 0.64*s, 0.04*s), 0.0), 0x574c2f, 8)
+    for i in 0..14 {
+        let angle = i.to_f64() * 2.4
+        let height = 0.69 + i.to_f64() * 0.049
+        let spread = 0.26 - i.to_f64() * 0.009
+        let p = add(vec(x, 0.0, z), scale(vec(spread*angle.cos(), height, spread*angle.sin()), s))
+        let leaf = transform(p, scale(vec(0.20, 0.64, 0.20), s), 0.0)
+        leaf.rotation = axis_angle(vec(angle.sin(), 0.0, -angle.cos()), 1.24 - i.to_f64() * 0.059)
+        let green: u32 = if i % 2 == 0 { 0x416345 } else { 0x769458 }
+        piece(mut w, kit.ball, leaf, green, 8)
+    }
+    bundle_parts(mut w, first)
+}
+
+priv fn shell(mut w: World) {
+    panel(mut w, 0.0, -0.22, 0.0, 11.94, 0.32, 7.54, 0x503b33, 9)
+    panel(mut w, 0.0, -0.045, 0.0, 11.9, 0.09, 7.5, 0xd09b66, 7)
+    panel(mut w, 4.2, 0.012, -2.15, 3.2, 0.021, 2.9, 0xb6b7a7, 13)
+    let start = w.slots.len()
+    panel(mut w, -3.45, 1.36, -3.67, 4.98, 2.72, 0.14, 0xefe0c7, 8)
+    panel(mut w, 4.27, 1.36, -3.67, 3.34, 2.72, 0.14, 0xefe0c7, 8)
+    panel(mut w, 0.82, 1.36, -3.67, 3.56, 2.72, 0.12, 0xffffff, 11)
+    for i in 0..4 {
+        panel(mut w, -0.96 + i.to_f64()*1.19, 1.36, -3.57, 0.065, 2.72, 0.10, 0x322c27, 8)
+    }
+    panel(mut w, 0.82, 0.21, -3.55, 3.62, 0.08, 0.16, 0x50372a, 9)
+    panel(mut w, 0.82, 2.36, -3.55, 3.62, 0.05, 0.12, 0x312e29, 8)
+    panel(mut w, 4.52, 1.82, -3.57, 1.76, 0.92, 0.06, 0x70513a, 9)
+    panel(mut w, 4.52, 1.82, -3.52, 1.68, 0.84, 0.03, 0xefe7d3, 16)
+    panel(mut w, 0.0, 2.73, -3.67, 11.9, 0.08, 0.17, 0x805a40, 9)
+    wall_parts(mut w, start, 4)
+    start = w.slots.len()
+    panel(mut w, -5.87, 1.36, 0.0, 0.14, 2.72, 7.2, 0xefe0c7, 8)
+    panel(mut w, -5.87, 2.73, 0.0, 0.17, 0.08, 7.2, 0x805a40, 9)
+    for i in 0..18 {
+        panel(mut w, -5.78, 1.28, 0.25 + i.to_f64()*0.14, 0.055, 2.55, 0.064, 0x976b4b, 9)
+    }
+    wall_parts(mut w, start, 2)
+    start = w.slots.len()
+    panel(mut w, 5.87, 1.36, 0.0, 0.14, 2.72, 7.2, 0xf3dfbc, 8)
+    panel(mut w, 5.87, 2.73, 0.0, 0.17, 0.08, 7.2, 0x805a40, 9)
+    wall_parts(mut w, start, 1)
+    start = w.slots.len()
+    panel(mut w, 0.0, 1.36, 3.67, 11.88, 2.72, 0.14, 0xf6e4cc, 8)
+    panel(mut w, 0.0, 2.73, 3.67, 11.88, 0.08, 0.17, 0x805a40, 9)
+    panel(mut w, -1.7, 1.55, 3.58, 4.6, 1.86, 0.05, 0xffffff, 11)
+    for i in 0..5 {
+        panel(mut w, -4.0+i.to_f64()*1.15, 1.55, 3.53, 0.061, 1.92, 0.07, 0x392d27, 8)
+    }
+    panel(mut w, -1.7, 0.60, 3.51, 4.72, 0.09, 0.17, 0x785333, 9)
+    panel(mut w, -1.7, 2.5, 3.53, 4.72, 0.07, 0.07, 0x392d27, 8)
+    panel(mut w, 4.08, 1.79, 3.54, 1.7, 1.16, 0.08, 0x704b32, 9)
+    panel(mut w, 4.08, 1.79, 3.49, 1.6, 1.06, 0.03, 0xf3e7d1, 16)
+    wall_parts(mut w, start, 3)
+    // Low partitions keep the bathroom visible from the management camera.
+    panel(mut w, 4.20, 0.62, -0.67, 3.26, 1.24, 0.12, 0xe6d4bd, 8)
+    panel(mut w, 2.61, 0.62, -2.76, 0.12, 1.24, 1.65, 0xe6d4bd, 8)
+    panel(mut w, 1.44, 0.77, 2.26, 0.13, 1.54, 2.66, 0xe4d0ae, 8)
+    for i in 0..12 {
+        panel(mut w, 1.44, 1.84, 1.0+i.to_f64()*0.22, 0.1, 0.6, 0.064, 0x805a40, 9)
+    }
+    panel(mut w, 1.44, 2.17, 2.26, 0.14, 0.08, 2.67, 0x805a40, 9)
+}
+
+priv fn kitchen(mut w: World, kit: Kit) {
+    for i in 0..6 {
+        let x = -4.47 + i.to_f64()*0.62
+        panel(mut w, x, 0.44, -3.19, 0.605, 0.86, 0.78, 0x997054, 9)
+        panel(mut w, x, 0.77, -2.79, 0.33, 0.033, 0.044, 0x342f29, 8)
+        let upper = w.slots.len()
+        panel(mut w, x, 2.07, -3.37, 0.606, 0.78, 0.44, 0xeedec0, 8)
+        wall_parts(mut w, upper, 4)
+    }
+    panel(mut w, -2.92, 0.91, -3.18, 3.78, 0.10, 0.84, 0xf3ebdc, 8)
+    let strip = w.slots.len()
+    panel(mut w, -2.92, 1.66, -3.23, 3.72, 0.05, 0.14, 0xffdd94, 15)
+    wall_parts(mut w, strip, 4)
+    panel(mut w, -5.29, 1.03, -3.16, 0.88, 2.06, 0.82, 0x566363, 8)
+    panel(mut w, -5.29, 0.74, -2.74, 0.88, 0.03, 0.025, 0x242821, 8)
+    panel(mut w, -4.97, 1.36, -2.72, 0.04, 0.65, 0.05, 0xc0b39e, 8)
+    panel(mut w, -3.86, 0.968, -3.20, 0.98, 0.02, 0.58, 0x262323, 8)
+    for i in 0..2 {
+        piece(mut w, kit.drum, transform(vec(-4.08 + 0.45*i.to_f64(), 0.984, -3.2), vec(0.33, 0.018, 0.33), 0.0), 0x585657, 8)
+    }
+    panel(mut w, -2.02, 0.97, -3.2, 0.79, 0.03, 0.51, 0x657273, 8)
+    panel(mut w, -2.02, 1.13, -3.48, 0.055, 0.32, 0.055, 0x383836, 8)
+    panel(mut w, -2.02, 1.31, -3.36, 0.055, 0.055, 0.29, 0x383836, 8)
+}
+
+priv fn legs(mut w: World, x: f64, z: f64, sx: f64, sz: f64, h: f64, color: u32) {
+    for i in 0..4 {
+        let dx = (i % 2).to_f64() - 0.5
+        let dz = (i / 2).to_f64() - 0.5
+        panel(mut w, x + dx*sx, h*0.5, z + dz*sz, 0.072, h, 0.072, color, 9)
+    }
+}
+
+priv fn dining(mut w: World, kit: Kit) {
+    let start = w.slots.len()
+    panel(mut w, -0.25, 0.76, -1.65, 1.94, 0.095, 0.94, 0xb27c4f, 9)
+    legs(mut w, -0.25, -1.65, 1.68, 0.73, 0.72, 0x644431)
+    for i in 0..4 {
+        let x = -0.76 + (i%2).to_f64()*1.02
+        let side = (i/2).to_f64()*2.0 - 1.0
+        let z = -1.65 + side*0.74
+        legs(mut w, x, z, 0.38, 0.38, 0.43, 0x765135)
+        panel(mut w, x, 0.47, z, 0.51, 0.09, 0.51, 0x64847a, 8)
+        panel(mut w, x, 0.73, z+side*0.23, 0.51, 0.49, 0.064, 0x895d3b, 9)
+        piece(mut w, kit.drum, transform(vec(x, 0.82, -1.65 + side*0.23), vec(0.31, 0.025, 0.31), 0.0), 0xf6f1e3, 8)
+    }
+    bundle_parts(mut w, start)
+    piece(mut w, kit.ball, transform(vec(-0.25, 2.12, -1.65), vec(0.75, 0.46, 0.75), 0.0), 0xffda8c, 14)
+    panel(mut w, -0.25, 2.49, -1.65, 0.025, 0.44, 0.025, 0x29271e, 8)
+}
+
+priv fn apartment(mut w: World, mut g: Geometry) -> Camera {
+    let kit = Kit { ball: sphere(mut g, 20, 12), drum: cylinder(mut g, 24) }
+    w.half_width = 5.8
+    w.half_depth = 3.6
+    shell(mut w)
+    kitchen(mut w, kit)
+    dining(mut w, kit)
+    lounge(mut w, kit)
+    bedroom(mut w, kit)
+    bath(mut w, kit)
+    pot(mut w, kit, 2.0, -2.92, 1.06)
+    return Camera { focus: vec(0.0, 1.16, 0.0), yaw: 0.43, pitch: 0.74, radius: 14.15, goal: 14.15, orbit: true, ortho: true }
+}
+
+priv fn lounge(mut w: World, kit: Kit) {
+    // Woven rug and a low three-cushion sofa facing the timber slats.
+    panel(mut w, -3.03, 0.015, 1.41, 3.29, 0.025, 3.10, 0xede1c8, 12)
+    let start = w.slots.len()
+    panel(mut w, -1.53, 0.18, 1.46, 1.10, 0.32, 3.07, 0x71503c, 9)
+    panel(mut w, -1.07, 0.62, 1.46, 0.26, 0.72, 3.10, 0xd9c6a7, 8)
+    for i in 0..3 {
+        let z = 0.55 + i.to_f64()*0.91
+        panel(mut w, -1.63, 0.43, z, 0.88, 0.22, 0.895, 0xf6e8cf, 8)
+        panel(mut w, -1.28, 0.78, z, 0.24, 0.55, 0.89, 0xe7d8c2, 8)
+    }
+    panel(mut w, -1.57, 0.46, 0.01, 1.1, 0.58, 0.18, 0xe5d4b9, 8)
+    panel(mut w, -1.57, 0.46, 2.91, 1.1, 0.58, 0.18, 0xe5d4b9, 8)
+    for i in 0..2 {
+        let pillow = transform(vec(-1.57, 0.76, 0.43+i.to_f64()*2.06), vec(0.25, 0.50, 0.49), 0.0)
+        pillow.rotation = axis_angle(vec(0.0, 0.0, 1.0), -0.32)
+        let tint: u32 = if i == 0 { 0x527569 } else { 0xc16c42 }
+        piece(mut w, Mesh { first: 3, count: 36 }, pillow, tint, 8)
+    }
+    bundle_parts(mut w, start)
+    start = w.slots.len()
+    piece(mut w, kit.drum, transform(vec(-3.25, 0.41, 1.47), vec(1.31, 0.09, 1.31), 0.0), 0xb07c53, 9)
+    piece(mut w, kit.drum, transform(vec(-3.25, 0.18, 1.47), vec(0.71, 0.36, 0.71), 0.0), 0x6d4530, 9)
+    panel(mut w, -3.42, 0.49, 1.65, 0.30, 0.065, 0.38, 0xe4d2b3, 8)
+    panel(mut w, -3.40, 0.54, 1.65, 0.30, 0.035, 0.37, 0x476560, 8)
+    piece(mut w, kit.drum, transform(vec(-3.03, 0.54, 1.34), vec(0.16, 0.17, 0.16), 0.0), 0xfaf0d7, 8)
+    bundle_parts(mut w, start)
+    start = w.slots.len()
+    panel(mut w, -5.42, 0.29, 1.44, 0.61, 0.55, 2.86, 0x996748, 9)
+    panel(mut w, -5.42, 0.76, 1.44, 0.09, 0.45, 0.25, 0x201c1a, 8)
+    panel(mut w, -5.4, 1.31, 1.44, 0.115, 1.24, 2.19, 0x151419, 8)
+    panel(mut w, -5.333, 1.31, 1.44, 0.02, 1.15, 2.10, 0x24303c, 10)
+    bundle_parts(mut w, start)
+    // Bookcase, shelf boards and varied spines.
+    start = w.slots.len()
+    panel(mut w, -5.53, 1.03, -1.05, 0.33, 2.06, 1.55, 0x68442e, 9)
+    for row in 0..5 {
+        let h = 0.12 + row.to_f64()*0.40
+        panel(mut w, -5.45, h, -1.05, 0.56, 0.055, 1.56, 0xad7b50, 9)
+        for i in 0..11 {
+            let height = 0.19 + ((row*7 + i*3)%6).to_f64()*0.028
+            let tint: u32 = match (i+row*3)%5 {
+                0 => 0x96543a,
+                1 => 0xddd1ab,
+                2 => 0x687468,
+                3 => 0x314957,
+                _ => 0xc59655,
+            }
+            panel(mut w, -5.26, h+0.03+height*0.5, -1.68+i.to_f64()*0.119, 0.19, height, 0.103, tint, 8)
+        }
+    }
+    bundle_parts(mut w, start)
+    pot(mut w, kit, -4.78, 2.93, 1.12)
+    pot(mut w, kit, -4.60, -0.35, 0.84)
+}
+
+priv fn bedroom(mut w: World, kit: Kit) {
+    let start = w.slots.len()
+    panel(mut w, 4.18, 0.20, 0.78, 2.19, 0.37, 2.66, 0x81583b, 9)
+    panel(mut w, 4.18, 0.65, -0.45, 2.19, 1.28, 0.14, 0x996946, 9)
+    panel(mut w, 4.18, 0.53, 0.82, 2.05, 0.30, 2.43, 0xfff9ea, 8)
+    panel(mut w, 4.18, 0.73, 1.22, 2.07, 0.15, 1.65, 0xdad6bb, 8)
+    panel(mut w, 4.18, 0.78, 1.67, 2.10, 0.11, 0.67, 0x527369, 8)
+    for i in 0..2 {
+        panel(mut w, 3.68 + i.to_f64(), 0.77, -0.03, 0.89, 0.22, 0.51, 0xfff7e9, 8)
+    }
+    bundle_parts(mut w, start)
+    start = w.slots.len()
+    panel(mut w, 2.72, 0.30, -0.05, 0.56, 0.6, 0.66, 0xab7751, 9)
+    piece(mut w, kit.drum, transform(vec(2.72, 0.71, -0.05), vec(0.16, 0.22, 0.16), 0.0), 0x513c32, 8)
+    piece(mut w, kit.ball, transform(vec(2.72, 0.99, -0.05), vec(0.43, 0.45, 0.43), 0.0), 0xffda92, 14)
+    bundle_parts(mut w, start)
+    start = w.slots.len()
+    legs(mut w, 1.99, 2.35, 0.6, 1.69, 0.76, 0x48382f)
+    panel(mut w, 1.99, 0.78, 2.35, 0.8, 0.09, 1.85, 0xc38e5d, 9)
+    panel(mut w, 1.82, 1.06, 2.39, 0.07, 0.46, 0.1, 0x373634, 8)
+    panel(mut w, 1.82, 1.32, 2.39, 0.07, 0.62, 1.02, 0x201f23, 8)
+    panel(mut w, 1.866, 1.32, 2.39, 0.03, 0.55, 0.95, 0x628690, 10)
+    panel(mut w, 2.18, 0.84, 2.39, 0.2, 0.04, 0.61, 0x333639, 8)
+    legs(mut w, 2.8, 2.41, 0.41, 0.43, 0.48, 0x76583f)
+    panel(mut w, 2.8, 0.5, 2.41, 0.56, 0.09, 0.56, 0x56716e, 8)
+    panel(mut w, 3.03, 0.74, 2.41, 0.08, 0.5, 0.56, 0x56716e, 8)
+    bundle_parts(mut w, start)
+    pot(mut w, kit, 5.16, 2.92, 1.04)
+}
+
+priv fn bath(mut w: World, kit: Kit) {
+    panel(mut w, 4.60, 0.34, -2.91, 2.04, 0.65, 1.14, 0xf2eddf, 8)
+    panel(mut w, 4.60, 0.67, -2.91, 1.80, 0.027, 0.94, 0x8ebbbb, 8)
+    panel(mut w, 5.42, 0.83, -3.27, 0.05, 0.34, 0.05, 0x373533, 8)
+    panel(mut w, 5.29, 1.0, -3.27, 0.32, 0.05, 0.05, 0x373533, 8)
+    panel(mut w, 5.41, 0.44, -1.49, 0.63, 0.84, 1.2, 0xab7553, 9)
+    piece(mut w, kit.drum, transform(vec(5.40, 0.95, -1.49), vec(0.52, 0.2, 0.61), 0.0), 0xfffaef, 8)
+    piece(mut w, kit.drum, transform(vec(5.40, 1.055, -1.49), vec(0.42, 0.01, 0.51), 0.0), 0xb3bbb5, 8)
+    panel(mut w, 5.67, 1.07, -1.49, 0.042, 0.40, 0.042, 0x4a4237, 8)
+    panel(mut w, 5.58, 1.27, -1.49, 0.21, 0.04, 0.04, 0x4a4237, 8)
+    panel(mut w, 3.09, 0.41, -3.36, 0.53, 0.8, 0.25, 0xfff9f1, 8)
+    piece(mut w, kit.drum, transform(vec(3.09, 0.28, -2.99), vec(0.57, 0.5, 0.70), 0.0), 0xfff9f1, 8)
+}

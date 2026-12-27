@@ -1,0 +1,38 @@
+namespace kairo
+
+// A 16 m square at 16 texels/m. Rasterize only a small padded region
+// around each upright footprint during scene load or a placement edit.
+pub fn bake_contacts(w: World, mut pixels: Vec<u8>) {
+    pixels = Vec.filled(65536, 255)
+    for i in 0..w.slots.len() {
+        let t = w.poses[i]
+        let shape = w.visuals[i].mesh.shape
+        if !w.slots[i].alive || shape is .Ground || t.position.y - t.size.y * 0.5 > 0.02 {
+            continue
+        }
+        let p = t.position
+        let extent = scale(t.size, 0.5)
+        let x0 = limit(16.0 * (p.x - extent.x + 7.4), 0.0, 256.0).to_u64()
+        let z0 = limit(16.0 * (p.z - extent.z + 7.4), 0.0, 256.0).to_u64()
+        let x1 = limit(16.0 * (p.x + extent.x + 8.6), 0.0, 256.0).to_u64()
+        let z1 = limit(16.0 * (p.z + extent.z + 8.6), 0.0, 256.0).to_u64()
+        for row in z0..z1 {
+            let dz = (row.to_f64() + 0.5) / 16.0 - 8.0 - p.z
+            for col in x0..x1 {
+                let dx = (col.to_f64() + 0.5) / 16.0 - 8.0 - p.x
+                let a = std.num.max(dx.abs() - 0.9 * extent.x, 0.0)
+                let b = std.num.max(dz.abs() - 0.9 * extent.z, 0.0)
+                if shape is .Cylinder {
+                    a = std.num.max((dx * dx + dz * dz).sqrt() - 0.84 * extent.x, 0.0)
+                    b = 0.0
+                }
+                let falloff = -(a * a + b * b) * 18.0
+                let value = (255.0 - 110.0 * falloff.exp()).to_u8()
+                let at = row * 256 + col
+                if value < pixels[at] {
+                    pixels[at] = value
+                }
+            }
+        }
+    }
+}

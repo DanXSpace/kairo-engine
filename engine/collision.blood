@@ -1,0 +1,157 @@
+namespace kairo
+
+@derive(Copy)
+pub struct Ray { pub origin: Vec3, pub direction: Vec3 }
+@derive(Copy)
+pub struct Plane { pub normal: Vec3, pub offset: f64 }
+@derive(Copy)
+pub struct Bounds { pub low: Vec3, pub high: Vec3 }
+@derive(Copy)
+pub struct Sphere { pub center: Vec3, pub radius: f64 }
+
+pub fn intersects(a: Bounds, b: Bounds) -> bool {
+    let x = a.low.x <= b.high.x && a.high.x >= b.low.x
+    let y = a.low.y <= b.high.y && a.high.y >= b.low.y
+    let z = a.low.z <= b.high.z && a.high.z >= b.low.z
+    return x && y && z
+}
+
+pub fn ray_plane(ray: Ray, plane: Plane) -> f64 {
+    let denom = dot(ray.direction, plane.normal)
+    if denom.abs() < 0.000000001 {
+        return -1.0
+    }
+    let t = -(dot(ray.origin, plane.normal) + plane.offset) / denom
+    if t < 0.0 {
+        return -1.0
+    }
+    return t
+}
+
+pub fn ray_sphere(ray: Ray, sphere: Sphere) -> f64 {
+    let v = sub(ray.origin, sphere.center)
+    let a = dot(ray.direction, ray.direction)
+    let b = dot(v, ray.direction)
+    let c = dot(v, v) - sphere.radius * sphere.radius
+    let det = b * b - a * c
+    if a == 0.0 || det < 0.0 {
+        return -1.0
+    }
+    if c <= 0.0 {
+        return 0.0
+    }
+    if b > 0.0 {
+        return -1.0
+    }
+    return (-b - det.sqrt()) / a
+}
+
+priv fn slab(o: f64, d: f64, lo: f64, hi: f64, mut range: Vec2) -> bool {
+    if d.abs() < 0.000000000001 {
+        return o >= lo && o <= hi
+    }
+    let a = (lo - o) / d
+    let b = (hi - o) / d
+    if a > b {
+        let tmp = a
+        a = b
+        b = tmp
+    }
+    if a > range.x {
+        range.x = a
+    }
+    if b < range.y {
+        range.y = b
+    }
+    return range.x <= range.y
+}
+
+pub fn ray_box(ray: Ray, box: Bounds) -> f64 {
+    let span = Vec2 { x: 0.0, y: 1.0e30 }
+    let o = ray.origin
+    let d = ray.direction
+    if dot(d, d) == 0.0 {
+        return -1.0
+    }
+    if !slab(o.x, d.x, box.low.x, box.high.x, mut span) {
+        return -1.0
+    }
+    if !slab(o.y, d.y, box.low.y, box.high.y, mut span) {
+        return -1.0
+    }
+    if !slab(o.z, d.z, box.low.z, box.high.z, mut span) {
+        return -1.0
+    }
+    return span.x
+}
+
+pub fn screen_ray(vp: Mat4, x: f64, y: f64) -> Ray {
+    let inv = vp.clone()
+    let ok = invert(vp, mut inv)
+    assert ok
+    let a = apply4(inv, v4(x, y, -1.0, 1.0))
+    let b = apply4(inv, v4(x, y, 1.0, 1.0))
+    let start = scale(xyz(a), 1.0 / a.w)
+    let end = scale(xyz(b), 1.0 / b.w)
+    return Ray { origin: start, direction: unit(sub(end, start)) }
+}
+
+// Intersect the radial interval with the finite height slab. Preserve the
+// original ray parameter even when the inverse transform changes its length.
+pub fn ray_cylinder(ray: Ray) -> f64 {
+    let o = ray.origin
+    let d = ray.direction
+    let a = d.x * d.x + d.z * d.z
+    let b = o.x * d.x + o.z * d.z
+    let c = o.x * o.x + o.z * o.z - 0.25
+    let span = Vec2 { x: 0.0, y: 1.0e30 }
+    if !slab(o.y, d.y, -0.5, 0.5, mut span) {
+        return -1.0
+    }
+    if a == 0.0 {
+        if c > 0.0 || d.y == 0.0 {
+            return -1.0
+        }
+        return span.x
+    }
+    let det = b * b - a * c
+    if det < 0.0 {
+        return -1.0
+    }
+    let enter = (-b - det.sqrt()) / a
+    let leave = (-b + det.sqrt()) / a
+    if enter > span.y || leave < span.x {
+        return -1.0
+    }
+    return std.num.max(enter, span.x)
+}
+
+pub fn pick(w: World, ray: Ray, time: f64) -> Entity {
+    let id = Entity { index: 0, generation: 0 }
+    let nearest: f64 = 1.0e30
+    let box = Bounds { low: vec(-0.5, -0.5, -0.5), high: vec(0.5, 0.5, 0.5) }
+    let i: u64 = 0
+    while i < w.slots.len() {
+        if visible(w, i) && !w.slots[i].fixed && !(w.visuals[i].mesh.shape is .Ground) {
+            let m = model_matrix(pose_at(w, i, time))
+            let inv = m.clone()
+            if invert(m, mut inv) {
+                let o = xyz(apply4(inv, homogeneous(ray.origin, 1.0)))
+                let d = xyz(apply4(inv, homogeneous(ray.direction, 0.0)))
+                let local = Ray { origin: o, direction: d }
+                let t = match w.visuals[i].mesh.shape {
+                    .Sphere => ray_sphere(local, Sphere { center: vec(0.0, 0.0, 0.0), radius: 0.5 }),
+                    .Cylinder => ray_cylinder(local),
+                    .Box => ray_box(local, box),
+                    .Ground => -1.0,
+                }
+                if t >= 0.0 && t < nearest {
+                    nearest = t
+                    id = Entity { index: i, generation: w.slots[i].generation }
+                }
+            }
+        }
+        i += 1
+    }
+    return id
+}

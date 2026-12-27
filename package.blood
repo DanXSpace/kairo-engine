@@ -1,0 +1,13 @@
+Package {
+    name: "kairo"
+    toolchain: "0.0.25"
+    entry: "kairo.main"
+    ffi: Ffi {
+        symbols: ["kairo_*"]
+        linux: Link {
+            c_sources: ["native/platform.c", "native/gles.c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra"]
+            libs: ["X11", "EGL", "GLESv2"]
+        }
+    }
+}

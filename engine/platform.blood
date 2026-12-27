@@ -1,0 +1,21 @@
+namespace kairo
+
+priv extern service Native {
+    fn option(index: i32) -> i32 = "kairo_option"
+    fn now() -> f64 = "kairo_now"
+    fn open(width: i32, height: i32, offscreen: i32) -> i32 = "kairo_open"
+    fn close() = "kairo_close"
+    fn poll() -> i32 = "kairo_poll"
+    fn key(code: i32) -> i32 = "kairo_key"
+    fn axis(code: i32) -> f64 = "kairo_axis"
+    fn swap() -> i32 = "kairo_swap"
+    fn upload(vertices: [f64], indices: [u32], pixels: [u8]) -> i32 = "kairo_upload"
+    fn texture(pixels: [u8]) = "kairo_texture"
+    fn release() = "kairo_release"
+    fn begin(depth: i32, r: f64, g: f64, b: f64) = "kairo_begin"
+    fn lights(values: [f64]) = "kairo_lights"
+    fn matrix(slot: i32, values: [f64]) = "kairo_matrix"
+    fn draw(first: u32, count: u32, kind: i32, r: f64, g: f64, b: f64) -> i32 = "kairo_draw"
+    fn capture() -> i32 = "kairo_capture"
+    fn stats(frames: i32, elapsed: f64, update: f64, simulation: f64, draws: i32, triangles: i32, active: i32) = "kairo_stats"
+}
