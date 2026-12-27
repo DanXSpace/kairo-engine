@@ -1,6 +1,6 @@
 namespace kairo
 
-priv extern service Native {
+pub extern service Native {
     fn option(index: i32) -> i32 = "kairo_option"
     fn now() -> f64 = "kairo_now"
     fn open(width: i32, height: i32, offscreen: i32) -> i32 = "kairo_open"
@@ -13,6 +13,9 @@ priv extern service Native {
     fn texture(pixels: [u8]) = "kairo_texture"
     fn release() = "kairo_release"
     fn begin(depth: i32, r: f64, g: f64, b: f64) = "kairo_begin"
+    fn viewport(x: i32, y: i32, w: i32, h: i32) = "kairo_viewport"
+    fn clear_depth() = "kairo_clear_depth"
+    fn ui(verts: [f64]) -> i32 = "kairo_ui"
     fn lights(values: [f64]) = "kairo_lights"
     fn matrix(slot: i32, values: [f64]) = "kairo_matrix"
     fn draw(first: u32, count: u32, kind: i32, r: f64, g: f64, b: f64) -> i32 = "kairo_draw"

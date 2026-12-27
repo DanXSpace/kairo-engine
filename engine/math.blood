@@ -85,6 +85,12 @@ pub fn rotate(q: Quaternion, p: Vec3) -> Vec3 {
     return add(p, add(scale(t, q.w), cross(q.v, t)))
 }
 
+pub fn mul_quat(a: Quaternion, b: Quaternion) -> Quaternion {
+    let v = add(add(scale(b.v, a.w), scale(a.v, b.w)), cross(a.v, b.v))
+    let w = a.w * b.w - dot(a.v, b.v)
+    return Quaternion { v, w }
+}
+
 pub fn v4(x: f64, y: f64, z: f64, w: f64) -> Vec4 {
     return Vec4 { x: x, y: y, z: z, w: w }
 }

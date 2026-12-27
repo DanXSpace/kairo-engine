@@ -63,22 +63,15 @@ pub fn remove_copy(mut w: World, id: Entity) -> bool {
 }
 
 // Translate every part or none. Hidden cutaway walls still block placement.
-pub fn relocate(mut w: World, source: Entity, ray: Ray) -> bool {
-    if !valid(w, source) || w.slots[source.index].group == 0 {
+pub fn translate_group(mut w: World, group: u64, delta: Vec3) -> bool {
+    if group == 0 || group > w.groups.len() || !w.groups[group - 1].alive {
         return false
     }
-    let group = w.slots[source.index].group
-    let t = ray_plane(ray, Plane { normal: vec(0.0, 1.0, 0.0), offset: 0.0 })
-    if t < 0.0 {
-        return false
-    }
-    let hit = add(ray.origin, scale(ray.direction, t))
-    let p = w.poses[source.index].position
-    let delta = vec((hit.x * 4.0).round() * 0.25 - p.x, 0.0, (hit.z * 4.0).round() * 0.25 - p.z)
+    let shift = vec(delta.x, 0.0, delta.z)
     for i in 0..w.slots.len() {
         if w.slots[i].alive && w.slots[i].group == group {
             let b = occupied(w.poses[i], false)
-            let a = Bounds { low: add(b.low, delta), high: add(b.high, delta) }
+            let a = Bounds { low: add(b.low, shift), high: add(b.high, shift) }
             if a.low.x < -w.half_width || a.low.z < -w.half_depth || a.high.x > w.half_width || a.high.z > w.half_depth {
                 return false
             }
@@ -93,10 +86,152 @@ pub fn relocate(mut w: World, source: Entity, ray: Ray) -> bool {
     }
     for i in 0..w.slots.len() {
         if w.slots[i].alive && w.slots[i].group == group {
-            let dest = add(w.poses[i].position, delta)
-            w.poses[i].position = dest
+            w.poses[i].position = add(w.poses[i].position, shift)
         }
     }
-    w.groups[group - 1].anchor = add(w.groups[group - 1].anchor, delta)
+    w.groups[group - 1].anchor = add(w.groups[group - 1].anchor, shift)
     return true
+}
+
+pub fn relocate(mut w: World, source: Entity, ray: Ray) -> bool {
+    if !valid(w, source) || w.slots[source.index].group == 0 {
+        return false
+    }
+    let group = w.slots[source.index].group
+    let t = ray_plane(ray, Plane { normal: vec(0.0, 1.0, 0.0), offset: 0.0 })
+    if t < 0.0 {
+        return false
+    }
+    let hit = add(ray.origin, scale(ray.direction, t))
+    let p = w.poses[source.index].position
+    let delta = vec((hit.x * 4.0).round() * 0.25 - p.x, 0.0, (hit.z * 4.0).round() * 0.25 - p.z)
+    return translate_group(mut w, group, delta)
+}
+
+// Rotate every part and any attached rest point around the group's anchor.
+pub fn rotate_group(mut w: World, group: u64, delta_yaw: f64) -> bool {
+    if group == 0 || group > w.groups.len() || !w.groups[group - 1].alive {
+        return false
+    }
+    let anchor = w.groups[group - 1].anchor
+    let dq = axis_angle(vec(0.0, 1.0, 0.0), delta_yaw)
+    for i in 0..w.slots.len() {
+        if w.slots[i].alive && w.slots[i].group == group {
+            let p = add(anchor, rotate(dq, sub(w.poses[i].position, anchor)))
+            let candidate = Transform { position: p, rotation: mul_quat(dq, w.poses[i].rotation), size: w.poses[i].size }
+            let a = occupied(candidate, false)
+            if a.low.x < -w.half_width || a.low.z < -w.half_depth || a.high.x > w.half_width || a.high.z > w.half_depth {
+                return false
+            }
+            for j in 0..w.slots.len() {
+                if w.slots[j].alive && w.slots[j].group != group && !(w.visuals[j].mesh.shape is .Ground) {
+                    if intersects(a, occupied(w.poses[j], false)) {
+                        return false
+                    }
+                }
+            }
+        }
+    }
+    for i in 0..w.slots.len() {
+        if w.slots[i].alive && w.slots[i].group == group {
+            let p = add(anchor, rotate(dq, sub(w.poses[i].position, anchor)))
+            w.poses[i] = Transform { position: p, rotation: mul_quat(dq, w.poses[i].rotation), size: w.poses[i].size }
+            if w.slots[i].rest != 0 {
+                let r = w.rests[w.slots[i].rest - 1]
+                w.rests[w.slots[i].rest - 1] = RestPoint {
+                    approach: rotate(dq, r.approach),
+                    hip: rotate(dq, r.hip),
+                    yaw: r.yaw + delta_yaw,
+                    posture: r.posture,
+                }
+            }
+        }
+    }
+    w.groups[group - 1].yaw += delta_yaw
+    return true
+}
+
+// Uniformly scale a spawned prop around its floor anchor while staying clear of neighbors.
+pub fn scale_group(mut w: World, group: u64, factor: f64) -> bool {
+    if group == 0 || group > w.groups.len() || !w.groups[group - 1].alive {
+        return false
+    }
+    if w.groups[group - 1].kind.is_empty() || factor <= 0.0 {
+        return false
+    }
+    let next = w.groups[group - 1].scale * factor
+    if next < 0.45 || next > 2.25 {
+        return false
+    }
+    let anchor = w.groups[group - 1].anchor
+    let base = vec(anchor.x, 0.0, anchor.z)
+    for i in 0..w.slots.len() {
+        if w.slots[i].alive && w.slots[i].group == group {
+            let p = add(base, scale(sub(w.poses[i].position, base), factor))
+            let candidate = Transform { position: p, rotation: w.poses[i].rotation, size: scale(w.poses[i].size, factor) }
+            let a = occupied(candidate, false)
+            if a.low.x < -w.half_width || a.low.z < -w.half_depth || a.high.x > w.half_width || a.high.z > w.half_depth {
+                return false
+            }
+            for j in 0..w.slots.len() {
+                if w.slots[j].alive && w.slots[j].group != group && !(w.visuals[j].mesh.shape is .Ground) {
+                    if intersects(a, occupied(w.poses[j], false)) {
+                        return false
+                    }
+                }
+            }
+        }
+    }
+    for i in 0..w.slots.len() {
+        if w.slots[i].alive && w.slots[i].group == group {
+            let p = add(base, scale(sub(w.poses[i].position, base), factor))
+            w.poses[i] = Transform { position: p, rotation: w.poses[i].rotation, size: scale(w.poses[i].size, factor) }
+        }
+    }
+    w.groups[group - 1].scale = next
+    w.groups[group - 1].anchor = add(base, scale(sub(anchor, base), factor))
+    return true
+}
+
+pub fn remove_group(mut w: World, group: u64) -> bool {
+    if group == 0 || group > w.groups.len() || !w.groups[group - 1].alive {
+        return false
+    }
+    if w.groups[group - 1].kind.is_empty() {
+        return false
+    }
+    for i in 0..w.slots.len() {
+        if w.slots[i].alive && w.slots[i].group == group {
+            let ok = destroy(mut w, Entity { index: i, generation: w.slots[i].generation })
+            assert ok
+        }
+    }
+    w.groups[group - 1].alive = false
+    return true
+}
+
+pub fn group_bounds(w: World, group: u64) -> Option<Bounds> {
+    if group == 0 || group > w.groups.len() || !w.groups[group - 1].alive {
+        return .None
+    }
+    let found = false
+    let low = vec(0.0, 0.0, 0.0)
+    let high = vec(0.0, 0.0, 0.0)
+    for i in 0..w.slots.len() {
+        if w.slots[i].alive && w.slots[i].group == group {
+            let b = occupied(w.poses[i], false)
+            if !found {
+                low = b.low
+                high = b.high
+                found = true
+            } else {
+                low = vec(std.num.min(low.x, b.low.x), std.num.min(low.y, b.low.y), std.num.min(low.z, b.low.z))
+                high = vec(std.num.max(high.x, b.high.x), std.num.max(high.y, b.high.y), std.num.max(high.z, b.high.z))
+            }
+        }
+    }
+    if !found {
+        return .None
+    }
+    return .Some(Bounds { low, high })
 }

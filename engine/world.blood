@@ -10,7 +10,7 @@ pub struct Material { pub color: Vec3, pub mode: i32, pub power: f64 = 0.0 }
 pub struct MeshRenderer { pub mesh: Mesh, pub material: Material, pub spin: f64, pub placed: bool = false }
 @derive(Copy)
 pub struct Entity { pub index: u64, pub generation: u64 }
-pub struct SceneGroup { pub id: str, pub anchor: Vec3 }
+pub struct SceneGroup { pub id: str, pub anchor: Vec3, pub yaw: f64 = 0.0, pub scale: f64 = 1.0, pub kind: str = "", pub alive: bool = true }
 @derive(Copy)
 priv struct Slot { priv generation: u64, priv alive: bool, priv next: u64, priv wall: i32 = 0, priv hidden: bool = false, priv fixed: bool = false, priv group: u64 = 0, priv rest: u64 = 0 }
 
@@ -26,15 +26,21 @@ pub fn world() -> World {
 }
 
 pub fn name_group(mut w: World, start: u64, id: str) -> u64 {
+    return register_group(mut w, start, id, "")
+}
+
+pub fn register_group(mut w: World, start: u64, id: str, kind: str) -> u64 {
     assert start < w.slots.len() && !id.is_empty()
     for existing in w.groups {
-        assert existing.id != id
+        assert !existing.alive || existing.id != id
     }
     let number = w.groups.len() + 1
-    w.groups.push(SceneGroup { id: id.clone(), anchor: w.poses[start].position })
+    w.groups.push(SceneGroup { id: id.clone(), anchor: w.poses[start].position, kind: kind.clone() })
     for i in start..w.slots.len() {
-        w.slots[i].fixed = false
-        w.slots[i].group = number
+        if w.slots[i].alive {
+            w.slots[i].fixed = false
+            w.slots[i].group = number
+        }
     }
     return number
 }
@@ -43,7 +49,23 @@ pub fn group_id(w: World, id: Entity) -> Option<str> {
     if !valid(w, id) || w.slots[id.index].group == 0 {
         return .None
     }
-    return .Some(w.groups[w.slots[id.index].group - 1].id.clone())
+    let g = w.slots[id.index].group - 1
+    if !w.groups[g].alive {
+        return .None
+    }
+    return .Some(w.groups[g].id.clone())
+}
+
+pub fn group_entity(w: World, group: u64) -> Entity {
+    if group == 0 || group > w.groups.len() || !w.groups[group - 1].alive {
+        return Entity { index: 0, generation: 0 }
+    }
+    for i in 0..w.slots.len() {
+        if w.slots[i].alive && w.slots[i].group == group {
+            return Entity { index: i, generation: w.slots[i].generation }
+        }
+    }
+    return Entity { index: 0, generation: 0 }
 }
 
 pub fn valid(w: World, id: Entity) -> bool {

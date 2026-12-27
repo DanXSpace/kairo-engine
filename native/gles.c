@@ -4,7 +4,8 @@
 #include <stdlib.h>
 
 static GLuint program, buffers[2], vao, texture;
-static GLint model, vp, color, mode, lights, light_count;
+static GLuint ui_program, ui_vbo, ui_vao;
+static GLint model, vp, color, mode, lights, light_count, ui_screen;
 static size_t indices;
 
 static GLuint shader(GLenum type, const char *path) {
@@ -78,6 +79,31 @@ int32_t kairo_upload(const double *v,size_t nv,const uint32_t *ix,size_t ni,cons
         glEnableVertexAttribArray(i);
         glVertexAttribPointer(i,3,GL_FLOAT,GL_FALSE,9*sizeof(float),(void*)(i*3*sizeof(float)));
     }
+    GLuint uvs=shader(GL_VERTEX_SHADER,"shaders/ui.vert");
+    GLuint ufs=shader(GL_FRAGMENT_SHADER,"shaders/ui.frag");
+    ui_program=glCreateProgram();
+    if (uvs) { glAttachShader(ui_program,uvs); glDeleteShader(uvs); }
+    if (ufs) { glAttachShader(ui_program,ufs); glDeleteShader(ufs); }
+    if (!uvs || !ufs) return 0;
+    glLinkProgram(ui_program);
+    glGetProgramiv(ui_program,GL_LINK_STATUS,&ok);
+    if (!ok) {
+        char log[2048];
+        glGetProgramInfoLog(ui_program,sizeof log,NULL,log);
+        fprintf(stderr,"UI link error: %s\n",log);
+        return 0;
+    }
+    ui_screen=glGetUniformLocation(ui_program,"screen");
+    glGenVertexArrays(1,&ui_vao);
+    glBindVertexArray(ui_vao);
+    glGenBuffers(1,&ui_vbo);
+    glBindBuffer(GL_ARRAY_BUFFER,ui_vbo);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0,2,GL_FLOAT,GL_FALSE,6*sizeof(float),(void*)0);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1,4,GL_FLOAT,GL_FALSE,6*sizeof(float),(void*)(2*sizeof(float)));
+    glBindVertexArray(vao);
+    glUseProgram(program);
     return glGetError()==GL_NO_ERROR;
 }
 
@@ -88,16 +114,60 @@ void kairo_release(void) {
     glDeleteTextures(1,&texture);
     texture=0;
     glDeleteProgram(program);
+    glDeleteVertexArrays(1,&ui_vao);
+    glDeleteBuffers(1,&ui_vbo);
+    glDeleteProgram(ui_program);
     vao=program=buffers[0]=buffers[1]=0;
+    ui_vao=ui_vbo=ui_program=0;
+}
+
+void kairo_viewport(int32_t x,int32_t y,int32_t w,int32_t h) {
+    glViewport(x,y,w,h);
+}
+
+void kairo_clear_depth(void) {
+    glClear(GL_DEPTH_BUFFER_BIT);
 }
 
 void kairo_begin(int32_t depth,double r,double g,double b) {
     extern double kairo_axis(int32_t);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_BLEND);
     glViewport(0,0,kairo_axis(0),kairo_axis(1));
     glClearColor(r,g,b,1);
     glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    glUseProgram(program);
+    glBindVertexArray(vao);
     if (depth) { glEnable(GL_DEPTH_TEST); glEnable(GL_CULL_FACE); }
     else { glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); }
+}
+
+int32_t kairo_ui(const double *verts,size_t n) {
+    extern double kairo_axis(int32_t);
+    if (!n) return 1;
+    if (n%18) return 0;
+    float *data=malloc(n*sizeof(float));
+    if (!data) return 0;
+    for (size_t i=0;i<n;i++) data[i]=(float)verts[i];
+    int w=(int)kairo_axis(0), h=(int)kairo_axis(1);
+    glViewport(0,0,w,h);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+    glUseProgram(ui_program);
+    glUniform2f(ui_screen,(float)w,(float)h);
+    glBindVertexArray(ui_vao);
+    glBindBuffer(GL_ARRAY_BUFFER,ui_vbo);
+    glBufferData(GL_ARRAY_BUFFER,n*sizeof(float),data,GL_STREAM_DRAW);
+    free(data);
+    glDrawArrays(GL_TRIANGLES,0,(GLsizei)(n/6));
+    glDisable(GL_BLEND);
+    glBindVertexArray(vao);
+    glUseProgram(program);
+    GLenum err=glGetError();
+    if (err) fprintf(stderr,"GL ui draw error 0x%x\n",err);
+    return !err;
 }
 
 void kairo_matrix(int32_t slot,const double *m,size_t n) {
@@ -118,9 +188,9 @@ int32_t kairo_draw(uint32_t first,uint32_t count,int32_t kind,double r,double g,
 }
 
 int32_t kairo_capture(void) {
-    GLint v[4];
-    glGetIntegerv(GL_VIEWPORT,v);
-    int w=v[2], h=v[3];
+    extern double kairo_axis(int32_t);
+    int w=(int)kairo_axis(0), h=(int)kairo_axis(1);
+    glViewport(0,0,w,h);
     unsigned char *pixels=malloc((size_t)w*h*4);
     if (!pixels) return 0;
     glReadPixels(0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
