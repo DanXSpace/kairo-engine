@@ -51,6 +51,13 @@ bench:
 	KAIRO_OFFSCREEN=1 KAIRO_FIXED=1 KAIRO_FRAMES=600 KAIRO_DEMO=4 KAIRO_WIDTH=1920 KAIRO_HEIGHT=1080 build/release/kairo
 .DELETE_ON_ERROR:
 
-.PHONY: window-test
+.PHONY: window-test probe-sdl3
 window-test: build
 	xvfb-run -a -s "-screen 0 1280x800x24" python3 tools/check_window.py $(OUT)/kairo
+probe-sdl3:
+	mkdir -p build
+	glslc probes/sdl3_triangle.vert -o build/sdl3_triangle.vert.spv
+	glslc probes/sdl3_triangle.frag -o build/sdl3_triangle.frag.spv
+	clang -std=c11 -Wall -Wextra probes/sdl3_gpu.c -lSDL3 -o build/sdl3-probe
+	build/sdl3-probe build/sdl3_triangle.vert.spv build/sdl3_triangle.frag.spv build/sdl3_triangle.ppm
+	python3 tools/check_frame.py triangle build/sdl3_triangle.ppm build/sdl3_triangle.png
