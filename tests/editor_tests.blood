@@ -108,9 +108,10 @@ test "transform gizmo picks axes and drags groups along X, Yaw and Scale" {
     assert update_gizmo_drag(mut gz, mut w, gnum, drag_rot)
     assert (w.groups[gnum - 1].yaw - 1.5707963267948966).abs() < 0.01
 
-    // Scale gizmo: drag outward to enlarge spawned crate.
+    // Scale gizmo: non-resizable furniture ignores picks, while spawned props scale cleanly.
     gz.mode = .Scale
     let ray_scl = Ray { origin: vec(rot_origin.x + 0.74, rot_origin.y + 3.0, rot_origin.z), direction: vec(0.0, -1.0, 0.0) }
+    assert pick_gizmo(.Scale, rot_origin, false, ray_scl) == .None
     assert pick_gizmo(.Scale, rot_origin, true, ray_scl) == .X
     assert begin_gizmo_drag(mut gz, .X, rot_origin, ray_scl)
     let drag_scl = Ray { origin: vec(rot_origin.x + 1.1, rot_origin.y + 3.0, rot_origin.z), direction: vec(0.0, -1.0, 0.0) }
@@ -146,4 +147,16 @@ test "play mode tests live edits and stop restores pre-play transforms and camer
     assert clock.ticks == 0
     assert distance(restored_cam.focus, cam.focus) < 0.0001
     assert ed.selected_group == gnum
+}
+
+test "full 360 degree group rotation wraps yaw cleanly for unmodified layout reload" {
+    let w = world()
+    let g = geometry()
+    let _ = apartment(mut w, mut g)
+    let baseline = encode_layout(w)
+    for i in 0..4 {
+        assert rotate_group(mut w, 3, 1.5707963267948966)
+    }
+    assert w.groups[2].yaw.abs() < 0.0001
+    assert decode_layout(mut w, baseline)
 }

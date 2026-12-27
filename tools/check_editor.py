@@ -84,8 +84,8 @@ try:
     table = next(g for g in data["groups"] if g["id"] == "coffee_table")
     assert abs(table["x"] - (-3.20)) < 0.01, table
 
-    # Enter Play Mode via P, walk right with D, capture Play Mode frame, then stop Play Mode.
-    action("enter play mode", "key", "p")
+    # Enter Play Mode via the top-right '> PLAY' toolbar button (width=1280 -> play_x=1164..1268, y=6..34).
+    action("enter play mode via toolbar button", "mousemove", 1215, 20, "click", 1)
     time.sleep(0.18)
     action("walk in play mode", "keydown", "d", "sleep", "0.22")
     xdo("keyup", "d")
@@ -94,7 +94,8 @@ try:
     assert max(abs(a - b) for a, b in zip(play_shot.getpixel((80, 400)), (19, 25, 32))) > 4, "hierarchy panel still visible in play mode"
     play_shot.save("build/editor_play.png")
 
-    action("exit play mode", "key", "p")
+    # Exit Play Mode via the 'STOP' toolbar button and verify immediate Edit panel restoration.
+    action("exit play mode via toolbar button", "mousemove", 1215, 20, "click", 1)
     wait_for(lambda: max(abs(a - b) for a, b in zip(grab().getpixel((80, 400)), (19, 25, 32))) <= 2, "restore edit panels after play mode")
 
     xdo("key", "Escape")

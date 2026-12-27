@@ -597,6 +597,7 @@ pub fn run_editor() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
         cutaway(mut items, backward(cam))
 
         // Build UI and process panel/toolbar clicks before viewport picking.
+        let was_playing = ed.playing
         canvas.verts.clear()
         let ui_changed = draw_editor_ui(
             mut ed, mut items, mut a, mut cam, mut desired, mut clock,
@@ -605,8 +606,20 @@ pub fn run_editor() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
         if ui_changed {
             rebake(items)
         }
-        // Refresh layout in case Play/Stop button toggled mode this frame.
+        // Keep camera, rig, cutaways and UI synchronized on the exact click frame that toggles Play/Stop.
         let active_layout = editor_layout(win_w, win_h, ed.playing)
+        if was_playing != ed.playing {
+            if ed.playing {
+                cam = settle_follow(mut a, desired, 0.0)
+                resident(mut a, rig_ball)
+            }
+            cutaway(mut items, backward(cam))
+            canvas.verts.clear()
+            let _ = draw_editor_ui(
+                mut ed, mut items, mut a, mut cam, mut desired, mut clock,
+                kit, catalog, active_layout, layout_path, stats, mx, my, false, mut canvas,
+            )
+        }
         let vp_rect = active_layout.viewport
         let vp_aspect = std.num.max(0.1, vp_rect.w / std.num.max(1.0, vp_rect.h))
         let vp_mat = camera_matrix(cam, vp_aspect)

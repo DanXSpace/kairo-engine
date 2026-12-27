@@ -25,15 +25,7 @@ priv fn smoothstep(t: f64) -> f64 {
 }
 
 priv fn angle_lerp(from: f64, to: f64, t: f64) -> f64 {
-    let pi = 3.141592653589793
-    let diff = to - from
-    while diff > pi {
-        diff -= 2.0 * pi
-    }
-    while diff < -pi {
-        diff += 2.0 * pi
-    }
-    return from + diff * t
+    return from + wrap_angle(to - from) * t
 }
 
 priv fn floor_at(a: Walker, x: f64, z: f64) -> f64 {

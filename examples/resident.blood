@@ -28,7 +28,8 @@ priv fn resident(mut a: Walker, ball: Mesh) {
     let sitting = if a.pose_posture == .Sitting { s } else { 0.0 }
     let sleeping = if a.pose_posture == .Sleeping { s } else { 0.0 }
     let swing = a.phase.sin() * a.stride
-    let stand_hip = add(a.feet, vec(0.0, 0.909, 0.0))
+    let base_floor = if s > 0.0 { floor_at(a, a.feet.x, a.feet.z) } else { 0.0 }
+    let stand_hip = add(a.feet, vec(0.0, 0.909 + base_floor, 0.0))
     let hip = lerp(stand_hip, a.hip, s)
     let yaw = if s > 0.0 { angle_lerp(a.stand_yaw, a.rest_yaw, s) } else { a.yaw }
     let tilt = sleeping * 1.570796
@@ -43,7 +44,7 @@ priv fn resident(mut a: Walker, ball: Mesh) {
     part(mut a.body, mut r, vec(0.0, 0.69, -0.02), vec(0.32, 0.36, 0.32), 0.0, skin, true)
     part(mut a.body, mut r, vec(0.0, 0.77, 0.01), vec(0.35, 0.25, 0.36), 0.0, hair, true)
     part(mut a.body, mut r, vec(0.0, 0.67, 0.08), vec(0.33, 0.27, 0.23), 0.0, hair, true)
-    let lift = -1.0
+    let lift = if s == 0.0 { -1.0 } else { 0.0 }
     for i in 0..2 {
         let side = i.to_f64()*2.0 - 1.0
         part(mut a.body, mut r, vec(0.061*side, 0.675, -0.169), vec(0.029, 0.042 + (0.009 - 0.042) * sleeping, 0.023), 0.0, hair, true)

@@ -69,6 +69,9 @@ pub fn gizmo_handles(mode: GizmoMode, origin: Vec3, resizable: bool) -> Vec<Gizm
 }
 
 pub fn pick_gizmo(mode: GizmoMode, origin: Vec3, resizable: bool, ray: Ray) -> GizmoAxis {
+    if mode == .Scale && !resizable {
+        return GizmoAxis.None
+    }
     let handles = gizmo_handles(mode, origin, resizable)
     let nearest = 1.0e30
     let hit = GizmoAxis.None
@@ -137,14 +140,8 @@ pub fn update_gizmo_drag(mut g: GizmoState, mut w: World, group: u64, ray: Ray) 
     }
     if g.mode == .Rotate {
         let angle = (hit.x - origin.x).atan2(hit.z - origin.z)
-        let diff = angle - g.start_angle
+        let diff = wrap_angle(angle - g.start_angle)
         let pi = 3.141592653589793
-        while diff > pi {
-            diff -= 2.0 * pi
-        }
-        while diff < -pi {
-            diff += 2.0 * pi
-        }
         let quarter = (diff / (pi * 0.5)).round().to_i32()
         let delta_steps = quarter - g.applied_steps
         if delta_steps != 0 {

@@ -6,7 +6,8 @@
 static GLuint program, buffers[2], vao, texture;
 static GLuint ui_program, ui_vbo, ui_vao;
 static GLint model, vp, color, mode, lights, light_count, ui_screen;
-static size_t indices;
+static float *ui_scratch;
+static size_t indices, ui_cap;
 
 static GLuint shader(GLenum type, const char *path) {
     FILE *file=fopen(path,"rb");
@@ -117,6 +118,9 @@ void kairo_release(void) {
     glDeleteVertexArrays(1,&ui_vao);
     glDeleteBuffers(1,&ui_vbo);
     glDeleteProgram(ui_program);
+    free(ui_scratch);
+    ui_scratch=NULL;
+    ui_cap=0;
     vao=program=buffers[0]=buffers[1]=0;
     ui_vao=ui_vbo=ui_program=0;
 }
@@ -146,10 +150,15 @@ int32_t kairo_ui(const double *verts,size_t n) {
     extern double kairo_axis(int32_t);
     if (!n) return 1;
     if (n%18) return 0;
-    float *data=malloc(n*sizeof(float));
-    if (!data) return 0;
-    for (size_t i=0;i<n;i++) data[i]=(float)verts[i];
     int w=(int)kairo_axis(0), h=(int)kairo_axis(1);
+    if (w<=0 || h<=0) return 1;
+    if (n>ui_cap) {
+        float *grown=realloc(ui_scratch,n*sizeof(float));
+        if (!grown) return 0;
+        ui_scratch=grown;
+        ui_cap=n;
+    }
+    for (size_t i=0;i<n;i++) ui_scratch[i]=(float)verts[i];
     glViewport(0,0,w,h);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
@@ -159,8 +168,7 @@ int32_t kairo_ui(const double *verts,size_t n) {
     glUniform2f(ui_screen,(float)w,(float)h);
     glBindVertexArray(ui_vao);
     glBindBuffer(GL_ARRAY_BUFFER,ui_vbo);
-    glBufferData(GL_ARRAY_BUFFER,n*sizeof(float),data,GL_STREAM_DRAW);
-    free(data);
+    glBufferData(GL_ARRAY_BUFFER,n*sizeof(float),ui_scratch,GL_STREAM_DRAW);
     glDrawArrays(GL_TRIANGLES,0,(GLsizei)(n/6));
     glDisable(GL_BLEND);
     glBindVertexArray(vao);
@@ -190,11 +198,13 @@ int32_t kairo_draw(uint32_t first,uint32_t count,int32_t kind,double r,double g,
 int32_t kairo_capture(void) {
     extern double kairo_axis(int32_t);
     int w=(int)kairo_axis(0), h=(int)kairo_axis(1);
+    const char *path=getenv("KAIRO_CAPTURE");
+    if (w<=0 || h<=0 || !path || !*path) return 0;
     glViewport(0,0,w,h);
     unsigned char *pixels=malloc((size_t)w*h*4);
     if (!pixels) return 0;
     glReadPixels(0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
-    FILE *f=fopen(getenv("KAIRO_CAPTURE"),"wb");
+    FILE *f=fopen(path,"wb");
     if (!f) { perror("Screenshot"); free(pixels); return 0; }
     fprintf(f,"P6\n%d %d\n255\n",w,h);
     for (int y=h-1;y>=0;y--) {

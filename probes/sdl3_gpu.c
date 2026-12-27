@@ -38,26 +38,37 @@ int main(int argc, char **argv) {
     }
     const uint32_t width = 960;
     const uint32_t height = 540;
+    int status = 0;
+    SDL_GPUDevice *device = NULL;
+    SDL_GPUShader *vert = NULL;
+    SDL_GPUShader *frag = NULL;
+    SDL_GPUGraphicsPipeline *pipeline = NULL;
+    SDL_GPUBuffer *vbuf = NULL;
+    SDL_GPUBuffer *ibuf = NULL;
+    SDL_GPUTransferBuffer *upload = NULL;
+    SDL_GPUTexture *target = NULL;
+    SDL_GPUTransferBuffer *download = NULL;
+    SDL_GPUFence *fence = NULL;
+    FILE *out = NULL;
+    int download_mapped = 0;
+
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return 3;
     }
-    SDL_GPUDevice *device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV, true, NULL);
+    device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV, true, NULL);
     if (!device) {
         fprintf(stderr, "SDL_CreateGPUDevice failed: %s\n", SDL_GetError());
-        SDL_Quit();
-        return 3;
+        status = 3;
+        goto cleanup;
     }
     printf("SDL3 GPU driver: %s\n", SDL_GetGPUDeviceDriver(device));
 
-    SDL_GPUShader *vert = load_spirv(device, argv[1], SDL_GPU_SHADERSTAGE_VERTEX);
-    SDL_GPUShader *frag = load_spirv(device, argv[2], SDL_GPU_SHADERSTAGE_FRAGMENT);
+    vert = load_spirv(device, argv[1], SDL_GPU_SHADERSTAGE_VERTEX);
+    frag = load_spirv(device, argv[2], SDL_GPU_SHADERSTAGE_FRAGMENT);
     if (!vert || !frag) {
-        if (vert) SDL_ReleaseGPUShader(device, vert);
-        if (frag) SDL_ReleaseGPUShader(device, frag);
-        SDL_DestroyGPUDevice(device);
-        SDL_Quit();
-        return 4;
+        status = 4;
+        goto cleanup;
     }
 
     SDL_GPUVertexBufferDescription vb_desc = {
@@ -92,14 +103,13 @@ int main(int argc, char **argv) {
             .num_color_targets = 1,
         },
     };
-    SDL_GPUGraphicsPipeline *pipeline = SDL_CreateGPUGraphicsPipeline(device, &pipe_info);
-    SDL_ReleaseGPUShader(device, vert);
-    SDL_ReleaseGPUShader(device, frag);
+    pipeline = SDL_CreateGPUGraphicsPipeline(device, &pipe_info);
+    SDL_ReleaseGPUShader(device, vert); vert = NULL;
+    SDL_ReleaseGPUShader(device, frag); frag = NULL;
     if (!pipeline) {
         fprintf(stderr, "SDL_CreateGPUGraphicsPipeline failed: %s\n", SDL_GetError());
-        SDL_DestroyGPUDevice(device);
-        SDL_Quit();
-        return 4;
+        status = 4;
+        goto cleanup;
     }
 
     const Vertex verts[3] = {
@@ -109,19 +119,19 @@ int main(int argc, char **argv) {
     };
     const uint32_t indices[3] = { 0, 1, 2 };
 
-    SDL_GPUBuffer *vbuf = SDL_CreateGPUBuffer(device, &(SDL_GPUBufferCreateInfo){
+    vbuf = SDL_CreateGPUBuffer(device, &(SDL_GPUBufferCreateInfo){
         .usage = SDL_GPU_BUFFERUSAGE_VERTEX,
         .size = sizeof(verts),
     });
-    SDL_GPUBuffer *ibuf = SDL_CreateGPUBuffer(device, &(SDL_GPUBufferCreateInfo){
+    ibuf = SDL_CreateGPUBuffer(device, &(SDL_GPUBufferCreateInfo){
         .usage = SDL_GPU_BUFFERUSAGE_INDEX,
         .size = sizeof(indices),
     });
-    SDL_GPUTransferBuffer *upload = SDL_CreateGPUTransferBuffer(device, &(SDL_GPUTransferBufferCreateInfo){
+    upload = SDL_CreateGPUTransferBuffer(device, &(SDL_GPUTransferBufferCreateInfo){
         .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
         .size = sizeof(verts) + sizeof(indices),
     });
-    SDL_GPUTexture *target = SDL_CreateGPUTexture(device, &(SDL_GPUTextureCreateInfo){
+    target = SDL_CreateGPUTexture(device, &(SDL_GPUTextureCreateInfo){
         .type = SDL_GPU_TEXTURETYPE_2D,
         .format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
         .usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
@@ -130,22 +140,38 @@ int main(int argc, char **argv) {
         .layer_count_or_depth = 1,
         .num_levels = 1,
     });
-    SDL_GPUTransferBuffer *download = SDL_CreateGPUTransferBuffer(device, &(SDL_GPUTransferBufferCreateInfo){
+    download = SDL_CreateGPUTransferBuffer(device, &(SDL_GPUTransferBufferCreateInfo){
         .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
         .size = width * height * 4,
     });
     if (!vbuf || !ibuf || !upload || !target || !download) {
         fprintf(stderr, "Failed to allocate GPU resources: %s\n", SDL_GetError());
-        return 4;
+        status = 4;
+        goto cleanup;
     }
 
     uint8_t *mapped = SDL_MapGPUTransferBuffer(device, upload, false);
+    if (!mapped) {
+        fprintf(stderr, "SDL_MapGPUTransferBuffer(upload) failed: %s\n", SDL_GetError());
+        status = 4;
+        goto cleanup;
+    }
     SDL_memcpy(mapped, verts, sizeof(verts));
     SDL_memcpy(mapped + sizeof(verts), indices, sizeof(indices));
     SDL_UnmapGPUTransferBuffer(device, upload);
 
     SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(device);
+    if (!cmd) {
+        fprintf(stderr, "SDL_AcquireGPUCommandBuffer failed: %s\n", SDL_GetError());
+        status = 5;
+        goto cleanup;
+    }
     SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+    if (!copy) {
+        fprintf(stderr, "SDL_BeginGPUCopyPass(upload) failed: %s\n", SDL_GetError());
+        status = 5;
+        goto cleanup;
+    }
     SDL_UploadToGPUBuffer(copy,
         &(SDL_GPUTransferBufferLocation){ .transfer_buffer = upload, .offset = 0 },
         &(SDL_GPUBufferRegion){ .buffer = vbuf, .offset = 0, .size = sizeof(verts) },
@@ -163,6 +189,11 @@ int main(int argc, char **argv) {
         .store_op = SDL_GPU_STOREOP_STORE,
     };
     SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(cmd, &color_target, 1, NULL);
+    if (!pass) {
+        fprintf(stderr, "SDL_BeginGPURenderPass failed: %s\n", SDL_GetError());
+        status = 5;
+        goto cleanup;
+    }
     SDL_BindGPUGraphicsPipeline(pass, pipeline);
     SDL_BindGPUVertexBuffers(pass, 0, &(SDL_GPUBufferBinding){ .buffer = vbuf, .offset = 0 }, 1);
     SDL_BindGPUIndexBuffer(pass, &(SDL_GPUBufferBinding){ .buffer = ibuf, .offset = 0 }, SDL_GPU_INDEXELEMENTSIZE_32BIT);
@@ -170,38 +201,67 @@ int main(int argc, char **argv) {
     SDL_EndGPURenderPass(pass);
 
     SDL_GPUCopyPass *readback = SDL_BeginGPUCopyPass(cmd);
+    if (!readback) {
+        fprintf(stderr, "SDL_BeginGPUCopyPass(download) failed: %s\n", SDL_GetError());
+        status = 5;
+        goto cleanup;
+    }
     SDL_DownloadFromGPUTexture(readback,
         &(SDL_GPUTextureRegion){ .texture = target, .w = width, .h = height, .d = 1 },
         &(SDL_GPUTextureTransferInfo){ .transfer_buffer = download, .offset = 0, .pixels_per_row = width, .rows_per_layer = height });
     SDL_EndGPUCopyPass(readback);
 
-    SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
     if (!fence || !SDL_WaitForGPUFences(device, true, &fence, 1)) {
         fprintf(stderr, "GPU submit/wait failed: %s\n", SDL_GetError());
-        return 5;
+        status = 5;
+        goto cleanup;
     }
-    SDL_ReleaseGPUFence(device, fence);
 
     const uint8_t *rgba = SDL_MapGPUTransferBuffer(device, download, false);
-    FILE *out = fopen(argv[3], "wb");
+    if (!rgba) {
+        fprintf(stderr, "SDL_MapGPUTransferBuffer(download) failed: %s\n", SDL_GetError());
+        status = 6;
+        goto cleanup;
+    }
+    download_mapped = 1;
+
+    out = fopen(argv[3], "wb");
     if (!out) {
         fprintf(stderr, "Failed to open %s\n", argv[3]);
-        return 6;
+        status = 6;
+        goto cleanup;
     }
-    fprintf(out, "P6\n%u %u\n255\n", width, height);
+    if (fprintf(out, "P6\n%u %u\n255\n", width, height) < 0) {
+        status = 6;
+        goto cleanup;
+    }
     for (uint32_t i = 0; i < width * height; i++) {
-        fwrite(rgba + i * 4, 1, 3, out);
+        if (fwrite(rgba + i * 4, 1, 3, out) != 3) {
+            status = 6;
+            goto cleanup;
+        }
     }
-    fclose(out);
-    SDL_UnmapGPUTransferBuffer(device, download);
+    if (fclose(out) != 0) {
+        out = NULL;
+        status = 6;
+        goto cleanup;
+    }
+    out = NULL;
 
-    SDL_ReleaseGPUTransferBuffer(device, download);
-    SDL_ReleaseGPUTransferBuffer(device, upload);
-    SDL_ReleaseGPUTexture(device, target);
-    SDL_ReleaseGPUBuffer(device, ibuf);
-    SDL_ReleaseGPUBuffer(device, vbuf);
-    SDL_ReleaseGPUGraphicsPipeline(device, pipeline);
-    SDL_DestroyGPUDevice(device);
+cleanup:
+    if (out) fclose(out);
+    if (download_mapped && device && download) SDL_UnmapGPUTransferBuffer(device, download);
+    if (fence && device) SDL_ReleaseGPUFence(device, fence);
+    if (download && device) SDL_ReleaseGPUTransferBuffer(device, download);
+    if (upload && device) SDL_ReleaseGPUTransferBuffer(device, upload);
+    if (target && device) SDL_ReleaseGPUTexture(device, target);
+    if (ibuf && device) SDL_ReleaseGPUBuffer(device, ibuf);
+    if (vbuf && device) SDL_ReleaseGPUBuffer(device, vbuf);
+    if (pipeline && device) SDL_ReleaseGPUGraphicsPipeline(device, pipeline);
+    if (vert && device) SDL_ReleaseGPUShader(device, vert);
+    if (frag && device) SDL_ReleaseGPUShader(device, frag);
+    if (device) SDL_DestroyGPUDevice(device);
     SDL_Quit();
-    return 0;
+    return status;
 }

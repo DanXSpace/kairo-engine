@@ -147,7 +147,7 @@ pub fn rotate_group(mut w: World, group: u64, delta_yaw: f64) -> bool {
             }
         }
     }
-    w.groups[group - 1].yaw += delta_yaw
+    w.groups[group - 1].yaw = wrap_angle(w.groups[group - 1].yaw + delta_yaw)
     return true
 }
 
