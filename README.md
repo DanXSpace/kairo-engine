@@ -71,6 +71,7 @@ For simulation alone, use `KAIRO_HEADLESS=1`. See [validation](#validation) for 
 | Tab, O, R | Toggle orbit/free movement, toggle projection, reset scene camera |
 | Left click, N | Select an object or group, toggle surface normals |
 | B | Point at open floor and move selected apartment furniture there. In the sandbox, place a copy. |
+| K, L | Save or reload apartment furniture layout JSON (`KAIRO_LAYOUT` or `build/apartment-layout.json`) |
 | Delete | Remove a placed sandbox copy |
 | Space, period, minus/equal | Pause, step while paused, halve/double rate |
 | Escape or window close | Quit |
@@ -93,7 +94,7 @@ Official runs include the hello probe, check, native tests, build and lint. Smok
 
 ## Configuration
 
-Numeric flags use 1 for enabled. KAIRO_WIDTH and KAIRO_HEIGHT default to 960 and 540. KAIRO_FRAMES bounds a run. KAIRO_OFFSCREEN creates an EGL pbuffer. KAIRO_FIXED feeds 1/60 second per frame. KAIRO_CAPTURE overwrites its target with a binary PPM of the final frame before swap. Offscreen, capture and headless runs default to one frame. KAIRO_PICK selects the screen center on frame one. KAIRO_NORMALS starts in normal view.
+Numeric flags use 1 for enabled. KAIRO_WIDTH and KAIRO_HEIGHT default to 960 and 540. KAIRO_FRAMES bounds a run. KAIRO_OFFSCREEN creates an EGL pbuffer. KAIRO_FIXED feeds 1/60 second per frame. KAIRO_CAPTURE overwrites its target with a binary PPM of the final frame before swap. Offscreen, capture and headless runs default to one frame. KAIRO_PICK selects the screen center on frame one. KAIRO_NORMALS starts in normal view. KAIRO_LAYOUT specifies a JSON furniture layout path loaded at startup (if present) and used by K/L in demo 3.
 
 See [architecture](ARCHITECTURE.md), [graphics decision](GRAPHICS_BACKEND.md), [measurements](PERFORMANCE.md), [open issues](KNOWN_ISSUES.md), [roadmap](ROADMAP.md), [development history](DEVELOPMENT_LOG.md), [agent guidance](AGENTS.md) and [Empire](EMPIRE_DESIGN.md).
 

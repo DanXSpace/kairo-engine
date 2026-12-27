@@ -4,7 +4,7 @@ Provisional decision, 2026-12-27. Use EGL and OpenGL ES 3 for the current Linux 
 
 | Path | Assessment |
 |---|---|
-| SDL3 GPU | C API fits a scalar and slice shim. Explicit device, command buffers, copy and render passes, texture, depth, sampler, buffer and pipeline handles. Test validation and shader bindings with SPIR-V on Vulkan and MSL or metallib on Metal. SDL3 and shader tools were absent at the initial probe. Still untested. |
+| SDL3 GPU | C API fits a scalar and slice shim. Explicit device, command buffers, copy and render passes, texture, depth, sampler, buffer and pipeline handles. Linux SPIR-V/Vulkan offscreen triangle verified in `probes/sdl3_gpu.c` (`make probe-sdl3`) with SDL3 3.4.22 on Radeon RX 9070 XT (RADV), including `SDL_VIDEODRIVER=offscreen`, matching `tools/check_frame.py triangle`. Metal/MSL on Apple Silicon still untested. |
 | Metal plus Vulkan | Native debugging and explicit ownership, two shader and surface paths plus synchronization and backend-specific bindings. Linux now exposes an NVIDIA device. No Apple host available. Deferred. |
 | [Blood gpu](https://github.com/anomalyco/blood/tree/v0.0.25/pkg/gpu) | Useful resource and host contracts. Its simulation layer does not rasterize. pkg/shader handles WGSL data. A real driver is still needed. |
 | EGL GLES | Available now. Runtime GLSL ES compilation, driver-managed synchronization, indexed buffers, depth attachment, sampled textures and uniforms. One implicit pass per surface. Inspect compile/link logs, GL errors and framebuffer pixels. Linux only. |

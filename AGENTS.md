@@ -1,6 +1,6 @@
 # Working on Kairo
 
-Read README.md, BLOOD_NOTES.md and KNOWN_ISSUES.md before editing. The next milestone is the first character and apartment collision controller. See CONTRIBUTING.md for the public collaboration workflow.
+Read README.md, BLOOD_NOTES.md and KNOWN_ISSUES.md before editing. The next milestone is Milestone 6 (standalone editor, hierarchy, inspector, gizmos, asset browser and play mode). See CONTRIBUTING.md for the public collaboration workflow.
 
 1. Check git status and preserve unrelated work. Use focused local commits. Keep temporary builds and raw PPMs in build/.
 2. Treat package.blood as the version authority. Read the matching upstream [Blood skill](https://github.com/anomalyco/blood/blob/v0.0.25/skills/blood/SKILL.md) and relevant language guide. Verify syntax and ABI with the compiler. Capture an isolated reproduction for any upstream failure.

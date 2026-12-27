@@ -11,10 +11,10 @@
 
 * One context, one combined mesh upload and one contact texture. Shader loading expects the repository root as the working directory. To exercise a missing shader, launch an offscreen example from another directory. It exits 4.
 * Apartment walls switch at camera direction boundaries. Window views are procedural flat skyline materials. Contact darkening approximates upright footprints on a 16 m square. No dynamic shadows. Ground maps refresh after grouped moves, while sandbox copies share the initial static map.
-* Group movement uses conservative axis-aligned boxes and checks destination overlap. It can reject a close fit and has no swept collision, undo, rotation gizmo or persistence. A blocked move leaves the selection unchanged. Some items are fixed. The table and chairs move as one group.
-* The engine has no generic asset cache, general hierarchy, scene serialization, full physics, skeletal asset playback, editor or gameplay UI. Empire simulation has not started.
-* The controller assumes a flat floor. The visual rig adjusts to rug and tile heights using shoe bounds, so a foot can lift early at a surface edge. Furniture uses conservative boxes. Limbs can clip near obstacles, the camera can switch angles abruptly in tight spaces, and rest poses switch instantly. Only the middle sofa seat and the left side of the bed have interaction points. Routes are player-controlled.
+* Group movement uses conservative axis-aligned boxes and checks destination overlap. It can reject a close fit and has no swept collision, undo or rotation gizmo. A blocked move leaves the selection unchanged. Some items are fixed. The table and chairs move as one group. Named furniture group layouts can be saved and reloaded as JSON (`K`/`L` or `KAIRO_LAYOUT`).
+* The engine has no generic asset cache, general hierarchy, full scene serialization beyond named furniture layouts, full physics, skeletal asset playback, editor or gameplay UI. Empire simulation has not started.
+* The controller assumes a flat floor. Furniture uses conservative boxes and limbs can clip near obstacles. Only the middle sofa seat and the left side of the bed have interaction points. Routes are player-controlled.
 
 ## Exit status
 
-2 invalid options, 3 display or EGL initialization, 4 shader or upload, 5 draw, 6 capture, 7 swap or resize and 8 headless displacement mismatch.
+2 invalid options or invalid `KAIRO_LAYOUT`, 3 display or EGL initialization, 4 shader or upload, 5 draw, 6 capture, 7 swap or resize and 8 headless displacement mismatch.
