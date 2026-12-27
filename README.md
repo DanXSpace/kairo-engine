@@ -1,10 +1,10 @@
 # Kairo Engine
 
-Kairo is an experimental 3D game engine written in [Blood](https://github.com/anomalyco/blood) with a small C bridge for Linux graphics and input. Its first interactive environment is a furnished apartment with an orbit camera, automatic wall cutaways and movable furniture.
+Kairo is an experimental 3D game engine written in [Blood](https://github.com/anomalyco/blood) with a small C bridge for Linux graphics and input. Its first interactive environment is a furnished apartment with an orbit camera, automatic wall cutaways, movable furniture and a playable resident.
 
 [Build and run](#build-and-run) · [Contributing](CONTRIBUTING.md) · [Roadmap](ROADMAP.md) · [Known limitations](KNOWN_ISSUES.md) · [License status](#license-status)
 
-![Kairo apartment rendered on the RTX 3070 Ti](docs/captures/apartment.png)
+![Kairo apartment rendered on the Radeon RX 9070 XT](docs/captures/apartment.png)
 
 [Reverse view](docs/captures/reverse.png) · [Moved table](docs/captures/moved.png) · [Triangle](docs/captures/triangle.png) · [Cubes](docs/captures/cube.png) · [Sandbox](docs/captures/sandbox.png) · [Normals](docs/captures/normals.png) · [Benchmark](docs/captures/grid.png)
 
@@ -33,6 +33,14 @@ KAIRO_DEMO=3 KAIRO_WIDTH=1600 KAIRO_HEIGHT=1000 build/release/kairo
 
 The last command opens an X11 window. Right-drag to rotate, scroll to zoom and click the coffee table to select it. Point at an empty area of floor and press **B** to move the table and everything on it.
 
+### Walk through the apartment
+
+Press **V** in demo 3 to switch between furniture editing and character control. Use **WASD** relative to the camera, **left Shift** for a faster walk, right drag or the arrows to orbit and the wheel to zoom. Press **F** in front of the middle sofa cushion or beside the left edge of the bed to rest. Press **F** again to stand. Space pauses movement and period advances one tick. Returning to management restores the previous camera.
+
+![Resident walking in the apartment](docs/captures/stride.png)
+
+[Seated pose](docs/captures/sitting.png) · [Sleeping pose](docs/captures/sleeping.png)
+
 ### Without a desktop
 
 To render a single apartment frame on a compatible EGL driver, run the following command after building.
@@ -56,6 +64,7 @@ For simulation alone, use `KAIRO_HEADLESS=1`. See [validation](#validation) for 
 
 | Input | Action |
 |---|---|
+| V, F | Toggle walk mode in the apartment, use nearby sofa or bed / stand up |
 | WASD, Q/E, left Shift | Move, lower/raise, move faster |
 | Arrow keys or right drag | Rotate camera |
 | Wheel | Smooth orbit distance or orthographic scale |

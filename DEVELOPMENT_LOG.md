@@ -27,3 +27,9 @@
 ## 2026-12-27 · Arch desktop
 
 * Verified the official 0.0.25 archive and Clang 23.1.5, 20 native tests in both modes and software smoke. Installed Xvfb and xdotool under the optional local prefix. Traced a desktop crash to implicit EGL platform selection. After specifying X11, a direct 180-frame apartment run used Radeon RX 9070 XT GLES 3.2. Direct Xvfb used llvmpipe and readback used Radeon.
+
+## 2026-12-27 · First apartment resident
+
+* Added V to switch modes, camera-relative walking, fixed-tick capsule contact and sliding, a collision-limited follow camera and a distance-driven articulated pose. The example supplies the posing function and furniture offsets. F switches between standing and resting at the sofa or bed. Moved the coffee table 20 cm and dining set 15 cm for clearance.
+* Verified 25 tests each with Blood 0.0.25 native debug, native release and VM, with zero lint findings. Verified six smoke scenes and lifecycle checks on Radeon. Static pixels varied by one channel level across cube frames, so the motion mask ignores only that difference. Direct Xvfb and Radeon readback both passed window tests including walking and switching back.
+* Inspected depth, motion, selection, normals, management, moved furniture, cutaways, gait and rest captures. Drove both rest interactions using XTest single steps and corrected the sleeping orientation. Refreshed the apartment images. A final direct desktop release run completed 240 frames. No benchmark run or new performance comparison.

@@ -1,6 +1,6 @@
 namespace kairo
 
-pub struct Config { pub width: i32, pub height: i32, pub frames: i32, pub offscreen: i32, pub headless: i32, pub fixed: i32, pub capture: i32, pub triangle_only: bool, pub normals: bool, pub auto_pick: bool, pub initial: Camera, pub sky: Vec3 }
+pub struct Config { pub width: i32, pub height: i32, pub frames: i32, pub offscreen: i32, pub headless: i32, pub fixed: i32, pub capture: i32, pub triangle_only: bool, pub normals: bool, pub auto_pick: bool, pub initial: Camera, pub sky: Vec3, pub body_mesh: Mesh, pub pose_body: fn(mut Walker, Mesh) -> () }
 
 // The caller retains scene and atlas ownership after the graphics context closes.
 pub fn run(config: Config, mut items: World, g: Geometry, pixels: Vec<u8>, mut clock: Timeline) -> u8 needs { Native } {
@@ -26,6 +26,9 @@ pub fn run(config: Config, mut items: World, g: Geometry, pixels: Vec<u8>, mut c
     let selection = Entity { index: 0, generation: 0 }
     let scratch: Vec<f64> = []
     let cam = config.initial
+    let a = walker()
+    let saved = cam
+    let desired = camera()
     let normals = config.normals
     let status: u8 = 0
     let last = Native.now()
@@ -63,7 +66,49 @@ pub fn run(config: Config, mut items: World, g: Geometry, pixels: Vec<u8>, mut c
         let steps = advance(mut clock, dt, Native.key(45) != 0)
         simulate(mut items, steps)
         if headless == 0 && !config.triangle_only {
-            move_camera(mut cam, config.initial, dt)
+            if config.body_mesh.count > 0 && Native.key(56) != 0 {
+                if a.active {
+                    a.active = false
+                    cam = saved
+                } else {
+                    saved = cam
+                    if enter_walk(mut a, items) {
+                        desired = camera()
+                        desired.yaw = 0.0
+                        desired.goal = 3.6
+                        desired.radius = desired.goal
+                        selection = Entity { index: 0, generation: 0 }
+                    }
+                }
+            }
+            if a.active {
+                cam = desired
+                steer(mut cam, limit(dt, 0.0, 0.1))
+                cam.pitch = limit(cam.pitch, 0.15, 1.35)
+                cam.goal = limit(cam.goal, 1.4, 6.0)
+                let right = vec(cam.yaw.cos(), 0.0, -cam.yaw.sin())
+                let front = cross(vec(0.0, 1.0, 0.0), right)
+                let input = add(scale(right, key_pair(4, 3)), scale(front, key_pair(1, 2)))
+                if Native.key(57) != 0 && !clock.paused {
+                    interact(mut a)
+                }
+                walk(mut a, input, steps, Native.key(11) != 0)
+                desired = cam
+                follow(mut cam, a)
+                if cam.radius < 1.35 {
+                    // Look down over tight partitions without overwriting the orbit.
+                    let high = desired
+                    high.pitch = 1.46
+                    follow(mut high, a)
+                    if high.radius > cam.radius {
+                        cam = high
+                    }
+                }
+                let pose_body = config.pose_body
+                pose_body(mut a, config.body_mesh)
+            } else {
+                move_camera(mut cam, config.initial, dt)
+            }
             cutaway(mut items, backward(cam))
             if Native.key(51) != 0 {
                 normals = !normals
@@ -87,7 +132,7 @@ pub fn run(config: Config, mut items: World, g: Geometry, pixels: Vec<u8>, mut c
                 if Native.key(52) != 0 && remove_copy(mut items, selection) {
                     selection = Entity { index: 0, generation: 0 }
                 }
-                if Native.key(54) != 0 || Native.key(53) != 0 {
+                if !a.active && (Native.key(54) != 0 || Native.key(53) != 0) {
                     let x = 2.0 * Native.axis(2) / Native.axis(0) - 1.0
                     let y = 1.0 - 2.0 * Native.axis(3) / Native.axis(1)
                     let ray = screen_ray(vp, x, y)
@@ -107,6 +152,10 @@ pub fn run(config: Config, mut items: World, g: Geometry, pixels: Vec<u8>, mut c
                     }
                 }
                 if !render(items, vp, render_time(clock), mut scratch, normals, selection, config.sky, mut stats) {
+                    status = 5
+                    break
+                }
+                if a.active && !draw_objects(a.body, render_time(clock), mut scratch, normals, selection, mut stats) {
                     status = 5
                     break
                 }

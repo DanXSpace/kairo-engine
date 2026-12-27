@@ -146,20 +146,20 @@ priv fn legs(mut w: World, x: f64, z: f64, sx: f64, sz: f64, h: f64, color: u32)
 
 priv fn dining(mut w: World, kit: Kit) {
     let start = w.slots.len()
-    panel(mut w, -0.25, 0.76, -1.65, 1.94, 0.095, 0.94, 0xb27c4f, 9)
-    legs(mut w, -0.25, -1.65, 1.68, 0.73, 0.72, 0x644431)
+    panel(mut w, -0.25, 0.76, -1.80, 1.94, 0.095, 0.94, 0xb27c4f, 9)
+    legs(mut w, -0.25, -1.80, 1.68, 0.73, 0.72, 0x644431)
     for i in 0..4 {
         let x = -0.76 + (i%2).to_f64()*1.02
         let side = (i/2).to_f64()*2.0 - 1.0
-        let z = -1.65 + side*0.74
+        let z = -1.80 + side*0.74
         legs(mut w, x, z, 0.38, 0.38, 0.43, 0x765135)
         panel(mut w, x, 0.47, z, 0.51, 0.09, 0.51, 0x64847a, 8)
         panel(mut w, x, 0.73, z+side*0.23, 0.51, 0.49, 0.064, 0x895d3b, 9)
-        piece(mut w, kit.drum, transform(vec(x, 0.82, -1.65 + side*0.23), vec(0.31, 0.025, 0.31), 0.0), 0xf6f1e3, 8)
+        piece(mut w, kit.drum, transform(vec(x, 0.82, -1.80 + side*0.23), vec(0.31, 0.025, 0.31), 0.0), 0xf6f1e3, 8)
     }
     bundle_parts(mut w, start)
-    piece(mut w, kit.ball, transform(vec(-0.25, 2.12, -1.65), vec(0.75, 0.46, 0.75), 0.0), 0xffda8c, 14)
-    panel(mut w, -0.25, 2.49, -1.65, 0.025, 0.44, 0.025, 0x29271e, 8)
+    piece(mut w, kit.ball, transform(vec(-0.25, 2.12, -1.80), vec(0.75, 0.46, 0.75), 0.0), 0xffda8c, 14)
+    panel(mut w, -0.25, 2.49, -1.80, 0.025, 0.44, 0.025, 0x29271e, 8)
 }
 
 priv fn apartment(mut w: World, mut g: Geometry) -> Camera {
@@ -181,6 +181,8 @@ priv fn lounge(mut w: World, kit: Kit) {
     panel(mut w, -3.03, 0.015, 1.41, 3.29, 0.025, 3.10, 0xede1c8, 12)
     let start = w.slots.len()
     panel(mut w, -1.53, 0.18, 1.46, 1.10, 0.32, 3.07, 0x71503c, 9)
+    w.rests.push(RestPoint { approach: vec(-0.80, -0.18, 0.0), hip: vec(-0.19, 0.45, 0.0), yaw: 1.570796, posture: .Sitting })
+    w.slots[start].rest = w.rests.len()
     panel(mut w, -1.07, 0.62, 1.46, 0.26, 0.72, 3.10, 0xd9c6a7, 8)
     for i in 0..3 {
         let z = 0.55 + i.to_f64()*0.91
@@ -197,11 +199,11 @@ priv fn lounge(mut w: World, kit: Kit) {
     }
     bundle_parts(mut w, start)
     start = w.slots.len()
-    piece(mut w, kit.drum, transform(vec(-3.25, 0.41, 1.47), vec(1.31, 0.09, 1.31), 0.0), 0xb07c53, 9)
-    piece(mut w, kit.drum, transform(vec(-3.25, 0.18, 1.47), vec(0.71, 0.36, 0.71), 0.0), 0x6d4530, 9)
-    panel(mut w, -3.42, 0.49, 1.65, 0.30, 0.065, 0.38, 0xe4d2b3, 8)
-    panel(mut w, -3.40, 0.54, 1.65, 0.30, 0.035, 0.37, 0x476560, 8)
-    piece(mut w, kit.drum, transform(vec(-3.03, 0.54, 1.34), vec(0.16, 0.17, 0.16), 0.0), 0xfaf0d7, 8)
+    piece(mut w, kit.drum, transform(vec(-3.45, 0.41, 1.47), vec(1.31, 0.09, 1.31), 0.0), 0xb07c53, 9)
+    piece(mut w, kit.drum, transform(vec(-3.45, 0.18, 1.47), vec(0.71, 0.36, 0.71), 0.0), 0x6d4530, 9)
+    panel(mut w, -3.62, 0.49, 1.65, 0.30, 0.065, 0.38, 0xe4d2b3, 8)
+    panel(mut w, -3.60, 0.54, 1.65, 0.30, 0.035, 0.37, 0x476560, 8)
+    piece(mut w, kit.drum, transform(vec(-3.23, 0.54, 1.34), vec(0.16, 0.17, 0.16), 0.0), 0xfaf0d7, 8)
     bundle_parts(mut w, start)
     start = w.slots.len()
     panel(mut w, -5.42, 0.29, 1.44, 0.61, 0.55, 2.86, 0x996748, 9)
@@ -235,6 +237,8 @@ priv fn lounge(mut w: World, kit: Kit) {
 priv fn bedroom(mut w: World, kit: Kit) {
     let start = w.slots.len()
     panel(mut w, 4.18, 0.20, 0.78, 2.19, 0.37, 2.66, 0x81583b, 9)
+    w.rests.push(RestPoint { approach: vec(-1.5, -0.2, 0.18), hip: vec(-0.46, 0.73, 0.0), yaw: 3.14159265, posture: .Sleeping })
+    w.slots[start].rest = w.rests.len()
     panel(mut w, 4.18, 0.65, -0.45, 2.19, 1.28, 0.14, 0x996946, 9)
     panel(mut w, 4.18, 0.53, 0.82, 2.05, 0.30, 2.43, 0xfff9ea, 8)
     panel(mut w, 4.18, 0.73, 1.22, 2.07, 0.15, 1.65, 0xdad6bb, 8)

@@ -11,17 +11,17 @@ pub struct MeshRenderer { pub mesh: Mesh, pub material: Material, pub spin: f64,
 @derive(Copy)
 pub struct Entity { pub index: u64, pub generation: u64 }
 @derive(Copy)
-priv struct Slot { priv generation: u64, priv alive: bool, priv next: u64, priv wall: i32 = 0, priv hidden: bool = false, priv fixed: bool = false, priv group: u64 = 0 }
+priv struct Slot { priv generation: u64, priv alive: bool, priv next: u64, priv wall: i32 = 0, priv hidden: bool = false, priv fixed: bool = false, priv group: u64 = 0, priv rest: u64 = 0 }
 
 // The free-list stores index + 1 so that zero always means empty.
-pub struct World { priv slots: Vec<Slot>, priv poses: Vec<Transform>, priv velocity: Vec<Vec3>, priv visuals: Vec<MeshRenderer>, priv free_head: u64, pub active: i32, pub half_width: f64 = 75.0, pub half_depth: f64 = 75.0 }
+pub struct World { priv slots: Vec<Slot>, priv rests: Vec<RestPoint>, priv poses: Vec<Transform>, priv velocity: Vec<Vec3>, priv visuals: Vec<MeshRenderer>, priv free_head: u64, pub active: i32, pub half_width: f64 = 75.0, pub half_depth: f64 = 75.0 }
 
 pub fn world() -> World {
     let slots: Vec<Slot> = []
     let poses: Vec<Transform> = []
     let velocity: Vec<Vec3> = []
     let visuals: Vec<MeshRenderer> = []
-    return World { slots: slots, poses: poses, velocity: velocity, visuals: visuals, free_head: 0, active: 0 }
+    return World { slots: slots, rests: [], poses: poses, velocity: velocity, visuals: visuals, free_head: 0, active: 0 }
 }
 
 pub fn valid(w: World, id: Entity) -> bool {

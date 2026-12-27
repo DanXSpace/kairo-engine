@@ -54,9 +54,9 @@ for demo in ("1", "0", "2", "3"):
     try:
         window = wait_for(find_window, "window map")
         xdo("windowfocus", "--sync", window)
-        wait_for(lambda: max(grab().getpixel((480, 265))) > 80, "first frame")
+        wait_for(lambda: max(hi for _, hi in grab().crop((460, 245, 500, 285)).getextrema()) > 80, "first frame")
         xdo("windowsize", "--sync", window, 401, 601)
-        wait_for(lambda: max(grab().getpixel((200, 300))) > 80 and
+        wait_for(lambda: max(hi for _, hi in grab().crop((180, 280, 220, 320)).getextrema()) > 80 and
                  grab().getpixel((800, 300)) == (0, 0, 0), "portrait resize")
         xdo("windowsize", "--sync", window, 960, 540)
         wait_for(lambda: grab().getpixel((800, 300))[2] > 0, "landscape resize")
@@ -98,6 +98,13 @@ for demo in ("1", "0", "2", "3"):
             action("reverse cutaway", "mousemove", 120, 260, "mousedown", 3, "mousemove", 748, 260, "mouseup", 3)
             time.sleep(.15)
             grab().save("build/reverse.png")
+            action("enter walk mode", "key", "v")
+            time.sleep(.18)
+            grab().save("build/walker.png")
+            action("walk right", "keydown", "d", "sleep", "0.20")
+            grab().save("build/stride.png")
+            xdo("keyup", "d")
+            action("return to management", "key", "v")
         xdo("key", "Escape")
         assert app.wait(timeout=5) == 0
         print("Verified window for demo", demo, flush=True)

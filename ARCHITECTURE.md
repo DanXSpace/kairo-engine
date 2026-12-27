@@ -36,3 +36,11 @@ This choice favors predictable iteration and cheap creation for a small fixed se
 ## Boundaries
 
 The native bridge is single-context and main-thread only. The renderer uses ordinary uniforms, an interleaved static vertex buffer, a 32-bit index buffer, a VAO and one R8 texture. The sandbox shader has a directional light, ambient and a point source. Interior materials use up to eight visible warm lights packed from Blood. The 256×256 contact map darkens grounded footprints. Group placement triggers a fresh bake and texture update. There is no dynamic shadow pass. See [ADR 001](GRAPHICS_BACKEND.md).
+
+## Apartment exploration
+
+The apartment starts in management mode. V saves the camera, clears selection and builds a collision snapshot from live non-ground parts, including hidden walls. Editing is disabled until V restores management. Local rest points on group bases translate with the furniture. If an edit covers the previous standing position, re-entry samples rings around the origin for free floor space.
+
+The controller in engine/walker.blood advances a vertical capsule (radius 0.245 m, height 1.78 m) on y=0. Each fixed tick tests X and Z separately against the nearest points on world-space boxes. Movement is bounded to less than 5 cm per tick. A padded camera ray limits the orbit, with a high-angle fallback near walls. The requested orbit is retained independently of the obstructed view.
+
+The example poses a separate set of reusable mesh instances in examples/resident.blood. Limb angles follow distance travelled. Knees, ankles, elbows and wrists are computed relative to their parent joints. The body shares depth and lighting with the apartment but stays out of picking, contact baking and collision. Sitting and sleeping retain the last safe standing position.

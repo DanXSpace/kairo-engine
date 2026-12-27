@@ -1,0 +1,63 @@
+namespace kairo
+
+// Local +Y follows the spine. Rotate the whole frame onto the bed for sleep.
+priv struct Rig { priv hip: Vec3, priv turn: Quaternion, priv tilt: f64, priv ball: Mesh, priv index: u64 = 0 }
+
+priv fn bend(p: Vec3, angle: f64) -> Vec3 {
+    return rotate(axis_angle(vec(1.0, 0.0, 0.0), angle), p)
+}
+
+// Allocate each part once, then update its pose in the same traversal order.
+priv fn part(mut w: World, mut r: Rig, center: Vec3, size: Vec3, angle: f64, color: u32, round: bool) {
+    let p = add(r.hip, rotate(r.turn, bend(center, r.tilt)))
+    let q = axis_angle(vec(1.0, 0.0, 0.0), angle + r.tilt)
+    let v = add(scale(q.v, r.turn.w), cross(r.turn.v, q.v))
+    let rotation = Quaternion { v: add(v, scale(r.turn.v, q.w)), w: r.turn.w * q.w }
+    let pose = Transform { position: p, size, rotation }
+    if r.index == w.slots.len() {
+        let mesh = if round { r.ball } else { Mesh { first: 3, count: 36 } }
+        piece(mut w, mesh, pose, color, 8)
+    } else {
+        w.poses[r.index] = pose.clone()
+    }
+    r.index += 1
+}
+
+priv fn resident(mut a: Walker, ball: Mesh) {
+    let sitting = a.posture == .Sitting
+    let sleeping = a.posture == .Sleeping
+    let swing = a.phase.sin() * a.stride
+    let hip = if a.posture == .Standing { add(a.feet, vec(0.0, 0.91 - 0.04*swing*swing, 0.0)) } else { a.hip }
+    let tilt = if sleeping { 1.570796 } else { 0.0 }
+    let r = Rig { hip, turn: axis_angle(vec(0.0, 1.0, 0.0), a.yaw), tilt, ball }
+    let teal: u32 = 0x267775
+    let navy: u32 = 0x27334a
+    let skin: u32 = 0xd9966e
+    let hair: u32 = 0x38262a
+    part(mut a.body, mut r, vec(0.0, 0.02, 0.0), vec(0.35, 0.21, 0.24), 0.0, navy, false)
+    part(mut a.body, mut r, vec(0.0, 0.30, 0.0), vec(0.37, 0.50, 0.25), 0.0, teal, false)
+    part(mut a.body, mut r, vec(0.0, 0.52, 0.0), vec(0.30, 0.11, 0.29), 0.0, 0xe8a445, false)
+    part(mut a.body, mut r, vec(0.0, 0.69, -0.02), vec(0.32, 0.36, 0.32), 0.0, skin, true)
+    part(mut a.body, mut r, vec(0.0, 0.77, 0.01), vec(0.35, 0.25, 0.36), 0.0, hair, true)
+    part(mut a.body, mut r, vec(0.0, 0.67, 0.08), vec(0.33, 0.27, 0.23), 0.0, hair, true)
+    for i in 0..2 {
+        let side = i.to_f64()*2.0 - 1.0
+        part(mut a.body, mut r, vec(0.061*side, 0.675, -0.169), vec(0.029, if sleeping { 0.009 } else { 0.042 }, 0.023), 0.0, hair, true)
+        let thigh = if sitting { 1.570796 } else { side*swing*0.40 }
+        let shin = if sitting { 0.0 } else { thigh - 0.46*limit(side*a.phase.cos(), 0.0, 1.0)*a.stride }
+        let joint = vec(0.097*side, 0.0, 0.0)
+        let knee = add(joint, bend(vec(0.0, -0.42, 0.0), thigh))
+        let ankle = add(knee, bend(vec(0.0, -0.40, 0.0), shin))
+        part(mut a.body, mut r, lerp(joint, knee, 0.5), vec(0.167, 0.45, 0.20), thigh, navy, false)
+        part(mut a.body, mut r, lerp(knee, ankle, 0.5), vec(0.146, 0.43, 0.16), shin, navy, false)
+        part(mut a.body, mut r, add(ankle, vec(0.0, -0.026, -0.052)), vec(0.16, 0.126, 0.285), 0.0, 0xf6e4c7, false)
+        let arm = -side*swing*0.38
+        let forearm = if sitting { 1.20 } else { arm + 0.14 }
+        let shoulder = vec(0.245*side, 0.468, 0.0)
+        let elbow = add(shoulder, bend(vec(0.0, -0.30, 0.0), arm))
+        let wrist = add(elbow, bend(vec(0.0, -0.25, 0.0), forearm))
+        part(mut a.body, mut r, lerp(shoulder, elbow, 0.5), vec(0.14, 0.35, 0.20), arm, teal, false)
+        part(mut a.body, mut r, lerp(elbow, wrist, 0.5), vec(0.12, 0.27, 0.15), forearm, teal, false)
+        part(mut a.body, mut r, wrist, vec(0.116, 0.175, 0.13), forearm, skin, true)
+    }
+}

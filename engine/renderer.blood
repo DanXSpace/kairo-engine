@@ -35,6 +35,10 @@ pub fn render(w: World, vp: Mat4, time: f64, mut scratch: Vec<f64>, normals: boo
     Native.lights(scratch)
     stats.draws = 0
     stats.triangles = 0
+    return draw_objects(w, time, mut scratch, normals, selection, mut stats)
+}
+
+priv fn draw_objects(w: World, time: f64, mut scratch: Vec<f64>, normals: bool, selection: Entity, mut stats: FrameStats) -> bool needs { Native } {
     let i: u64 = 0
     while i < w.slots.len() {
         if visible(w, i) {

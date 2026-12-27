@@ -34,6 +34,7 @@ priv fn run_demo() -> u8 needs { Native } {
         return 2
     }
     let g = geometry()
+    let head = Mesh { first: 0, count: 0 }
     let pixels: Vec<u8> = []
     if headless != 0 {
         let i: i32 = 0
@@ -52,6 +53,7 @@ priv fn run_demo() -> u8 needs { Native } {
         plane(mut g)
         if demo == 3 {
             initial = apartment(mut items, mut g)
+            head = sphere(mut g, 16, 10)
             sky = vec(0.12, 0.16, 0.20)
         } else {
             if demo == 4 {
@@ -66,7 +68,7 @@ priv fn run_demo() -> u8 needs { Native } {
         bake_contacts(items, mut pixels)
     }
 
-    let config = Config { width: width, height: height, frames: frames, offscreen: offscreen, headless: headless, fixed: fixed, capture: capture, triangle_only: demo == 1, normals: normals, auto_pick: auto_pick, initial, sky }
+    let config = Config { width: width, height: height, frames: frames, offscreen: offscreen, headless: headless, fixed: fixed, capture: capture, triangle_only: demo == 1, normals: normals, auto_pick: auto_pick, initial, sky, body_mesh: head, pose_body: resident }
     let clock = timeline()
     let status = run(config, mut items, g, pixels, mut clock)
     if population > 0 {
