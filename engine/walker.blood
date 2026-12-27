@@ -8,13 +8,13 @@ priv struct RestPoint { priv approach: Vec3, priv hip: Vec3, priv yaw: f64, priv
 
 priv struct Walker {
     priv feet: Vec3, priv yaw: f64 = 0.0, priv phase: f64 = 0.0, priv stride: f64 = 0.0,
-    priv active: bool = false, priv solids: Vec<Bounds>, priv rests: Vec<RestPoint>,
+    priv active: bool = false, priv solids: Vec<Bounds>, priv floors: Vec<Bounds>, priv rests: Vec<RestPoint>,
     priv posture: Posture = .Standing, priv hip: Vec3, priv body: World
 }
 
 priv fn walker() -> Walker {
     let zero = vec(0.0, 0.0, 0.0)
-    return Walker { feet: zero, solids: [], rests: [], hip: zero, body: world() }
+    return Walker { feet: zero, solids: [], floors: [], rests: [], hip: zero, body: world() }
 }
 
 // Squared distance from a vertical capsule's centre segment to each box.
@@ -36,9 +36,15 @@ priv fn clear_at(a: Walker, p: Vec3) -> bool {
 // Editing is suspended while walking. Rebuild after any management edits.
 priv fn enter_walk(mut a: Walker, w: World) -> bool {
     a.solids.clear()
+    a.floors.clear()
     a.rests.clear()
     for i in 0..w.slots.len() {
-        if w.slots[i].alive && w.visuals[i].mesh.count > 0 && !(w.visuals[i].mesh.shape is .Ground) {
+        if !w.slots[i].alive || w.visuals[i].mesh.count == 0 {
+            continue
+        }
+        if w.visuals[i].mesh.shape is .Ground {
+            a.floors.push(occupied(w.poses[i], false))
+        } else {
             a.solids.push(occupied(w.poses[i], false))
             if w.slots[i].rest != 0 {
                 let point = w.rests[w.slots[i].rest - 1]
@@ -70,7 +76,7 @@ priv fn enter_walk(mut a: Walker, w: World) -> bool {
 }
 
 priv fn walk(mut a: Walker, input: Vec3, steps: i32, fast: bool) {
-    if a.posture != .Standing {
+    if steps == 0 || a.posture != .Standing {
         return
     }
     let speed = if fast { 2.9 } else { 1.65 }
@@ -90,9 +96,10 @@ priv fn walk(mut a: Walker, input: Vec3, steps: i32, fast: bool) {
         if clear_at(a, z) {
             a.feet = z
         }
-        let travel = distance(start, a.feet)
+        let motion = sub(a.feet, start)
+        let travel = magnitude(motion)
         if travel > 0.00001 {
-            a.yaw = (-delta.x).atan2(-delta.z)
+            a.yaw = (-motion.x).atan2(-motion.z)
             a.phase += travel * 5.0
         }
         a.stride += (limit(travel * 40.0, 0.0, 1.0) - a.stride) * 0.28
@@ -105,6 +112,25 @@ priv fn follow(mut c: Camera, a: Walker) {
     if a.posture != .Standing {
         c.focus = add(a.hip, vec(0.0, 0.32, 0.0))
     }
+    let desired = c
+    clip_orbit(mut c, a)
+    // Look over partitions first, then under low fixtures. Keep input yaw.
+    try_pitch(mut c, desired, a, 1.46)
+    try_pitch(mut c, desired, a, 0.15)
+}
+
+priv fn try_pitch(mut c: Camera, desired: Camera, a: Walker, pitch: f64) {
+    if c.radius < 1.35 {
+        let alternate = desired
+        alternate.pitch = pitch
+        clip_orbit(mut alternate, a)
+        if alternate.radius > c.radius {
+            c = alternate
+        }
+    }
+}
+
+priv fn clip_orbit(mut c: Camera, a: Walker) {
     let ray = Ray { origin: c.focus, direction: backward(c) }
     let pad = vec(0.09, 0.09, 0.09)
     for b in a.solids {

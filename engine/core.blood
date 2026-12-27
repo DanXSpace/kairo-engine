@@ -95,15 +95,6 @@ pub fn run(config: Config, mut items: World, g: Geometry, pixels: Vec<u8>, mut c
                 walk(mut a, input, steps, Native.key(11) != 0)
                 desired = cam
                 follow(mut cam, a)
-                if cam.radius < 1.35 {
-                    // Look down over tight partitions without overwriting the orbit.
-                    let high = desired
-                    high.pitch = 1.46
-                    follow(mut high, a)
-                    if high.radius > cam.radius {
-                        cam = high
-                    }
-                }
                 let pose_body = config.pose_body
                 pose_body(mut a, config.body_mesh)
             } else {

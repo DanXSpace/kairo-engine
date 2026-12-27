@@ -11,6 +11,7 @@ test "grounded capsule slides against hidden walls and clears overhead beams" {
     walk(mut a, vec(1.0, 0.0, 1.0), 60, false)
     assert a.feet.x > 0.65 && a.feet.x <= 0.71
     assert a.feet.z > 1.0 && a.feet.y == 0.0
+    assert a.yaw.cos() < -0.999
 }
 
 test "camera shortens before a partition and recovers facing away" {
@@ -21,11 +22,11 @@ test "camera shortens before a partition and recovers facing away" {
     assert enter_walk(mut a, w)
     let c = camera()
     c.yaw = 0.0
-    follow(mut c, a)
+    clip_orbit(mut c, a)
     assert eye(c).z < 0.95 && c.goal == 10.8
     c.yaw = 3.14159
     c.radius = c.goal
-    follow(mut c, a)
+    clip_orbit(mut c, a)
     assert c.radius == c.goal
 }
 
@@ -48,12 +49,17 @@ test "apartment routes reach both rest points and resume from safe feet" {
     assert distance(a.feet, saved) == 0.0
     interact(mut a)
     assert a.posture == .Standing
+    resident(mut a, sphere(mut g, 16, 10))
+    assert (lowest_part(a.body).y - 0.0275).abs() < 0.0001
     walk(mut a, vec(0.0, 0.0, -1.0), 69, false)
     walk(mut a, vec(1.0, 0.0, 0.0), 161, false)
     walk(mut a, vec(0.0, 0.0, 1.0), 51, false)
     walk(mut a, vec(1.0, 0.0, 0.0), 25, false)
     interact(mut a)
     assert a.posture == .Sleeping
+    let bedside = a.feet
+    interact(mut a)
+    assert a.posture == .Standing && distance(a.feet, bedside) == 0.0
 }
 
 test "editing over the walker finds a safe spawn and moves the interaction with its group" {
@@ -72,19 +78,82 @@ test "editing over the walker finds a safe spawn and moves the interaction with 
     assert clear_at(a, a.feet) && a.rests[0].hip.x == 0.0
 }
 
+// Locate the lowest part geometrically so adding rig details cannot renumber the test.
+priv fn lowest_part(body: World) -> Vec3 {
+    let low = vec(0.0, 10.0, 0.0)
+    for pose in body.poses {
+        let b = occupied(pose, false)
+        if b.low.y < low.y {
+            low = vec(pose.position.x, b.low.y, pose.position.z)
+        }
+    }
+    return low
+}
+
 test "gait advances with travel and reuses the articulated parts" {
     let a = walker()
     let g = geometry()
     let ball = sphere(mut g, 16, 10)
     resident(mut a, ball)
     let count = a.body.active
-    let shoe = a.body.poses[9].position
-    assert shoe.y > 0.06 && shoe.y < 0.07
+    let shoe = lowest_part(a.body)
+    assert shoe.y.abs() < 0.0001
     walk(mut a, vec(0.0, 0.0, -1.0), 11, false)
     resident(mut a, ball)
     assert a.body.active == count && a.phase > 1.4
-    assert distance(sub(a.body.poses[9].position, a.feet), shoe) > 0.1
+    assert (lowest_part(a.body).z - a.feet.z - shoe.z).abs() > 0.1
     let phase = a.phase
     walk(mut a, vec(1.0, 0.0, 0.0), 0, false)
     assert a.phase == phase
+}
+
+test "a supporting sole stays on the floor throughout the stride" {
+    let a = walker()
+    let g = geometry()
+    let ball = sphere(mut g, 16, 10)
+    for i in 0..60 {
+        walk(mut a, vec(1.0, 0.0, 0.0), 1, false)
+        resident(mut a, ball)
+        assert lowest_part(a.body).y.abs() < 0.0001
+    }
+}
+
+test "walk to the kitchen and across the bathroom threshold" {
+    let w = world()
+    let g = geometry()
+    let cam = apartment(mut w, mut g)
+    let a = walker()
+    assert enter_walk(mut a, w)
+    walk(mut a, vec(0.0, 0.0, -1.0), 16, false)
+    walk(mut a, vec(-1.0, 0.0, 0.0), 110, false)
+    walk(mut a, vec(0.0, 0.0, -1.0), 66, false)
+    assert a.feet.z < -2.2 && a.feet.x < -2.9
+    walk(mut a, vec(0.0, 0.0, 1.0), 66, false)
+    walk(mut a, vec(1.0, 0.0, 0.0), 174, false)
+    walk(mut a, vec(0.0, 0.0, -1.0), 32, false)
+    walk(mut a, vec(1.0, 0.0, 0.0), 75, false)
+    assert a.feet.x > 3.7 && a.feet.z < -1.2
+    resident(mut a, sphere(mut g, 16, 10))
+    assert (lowest_part(a.body).y - 0.0225).abs() < 0.0001
+    assert cam.ortho
+}
+
+test "follow clears the resident under the pendant after moving the dining set" {
+    let w = world()
+    let g = geometry()
+    let c = apartment(mut w, mut g)
+    let ray = Ray { origin: vec(-0.25, 4.0, -1.80), direction: vec(0.0, -1.0, 0.0) }
+    let table = pick(w, ray, 0.0)
+    ray.origin = vec(0.25, 4.0, 1.75)
+    assert relocate(mut w, table, ray)
+    let a = walker()
+    assert enter_walk(mut a, w)
+    walk(mut a, vec(0.0, 0.0, -1.0), 65, false)
+    assert a.feet.z < -1.78
+    c.yaw = 0.0
+    c.radius = 3.6
+    c.pitch = 1.35
+    follow(mut c, a)
+    assert c.radius >= 1.35
+    assert eye(c).y < 1.89
 }
