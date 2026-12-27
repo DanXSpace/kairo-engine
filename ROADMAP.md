@@ -9,11 +9,12 @@
 | 4 · Apartment | First procedural interior demo with four rooms, furniture, window skyline, local lights, rotatable cutaways, smooth zoom and collision-checked group moves. |
 | 5 · First resident | Walk mode, grounded capsule, wall sliding, follow camera, procedural gait, routes to the kitchen, bathroom, sofa and bed, sitting and sleeping. |
 | 5.5 · Layout & probe | Smoothed follow camera and rest transitions, sole-center surface edge grounding, stable serialized group identities, JSON layout save/reload (`K`/`L`, `KAIRO_LAYOUT`), and isolated Linux SDL3 GPU Vulkan triangle probe. |
+| 6 · Standalone editor | Standalone `kairo-editor` binary with 2D Blood UI overlay and 5×7 bitmap font, scene hierarchy, property inspector (X/Z/Yaw/Scale/Focus/Delete), interactive 3D Move/Rotate/Scale gizmos, asset browser with 6 spawnable prefabs, JSON layout save/reload, and reversible full-viewport Play Mode. |
 
 Linux acceptance used a real RTX 3070 Ti with Xvfb readback, a separate direct Xvfb Mesa run, and a Radeon RX 9070 XT (Mesa 26.3.1 GLES 3.2 and RADV Vulkan via SDL3 3.4.22). Apple Silicon remains open.
 
 ## Next work
 
-1. Verify the isolated SDL3 GPU triangle probe with Metal/MSL on Apple Silicon when an Apple host is available.
-2. Milestone 6 adds the standalone editor: scene hierarchy, property inspector, transform gizmos, asset browser and play mode built on the stable scene identities and JSON layout format.
-3. Milestones 7 and 8 start the separate Empire prototype, then expand into a persistent neighborhood.
+1. Milestone 7 starts the separate Empire prototype under `games/empire` (persistent household identity, accounts, schedules, needs and game-specific UI decoupled from engine render slots).
+2. Milestone 8 expands Empire into a persistent neighborhood with streamed visual residents.
+3. Verify the isolated SDL3 GPU triangle probe with Metal/MSL on Apple Silicon when an Apple host is available.

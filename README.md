@@ -6,7 +6,7 @@ Kairo is an experimental 3D game engine written in [Blood](https://github.com/an
 
 ![Kairo apartment rendered on the Radeon RX 9070 XT](docs/captures/apartment.png)
 
-[Reverse view](docs/captures/reverse.png) · [Moved table](docs/captures/moved.png) · [Triangle](docs/captures/triangle.png) · [Cubes](docs/captures/cube.png) · [Sandbox](docs/captures/sandbox.png) · [Normals](docs/captures/normals.png) · [Benchmark](docs/captures/grid.png)
+[Reverse view](docs/captures/reverse.png) · [Moved table](docs/captures/moved.png) · [Standalone editor](docs/captures/editor.png) · [Editor play mode](docs/captures/editor_play.png) · [Triangle](docs/captures/triangle.png) · [Cubes](docs/captures/cube.png) · [Sandbox](docs/captures/sandbox.png) · [Normals](docs/captures/normals.png) · [Benchmark](docs/captures/grid.png)
 
 ## Build and run
 
@@ -40,6 +40,21 @@ Press **V** in demo 3 to switch between furniture editing and character control.
 ![Resident walking in the apartment](docs/captures/stride.png)
 
 [Seated pose](docs/captures/sitting.png) · [Sleeping pose](docs/captures/sleeping.png)
+
+### Standalone editor
+
+Build and launch the standalone editor with:
+
+```sh
+make MODE=release editor
+build/release/kairo-editor
+```
+
+Select furniture groups from the left **Hierarchy** or directly in the 3D viewport, edit position/yaw/scale in the **Inspector**, drag interactive 3D **Move (`1`) / Rotate (`2`) / Scale (`3`)** gizmos, place or quick-spawn props from the bottom **Asset Browser**, save/reload layout JSON (`K` / `L` or toolbar), and press **P** or **`> PLAY`** to walk through your live edits in full-viewport Play Mode (press **P** / **`STOP`** to restore the pre-play editor state).
+
+![Kairo standalone editor](docs/captures/editor.png)
+
+[Editor play mode](docs/captures/editor_play.png)
 
 ### Without a desktop
 
