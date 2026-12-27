@@ -12,7 +12,7 @@
 * One context, one combined mesh upload and one contact texture. Shader loading expects the repository root as the working directory. To exercise a missing shader, launch an offscreen example from another directory. It exits 4.
 * Apartment walls switch at camera direction boundaries. Window views are procedural flat skyline materials. Contact darkening approximates upright footprints on a 16 m square. No dynamic shadows. Ground maps refresh after grouped moves, while sandbox copies share the initial static map.
 * Group movement and rotation use conservative axis-aligned boxes and check destination overlap atomically. It can reject a close fit and has no swept collision or multi-step undo stack. A blocked edit leaves the selection unchanged. Some architectural items are fixed. Named furniture group layouts (position and yaw) can be saved and reloaded as JSON (`K`/`L` or `KAIRO_LAYOUT`); editor-spawned props are transient until full scene asset serialization is added.
-* The engine has no generic asset cache, nested parent-child transform hierarchy, full physics, skeletal asset playback or gameplay UI. Empire simulation has not started.
+* The engine has no generic asset cache, nested parent-child transform hierarchy, full physics, or skeletal asset playback. Empire currently runs a single playable apartment household with unloaded background city households; multi-lot neighborhood streaming is planned for Milestone 8.
 * The controller assumes a flat floor. Furniture uses conservative boxes and limbs can clip near obstacles. Only the middle sofa seat and the left side of the bed have interaction points. Routes are player-controlled.
 
 ## Exit status

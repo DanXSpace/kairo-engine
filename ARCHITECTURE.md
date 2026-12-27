@@ -4,6 +4,7 @@ One package and namespace keep the initial Blood surface small. The source files
 
 | Owner | Responsibility |
 |---|---|
+| games/empire/ | Separate `kairo-empire` prototype (`kairo.empire` namespace): persistent household, needs, skills, careers, business/home ownership, unloaded city households, JSON saves and Empire HUD |
 | editor/ | Standalone `kairo-editor` entry, 2D Blood UI canvas & 5×7 pixel font, scene hierarchy, inspector, 3D Move/Rotate/Scale gizmos, prefab asset browser and reversible play mode |
 | examples/ | Configuration, procedural layouts, material palette and grid benchmark |
 | engine/core.blood and clock.blood | Context lifetime, polling, simulation, presentation, capture and status reporting |

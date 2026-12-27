@@ -6,7 +6,7 @@ Kairo is an experimental 3D game engine written in [Blood](https://github.com/an
 
 ![Kairo apartment rendered on the Radeon RX 9070 XT](docs/captures/apartment.png)
 
-[Reverse view](docs/captures/reverse.png) · [Moved table](docs/captures/moved.png) · [Standalone editor](docs/captures/editor.png) · [Editor play mode](docs/captures/editor_play.png) · [Triangle](docs/captures/triangle.png) · [Cubes](docs/captures/cube.png) · [Sandbox](docs/captures/sandbox.png) · [Normals](docs/captures/normals.png) · [Benchmark](docs/captures/grid.png)
+[Reverse view](docs/captures/reverse.png) · [Moved table](docs/captures/moved.png) · [Standalone editor](docs/captures/editor.png) · [Editor play mode](docs/captures/editor_play.png) · [Empire prototype](docs/captures/empire.png) · [Empire away at work](docs/captures/empire_away.png) · [Triangle](docs/captures/triangle.png) · [Cubes](docs/captures/cube.png) · [Sandbox](docs/captures/sandbox.png) · [Normals](docs/captures/normals.png) · [Benchmark](docs/captures/grid.png)
 
 ## Build and run
 
@@ -55,6 +55,21 @@ Select furniture groups from the left **Hierarchy** or directly in the 3D viewpo
 ![Kairo standalone editor](docs/captures/editor.png)
 
 [Editor play mode](docs/captures/editor_play.png)
+
+### Empire prototype
+
+Build and run the separate Empire life/economy prototype under `games/empire/`:
+
+```sh
+make MODE=release empire
+build/release/kairo-empire
+```
+
+Manage Ren Takahashi's daily schedule, needs (energy, hunger, comfort, mood), skills (coding, cooking, business), career promotions, Roastery Cafe business upgrades, and studio buyout while unloaded city households evolve each day. Sending Ren to work unloads the 3D resident representation and switches to overview until the shift finishes. Save or reload progress with `K`/`L` or the HUD buttons (`KAIRO_EMPIRE_SAVE`), and optionally load custom furniture layouts with `KAIRO_LAYOUT`.
+
+![Empire prototype in Kairo studio](docs/captures/empire.png)
+
+[Resident away at work (visual unloaded)](docs/captures/empire_away.png)
 
 ### Without a desktop
 
