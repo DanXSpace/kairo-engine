@@ -1,0 +1,214 @@
+namespace kairo.empire
+
+@derive(Copy, Eq, std.Json)
+pub enum Activity { Idle, Working, Studying, Cooking, Resting, Sleeping }
+
+@derive(Copy, Eq, std.Json)
+pub enum JobTier { Barista, JuniorDev, LeadEngineer, Founder }
+
+@derive(Copy, std.Json)
+pub struct Needs {
+    pub energy: f64,
+    pub hunger: f64,
+    pub comfort: f64,
+    pub mood: f64,
+}
+
+@derive(Copy, std.Json)
+pub struct Skills {
+    pub coding: i32,
+    pub cooking: i32,
+    pub business: i32,
+}
+
+@derive(std.Json)
+pub struct ResidentRecord {
+    pub id: str,
+    pub name: str,
+    pub needs: Needs,
+    pub skills: Skills,
+    pub job: JobTier,
+    pub activity: Activity,
+    pub activity_minutes: i32,
+}
+
+@derive(std.Json)
+pub struct Business {
+    pub name: str,
+    pub level: i32,
+    pub daily_income: i64,
+}
+
+@derive(std.Json)
+pub struct CityHousehold {
+    pub id: str,
+    pub name: str,
+    pub cash: i64,
+    pub daily_net: i64,
+    pub properties: i32,
+}
+
+@derive(std.Json)
+pub struct EmpireState {
+    pub version: i32 = 1,
+    pub household_id: str,
+    pub day: i32,
+    pub minute_of_day: i32,
+    pub cash: i64,
+    pub owns_home: bool,
+    pub weekly_rent: i64,
+    pub home_value: i64,
+    pub business: Business,
+    pub resident: ResidentRecord,
+    pub city: Vec<CityHousehold>,
+    pub total_earned: i64,
+    pub last_event: str,
+}
+
+pub fn new_empire() -> EmpireState {
+    return EmpireState {
+        version: 1,
+        household_id: "hh_takahashi",
+        day: 1,
+        minute_of_day: 450,
+        cash: 850,
+        owns_home: false,
+        weekly_rent: 450,
+        home_value: 4500,
+        business: Business { name: "ROASTERY CAFE", level: 0, daily_income: 0 },
+        resident: ResidentRecord {
+            id: "res_ren",
+            name: "REN TAKAHASHI",
+            needs: Needs { energy: 86.0, hunger: 78.0, comfort: 80.0, mood: 82.0 },
+            skills: Skills { coding: 40, cooking: 25, business: 20 },
+            job: .Barista,
+            activity: .Idle,
+            activity_minutes: 0,
+        },
+        city: [
+            CityHousehold { id: "hh_sato", name: "SATO STUDIO", cash: 2200, daily_net: 140, properties: 1 },
+            CityHousehold { id: "hh_mori", name: "MORI BAKERY", cash: 3600, daily_net: 210, properties: 1 },
+            CityHousehold { id: "hh_kuroda", name: "KURODA LABS", cash: 4400, daily_net: 310, properties: 2 },
+        ],
+        total_earned: 0,
+        last_event: "WELCOME TO KAIRO STUDIO",
+    }
+}
+
+pub fn skill_level(xp: i32) -> i32 {
+    if xp <= 0 {
+        return 1
+    }
+    let level = 1 + xp / 100
+    if level > 10 {
+        return 10
+    }
+    return level
+}
+
+pub fn job_title(job: JobTier) -> str {
+    return match job {
+        .Barista => "BARISTA",
+        .JuniorDev => "JUNIOR DEV",
+        .LeadEngineer => "LEAD ENG",
+        .Founder => "FOUNDER",
+    }
+}
+
+pub fn job_hourly_wage(job: JobTier) -> i64 {
+    return match job {
+        .Barista => 22,
+        .JuniorDev => 44,
+        .LeadEngineer => 78,
+        .Founder => 115,
+    }
+}
+
+pub fn next_job(job: JobTier) -> Option<JobTier> {
+    return match job {
+        .Barista => .Some(.JuniorDev),
+        .JuniorDev => .Some(.LeadEngineer),
+        .LeadEngineer => .Some(.Founder),
+        .Founder => .None,
+    }
+}
+
+pub fn can_promote(s: EmpireState) -> bool {
+    let coding_lv = skill_level(s.resident.skills.coding)
+    let biz_lv = skill_level(s.resident.skills.business)
+    return match s.resident.job {
+        .Barista => coding_lv >= 2,
+        .JuniorDev => coding_lv >= 4,
+        .LeadEngineer => biz_lv >= 3 && s.business.level >= 1,
+        .Founder => false,
+    }
+}
+
+pub fn promote_hint(job: JobTier) -> str {
+    return match job {
+        .Barista => "NEED CODING LV 2",
+        .JuniorDev => "NEED CODING LV 4",
+        .LeadEngineer => "NEED BIZ LV 3 + CAFE",
+        .Founder => "TOP TIER REACHED",
+    }
+}
+
+pub fn business_upgrade_cost(level: i32) -> i64 {
+    return match level {
+        0 => 1200,
+        1 => 1800,
+        2 => 2600,
+        _ => 0,
+    }
+}
+
+pub fn business_income_for_level(level: i32) -> i64 {
+    return match level {
+        1 => 180,
+        2 => 360,
+        3 => 620,
+        _ => 0,
+    }
+}
+
+pub fn net_worth(s: EmpireState) -> i64 {
+    let home = if s.owns_home { s.home_value } else { 0 }
+    let biz = match s.business.level {
+        1 => 1200,
+        2 => 3000,
+        3 => 5600,
+        _ => 0,
+    }
+    return s.cash + home + biz
+}
+
+pub fn city_wealth(s: EmpireState) -> i64 {
+    let sum: i64 = 0
+    for hh in s.city {
+        sum += hh.cash + hh.properties.to_i64() * 4500
+    }
+    return sum
+}
+
+pub fn resident_at_home(s: EmpireState) -> bool {
+    return s.resident.activity != .Working
+}
+
+pub fn activity_label(a: Activity) -> str {
+    return match a {
+        .Idle => "AT HOME",
+        .Working => "AT WORK (UNLOADED)",
+        .Studying => "STUDYING",
+        .Cooking => "COOKING",
+        .Resting => "RESTING",
+        .Sleeping => "SLEEPING",
+    }
+}
+
+pub fn format_clock(day: i32, minute_of_day: i32) -> str {
+    let h = minute_of_day / 60
+    let m = minute_of_day % 60
+    let hp = if h < 10 { "0" } else { "" }
+    let mp = if m < 10 { "0" } else { "" }
+    return "DAY $day $hp$h:$mp$m"
+}

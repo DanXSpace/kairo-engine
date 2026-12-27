@@ -6,7 +6,7 @@ from PIL import Image, ImageChops
 scene, source, dest = sys.argv[1:4]
 im = Image.open(source)
 assert im.mode == "RGB"
-assert im.size == {"apartment": (1600, 1000), "grid": (1920, 1080), "editor": (1440, 900)}.get(scene, (960, 540))
+assert im.size == {"apartment": (1600, 1000), "grid": (1920, 1080), "editor": (1440, 900), "empire": (1440, 900)}.get(scene, (960, 540))
 if scene == "triangle":
     assert im.getpixel((5, 5)) == (10, 14, 25)
     r, g, b = im.getpixel((480, 125))
@@ -74,6 +74,18 @@ elif scene == "editor":
     assert any(r > 200 and g < 110 and b < 110 for _, (r, g, b) in colors), "missing red X gizmo"
     assert any(b > 200 and r < 120 for _, (r, g, b) in colors), "missing blue Z gizmo"
     assert any(r > 180 and g > 120 and b < 100 for _, (r, g, b) in colors), "missing warm oak apartment"
+elif scene == "empire":
+    # Top resource bar, left household card, bottom action dock, central 3D resident in apartment.
+    assert max(abs(a - b) for a, b in zip(im.getpixel((750, 20)), (26, 34, 44))) <= 12
+    # Active 1X speed button teal accent in top bar.
+    r, g, b = im.getpixel((1150, 20))
+    assert g > r and b > r and g > 120
+    # Left resident card dark backdrop and teal energy bar.
+    assert im.getpixel((200, 320))[0] < 45 and im.getpixel((200, 320))[2] < 65
+    # Resident teal shirt visible in center viewport above warm oak planks.
+    center = im.crop((600, 260, 840, 620)).getcolors(120000)
+    assert any(g > r + 25 and b > r + 20 for _, (r, g, b) in center), "missing resident in apartment"
+    assert any(r > 180 and g > 120 and b < 100 for _, (r, g, b) in center), "missing warm oak apartment"
 else:
     raise ValueError(scene)
 im.save(dest)

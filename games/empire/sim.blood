@@ -1,0 +1,253 @@
+namespace kairo.empire
+
+priv fn clamp_need(v: f64) -> f64 {
+    return kairo.limit(v, 0.0, 100.0)
+}
+
+priv fn step_city_day(mut s: EmpireState) {
+    for hh in mut s.city {
+        hh.cash += hh.daily_net
+        if hh.cash >= 5000 {
+            hh.cash -= 4500
+            hh.properties += 1
+            hh.daily_net += 85
+        }
+    }
+}
+
+priv fn finish_work_shift(mut s: EmpireState) {
+    let mood_bonus = 0.75 + 0.40 * (s.resident.needs.mood / 100.0)
+    let base = job_hourly_wage(s.resident.job) * 6
+    let pay = (base.to_f64() * mood_bonus).round().to_i64()
+    s.cash += pay
+    s.total_earned += pay
+    match s.resident.job {
+        .Barista => {
+            s.resident.skills.cooking += 20
+            s.resident.skills.business += 20
+        },
+        .JuniorDev => {
+            s.resident.skills.coding += 40
+            s.resident.skills.business += 15
+        },
+        .LeadEngineer => {
+            s.resident.skills.coding += 35
+            s.resident.skills.business += 35
+        },
+        .Founder => {
+            s.resident.skills.business += 50
+        },
+    }
+    s.resident.activity = .Idle
+    s.resident.activity_minutes = 0
+    s.last_event = "SHIFT DONE +$$${pay}"
+}
+
+pub fn tick_empire(mut s: EmpireState, minutes: i32) {
+    if minutes <= 0 {
+        return
+    }
+    for _ in 0..minutes {
+        s.minute_of_day += 1
+        if s.minute_of_day >= 1440 {
+            s.minute_of_day = 0
+            s.day += 1
+            step_city_day(mut s)
+            if !s.owns_home && (s.day - 1) % 7 == 0 {
+                s.cash -= s.weekly_rent
+                s.last_event = "PAID RENT -$$${s.weekly_rent}"
+            }
+        }
+        // Daily business payout at 18:00.
+        if s.minute_of_day == 1080 && s.business.level > 0 {
+            let bonus = skill_level(s.resident.skills.business).to_i64() * 20
+            let rev = s.business.daily_income + bonus
+            s.cash += rev
+            s.total_earned += rev
+            s.last_event = "CAFE PROFIT +$$${rev}"
+        }
+
+        let n = s.resident.needs
+        match s.resident.activity {
+            .Idle => {
+                n.energy -= 0.045
+                n.hunger -= 0.055
+                n.comfort -= 0.025
+            },
+            .Working => {
+                n.energy -= 0.095
+                n.hunger -= 0.080
+                n.comfort -= 0.060
+                s.resident.activity_minutes -= 1
+                if s.resident.activity_minutes <= 0 {
+                    finish_work_shift(mut s)
+                }
+            },
+            .Studying => {
+                n.energy -= 0.070
+                n.hunger -= 0.055
+                n.comfort -= 0.020
+                if s.resident.activity_minutes % 2 == 0 {
+                    s.resident.skills.coding += 2
+                }
+                if s.resident.activity_minutes % 3 == 0 {
+                    s.resident.skills.business += 1
+                }
+                s.resident.activity_minutes -= 1
+                if s.resident.activity_minutes <= 0 {
+                    s.resident.activity = .Idle
+                    s.resident.activity_minutes = 0
+                    s.last_event = "STUDY SESSION COMPLETE"
+                }
+            },
+            .Cooking => {
+                n.energy -= 0.050
+                s.resident.activity_minutes -= 1
+                if s.resident.activity_minutes <= 0 {
+                    let cook_bonus = (skill_level(s.resident.skills.cooking) * 4).to_f64()
+                    n.hunger += 42.0 + cook_bonus
+                    n.comfort += 8.0
+                    s.resident.skills.cooking += 25
+                    s.resident.activity = .Idle
+                    s.resident.activity_minutes = 0
+                    s.last_event = "COOKED HOT MEAL"
+                }
+            },
+            .Resting => {
+                n.energy += 0.22
+                n.comfort += 0.55
+                n.hunger -= 0.035
+            },
+            .Sleeping => {
+                n.energy += 0.72
+                n.comfort += 0.35
+                n.hunger -= 0.025
+            },
+        }
+        n.energy = clamp_need(n.energy)
+        n.hunger = clamp_need(n.hunger)
+        n.comfort = clamp_need(n.comfort)
+        let home_bonus = if s.owns_home { 8.0 } else { 0.0 }
+        let target_mood = clamp_need(n.energy * 0.40 + n.hunger * 0.35 + n.comfort * 0.25 + home_bonus)
+        n.mood = clamp_need(n.mood + (target_mood - n.mood) * 0.06)
+        s.resident.needs = n
+        if s.resident.activity == .Sleeping && s.resident.needs.energy >= 99.5 {
+            s.resident.activity = .Idle
+            s.last_event = "WELL RESTED"
+        }
+    }
+}
+
+pub fn start_work(mut s: EmpireState) -> bool {
+    if s.resident.activity == .Working {
+        s.last_event = "ALREADY AT WORK"
+        return false
+    }
+    if s.resident.needs.energy < 15.0 {
+        s.last_event = "TOO TIRED TO WORK"
+        return false
+    }
+    s.resident.activity = .Working
+    s.resident.activity_minutes = 360
+    s.last_event = "LEFT FOR 6H SHIFT"
+    return true
+}
+
+pub fn start_study(mut s: EmpireState) -> bool {
+    if !resident_at_home(s) {
+        s.last_event = "RETURN HOME FIRST"
+        return false
+    }
+    if s.resident.needs.energy < 12.0 {
+        s.last_event = "TOO TIRED TO STUDY"
+        return false
+    }
+    s.resident.activity = .Studying
+    s.resident.activity_minutes = 60
+    s.last_event = "STUDYING AT DESK"
+    return true
+}
+
+pub fn start_cook(mut s: EmpireState) -> bool {
+    if !resident_at_home(s) {
+        s.last_event = "RETURN HOME FIRST"
+        return false
+    }
+    if s.cash < 12 {
+        s.last_event = "NEED $$12 FOR GROCERIES"
+        return false
+    }
+    s.cash -= 12
+    s.resident.activity = .Cooking
+    s.resident.activity_minutes = 20
+    s.last_event = "COOKING MEAL -$$12"
+    return true
+}
+
+pub fn sync_posture_activity(mut s: EmpireState, posture: kairo.Posture) {
+    if s.resident.activity == .Working {
+        return
+    }
+    match posture {
+        .Sitting => {
+            s.resident.activity = .Resting
+            s.resident.activity_minutes = 0
+        },
+        .Sleeping => {
+            s.resident.activity = .Sleeping
+            s.resident.activity_minutes = 0
+        },
+        .Standing => {
+            if s.resident.activity == .Resting || s.resident.activity == .Sleeping {
+                s.resident.activity = .Idle
+            }
+        },
+    }
+}
+
+pub fn promote_job(mut s: EmpireState) -> bool {
+    let .Some(next) = next_job(s.resident.job) else {
+        s.last_event = "ALREADY FOUNDER"
+        return false
+    }
+    if !can_promote(s) {
+        s.last_event = promote_hint(s.resident.job)
+        return false
+    }
+    s.resident.job = next
+    s.last_event = "PROMOTED: ${job_title(next)}"
+    return true
+}
+
+pub fn invest_business(mut s: EmpireState) -> bool {
+    let cost = business_upgrade_cost(s.business.level)
+    if cost == 0 {
+        s.last_event = "CAFE AT MAX LEVEL"
+        return false
+    }
+    if s.cash < cost {
+        s.last_event = "NEED $$${cost} FOR CAFE"
+        return false
+    }
+    s.cash -= cost
+    s.business.level += 1
+    s.business.daily_income = business_income_for_level(s.business.level)
+    s.last_event = "CAFE LV ${s.business.level} -$$${cost}"
+    return true
+}
+
+pub fn buy_home(mut s: EmpireState) -> bool {
+    if s.owns_home {
+        s.last_event = "ALREADY OWN STUDIO"
+        return false
+    }
+    if s.cash < s.home_value {
+        s.last_event = "NEED $$${s.home_value} TO BUY"
+        return false
+    }
+    s.cash -= s.home_value
+    s.owns_home = true
+    s.weekly_rent = 0
+    s.last_event = "PURCHASED KAIRO STUDIO"
+    return true
+}

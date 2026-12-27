@@ -1,0 +1,7 @@
+namespace kairo.empire
+
+pub fn main() -> u8 {
+    provide { kairo.Native, std.sys.Host } {
+        return run_empire()
+    }
+}

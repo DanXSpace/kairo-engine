@@ -1,0 +1,101 @@
+namespace kairo.empire
+
+test "new empire household starts decoupled from render slots with unloaded city" {
+    let s = new_empire()
+    assert s.version == 1 && s.day == 1 && s.minute_of_day == 450
+    assert s.cash == 850 && !s.owns_home && net_worth(s) == 850
+    assert resident_at_home(s) && s.city.len() == 3
+    assert format_clock(s.day, s.minute_of_day) == "DAY 1 07:30"
+}
+
+test "work shift unloads resident visual while away then pays wages and returns home" {
+    let s = new_empire()
+    let cash_before = s.cash
+    assert start_work(mut s)
+    assert !resident_at_home(s) && s.resident.activity == .Working && s.resident.activity_minutes == 360
+    assert !start_work(mut s)
+    // Halfway through shift, resident is still unloaded at work.
+    tick_empire(mut s, 180)
+    assert !resident_at_home(s) && s.cash == cash_before
+    // Finish remaining 3 hours -> paid and returned home.
+    tick_empire(mut s, 180)
+    assert resident_at_home(s) && s.resident.activity == .Idle
+    assert s.cash > cash_before + 100 && s.total_earned > 100
+    assert s.resident.skills.business > 20
+}
+
+test "cooking, studying, resting and promotions progress resident skills and career" {
+    let s = new_empire()
+    s.resident.needs.hunger = 30.0
+    assert start_cook(mut s)
+    assert s.cash == 838
+    tick_empire(mut s, 20)
+    assert s.resident.activity == .Idle && s.resident.needs.hunger > 70.0
+    assert s.resident.skills.cooking == 50
+
+    // Promotion to Junior Dev is blocked until coding reaches level 2 (100 XP).
+    assert !promote_job(mut s)
+    assert start_study(mut s)
+    tick_empire(mut s, 60)
+    assert s.resident.activity == .Idle && skill_level(s.resident.skills.coding) >= 2
+    assert promote_job(mut s)
+    assert s.resident.job == .JuniorDev
+
+    // Sleeping in bed restores energy and wakes automatically near 100.
+    s.resident.needs.energy = 40.0
+    sync_posture_activity(mut s, .Sleeping)
+    assert s.resident.activity == .Sleeping
+    tick_empire(mut s, 85)
+    assert s.resident.needs.energy >= 99.0 && s.resident.activity == .Idle
+}
+
+test "business income, weekly rent, home buyout and unloaded city wealth evolve over days" {
+    let s = new_empire()
+    let initial_city = city_wealth(s)
+    // Cannot buy business without funds.
+    assert !invest_business(mut s)
+    s.cash = 6200
+    assert invest_business(mut s)
+    assert s.business.level == 1 && s.cash == 5000
+    // Advance past 18:00 (minute 1080) to receive daily cafe profit.
+    tick_empire(mut s, 660)
+    assert s.cash > 5180
+
+    // Advance 7 full days to trigger weekly rent and city household progression.
+    let before_rent_week = s.cash
+    tick_empire(mut s, 7 * 1440)
+    assert s.day >= 8
+    assert city_wealth(s) > initial_city
+    // Net cash grew from 7 days of cafe revenue minus 1 weekly rent payment.
+    assert s.cash > before_rent_week
+
+    // Buy the studio apartment -> weekly rent drops to 0 forever and net worth preserves value.
+    s.cash = 5000
+    let nw_before = net_worth(s)
+    assert buy_home(mut s)
+    assert s.owns_home && s.weekly_rent == 0 && s.cash == 500
+    assert net_worth(s) == nw_before
+}
+
+test "empire JSON save round trips cleanly and rejects malformed or invalid saves" {
+    let s = new_empire()
+    s.cash = 2450
+    s.day = 4
+    s.business.level = 1
+    s.business.daily_income = 180
+    s.resident.job = .JuniorDev
+    let encoded = encode_empire(s)
+    assert encoded.contains("\"hh_takahashi\"") && encoded.contains("\"REN TAKAHASHI\"")
+
+    let decoded = decode_empire(encoded)
+    assert decoded is .Some(_)
+    let .Some(restored) = decoded else { return }
+    assert restored.cash == 2450 && restored.day == 4 && restored.resident.job == .JuniorDev
+    assert restored.business.level == 1 && restored.city.len() == 3
+
+    // Reject malformed JSON, wrong version, out-of-range clock or invalid needs.
+    assert decode_empire("not json") is .None
+    assert decode_empire(encoded.replace("\"version\": 1", "\"version\": 2")) is .None
+    assert decode_empire(encoded.replace("\"day\": 4", "\"day\": 0")) is .None
+    assert decode_empire(encoded.replace("\"energy\": 86", "\"energy\": 150")) is .None
+}

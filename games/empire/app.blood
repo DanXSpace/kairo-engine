@@ -1,0 +1,234 @@
+namespace kairo.empire
+
+priv fn proximity_prompt(state: EmpireState, a: kairo.Walker) -> str {
+    if !resident_at_home(state) {
+        return "AT WORK - CLICK +2H OR WAIT TO RETURN"
+    }
+    if a.posture != .Standing {
+        return "PRESS F TO STAND UP"
+    }
+    let p = a.feet
+    if p.x < -1.2 && p.z < -1.5 {
+        return "NEAR KITCHEN - PRESS F TO COOK"
+    }
+    if p.x > 1.0 && p.x < 3.5 && p.z > 1.0 {
+        return "NEAR DESK - PRESS F TO STUDY"
+    }
+    return "WASD WALK / F INTERACT / V CAMERA"
+}
+
+pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
+    let width = kairo.Native.option(6)
+    let height = kairo.Native.option(7)
+    if width == 0 {
+        width = 1440
+    }
+    if height == 0 {
+        height = 900
+    }
+    let offscreen = kairo.Native.option(2)
+    let frames = kairo.Native.option(1)
+    let capture = kairo.Native.option(4)
+    let fixed = kairo.Native.option(5)
+    let normals = kairo.Native.option(10) == 1
+    if width < 320 || height < 240 || width > 8192 || height > 8192 || frames < 0 || offscreen < 0 || fixed < 0 {
+        return 2
+    }
+    if frames == 0 && (offscreen != 0 || capture != 0) {
+        frames = 1
+    }
+
+    let items = kairo.world()
+    let g = kairo.geometry()
+    kairo.triangle(mut g)
+    kairo.cube(mut g)
+    kairo.plane(mut g)
+    let initial_overview = kairo.apartment(mut items, mut g)
+    let overview = initial_overview
+    let rig_ball = kairo.sphere(mut g, 16, 10)
+
+    // Optionally apply an apartment furniture layout edited in kairo-editor.
+    if std.sys.Env.var("KAIRO_LAYOUT") is .Some(lp) && !lp.is_empty() {
+        let exists = try { std.sys.Fs.exists(lp)? } catch { std.sys.IoError { .. } => false }
+        if exists && !kairo.load_layout(mut items, lp) {
+            return 2
+        }
+    }
+
+    let state = new_empire()
+    let save_path = match std.sys.Env.var("KAIRO_EMPIRE_SAVE") {
+        .Some(p) => if p.is_empty() { "build/empire-save.json" } else { p },
+        .None => "build/empire-save.json",
+    }
+    if std.sys.Env.var("KAIRO_EMPIRE_SAVE") is .Some(sp) && !sp.is_empty() {
+        let exists = try { std.sys.Fs.exists(sp)? } catch { std.sys.IoError { .. } => false }
+        if exists && !load_empire(mut state, sp) {
+            return 2
+        }
+    }
+
+    let pixels: Vec<u8> = []
+    kairo.bake_contacts(items, mut pixels)
+
+    if kairo.Native.open(width, height, offscreen) == 0 {
+        kairo.Native.close()
+        return 3
+    }
+    if kairo.Native.upload(g.vertices, g.indices, pixels) == 0 {
+        kairo.Native.release()
+        kairo.Native.close()
+        return 4
+    }
+
+    let ctrl = HudControl {}
+    let cam = overview
+    let desired = kairo.walk_camera()
+    let a = kairo.walker()
+    let visual_loaded = false
+    if resident_at_home(state) && kairo.enter_walk(mut a, items) {
+        kairo.resident(mut a, rig_ball)
+        visual_loaded = true
+    }
+
+    let clock = kairo.timeline()
+    let sim_accum: f64 = 0.0
+    let scratch: Vec<f64> = []
+    let canvas = kairo.ui_canvas()
+    let stats = kairo.FrameStats { draws: 0, triangles: 0 }
+    let sky = kairo.vec(0.11, 0.15, 0.20)
+    let status: u8 = 0
+    let last = kairo.Native.now()
+    let start = last
+    let total: i32 = 0
+    let sample: i32 = 0
+    let cpu: f64 = 0.0
+
+    while frames == 0 || total < frames {
+        let event = kairo.Native.poll()
+        if event < 0 {
+            status = 7
+            break
+        }
+        if event == 0 {
+            break
+        }
+        let now = kairo.Native.now()
+        let dt = if fixed != 0 { 1.0 / 60.0 } else { now - last }
+        last = now
+
+        if kairo.Native.key(44) != 0 {
+            ctrl.sim_speed = if ctrl.sim_speed == 0 { 1 } else { 0 }
+        }
+        if kairo.Native.key(56) != 0 {
+            ctrl.follow_cam = !ctrl.follow_cam
+        }
+        if kairo.Native.key(58) != 0 {
+            state.last_event = if save_empire(state, save_path) { "SAVED EMPIRE" } else { "SAVE FAILED" }
+        }
+        if kairo.Native.key(59) != 0 {
+            state.last_event = if load_empire(mut state, save_path) { "LOADED EMPIRE" } else { "NO SAVE FILE" }
+        }
+        if kairo.Native.key(51) != 0 {
+            normals = !normals
+        }
+
+        // Advance Empire game clock (1 game minute per real second at 1x).
+        if ctrl.sim_speed > 0 {
+            sim_accum += kairo.limit(dt, 0.0, 0.25) * ctrl.sim_speed.to_f64()
+            let whole = sim_accum.floor().to_i32()
+            if whole > 0 {
+                sim_accum -= whole.to_f64()
+                tick_empire(mut state, whole)
+            }
+        }
+
+        let steps = kairo.advance(mut clock, dt, kairo.Native.key(45) != 0)
+        kairo.simulate(mut items, steps)
+
+        let win_w = kairo.Native.axis(0)
+        let win_h = kairo.Native.axis(1)
+        let mx = kairo.Native.axis(2)
+        let my = kairo.Native.axis(3)
+        let clicked = kairo.Native.key(54) != 0
+
+        // Draw HUD and handle button actions before syncing visual resident presence.
+        canvas.verts.clear()
+        let prompt = proximity_prompt(state, a)
+        let _ = draw_empire_hud(mut state, mut ctrl, save_path, prompt, win_w, win_h, mx, my, clicked, mut canvas)
+
+        // Spawn or release the visual resident based on persistent household presence.
+        let at_home = resident_at_home(state)
+        if at_home && !visual_loaded {
+            if kairo.enter_walk(mut a, items) {
+                kairo.resident(mut a, rig_ball)
+                visual_loaded = true
+            }
+        } else if !at_home && visual_loaded {
+            a.active = false
+            a.body = kairo.world()
+            visual_loaded = false
+        }
+
+        if visual_loaded {
+            // Contextual F interaction at kitchen or desk when not already resting on furniture.
+            if kairo.Native.key(57) != 0 && a.posture == .Standing {
+                if a.feet.x < -1.2 && a.feet.z < -1.5 {
+                    let _ = start_cook(mut state)
+                } else if a.feet.x > 1.0 && a.feet.x < 3.5 && a.feet.z > 1.0 {
+                    let _ = start_study(mut state)
+                }
+            }
+            let follow_view = kairo.control_walker(mut a, mut desired, dt, steps, false)
+            kairo.resident(mut a, rig_ball)
+            sync_posture_activity(mut state, a.posture)
+            if ctrl.follow_cam {
+                cam = follow_view
+            } else {
+                kairo.move_camera(mut overview, initial_overview, dt)
+                cam = overview
+            }
+        } else {
+            kairo.move_camera(mut overview, initial_overview, dt)
+            cam = overview
+        }
+        kairo.cutaway(mut items, kairo.backward(cam))
+
+        cpu += kairo.Native.now() - now
+
+        let aspect = win_w / std.num.max(1.0, win_h)
+        let vp_mat = kairo.camera_matrix(cam, aspect)
+        if !kairo.render(items, vp_mat, kairo.render_time(clock), mut scratch, normals, kairo.Entity { index: 0, generation: 0 }, sky, mut stats) {
+            status = 5
+            break
+        }
+        if visual_loaded && !kairo.draw_objects(a.body, kairo.render_time(clock), mut scratch, normals, kairo.Entity { index: 0, generation: 0 }, mut stats) {
+            status = 5
+            break
+        }
+        if kairo.Native.ui(canvas.verts) == 0 {
+            status = 5
+            break
+        }
+        if capture != 0 && total + 1 == frames && kairo.Native.capture() == 0 {
+            status = 6
+            break
+        }
+        if kairo.Native.swap() == 0 {
+            status = 7
+            break
+        }
+        total += 1
+        sample += 1
+        let end = kairo.Native.now()
+        if (frames == 0 && end - start >= 1.0) || total == frames {
+            kairo.Native.stats(sample, end - start, cpu, kairo.render_time(clock), stats.draws, stats.triangles, items.active)
+            start = end
+            sample = 0
+            cpu = 0.0
+        }
+    }
+
+    kairo.Native.release()
+    kairo.Native.close()
+    return status
+}

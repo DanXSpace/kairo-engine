@@ -1,0 +1,61 @@
+namespace kairo.empire
+
+priv fn valid_need(v: f64) -> bool {
+    return !v.is_nan() && v >= 0.0 && v <= 100.0
+}
+
+pub fn validate_empire(s: EmpireState) -> bool {
+    if s.version != 1 || s.household_id.is_empty() || s.resident.id.is_empty() || s.resident.name.is_empty() {
+        return false
+    }
+    if s.day < 1 || s.minute_of_day < 0 || s.minute_of_day >= 1440 {
+        return false
+    }
+    if s.weekly_rent < 0 || s.home_value <= 0 || s.business.level < 0 || s.business.level > 3 || s.business.daily_income < 0 {
+        return false
+    }
+    if s.resident.skills.coding < 0 || s.resident.skills.cooking < 0 || s.resident.skills.business < 0 || s.resident.activity_minutes < 0 {
+        return false
+    }
+    let n = s.resident.needs
+    if !valid_need(n.energy) || !valid_need(n.hunger) || !valid_need(n.comfort) || !valid_need(n.mood) {
+        return false
+    }
+    return true
+}
+
+pub fn encode_empire(s: EmpireState) -> str {
+    let raw = std.json.encode(s)
+    return try { std.json.format_pretty(raw)? } catch { std.json.Bad { .. } => raw }
+}
+
+pub fn decode_empire(text: str) -> Option<EmpireState> {
+    let parsed = try { std.json.decode<EmpireState>(text)? } catch { std.json.Bad { .. } => return .None }
+    if !validate_empire(parsed) {
+        return .None
+    }
+    return .Some(parsed)
+}
+
+pub fn save_empire(s: EmpireState, path: str) -> bool needs { std.sys.Fs } {
+    return try {
+        std.sys.write_text(path, encode_empire(s))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+pub fn load_empire(mut s: EmpireState, path: str) -> bool needs { std.sys.Fs } {
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => return false
+        std.Malformed { .. } => return false
+    }
+    let .Some(loaded) = decode_empire(text) else {
+        return false
+    }
+    s = loaded
+    return true
+}

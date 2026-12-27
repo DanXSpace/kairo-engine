@@ -1,0 +1,200 @@
+namespace kairo.empire
+
+@derive(Copy)
+pub struct HudControl {
+    pub sim_speed: i32 = 1,
+    pub follow_cam: bool = true,
+}
+
+priv fn need_color(v: f64) -> kairo.UiColor {
+    if v < 25.0 {
+        return kairo.ui_rgba(0xd9534f, 1.0)
+    }
+    if v < 50.0 {
+        return kairo.ui_rgba(0xe5a646, 1.0)
+    }
+    return kairo.ui_rgba(0x2ea095, 1.0)
+}
+
+priv fn draw_need_bar(mut u: kairo.UiCanvas, x: f64, y: f64, w: f64, label: str, value: f64) {
+    let ink = kairo.ui_rgba(0xe6edf3, 1.0)
+    let track = kairo.ui_rgba(0x0c1117, 0.95)
+    let edge = kairo.ui_rgba(0x2b3746, 1.0)
+    let pct = value.round().to_i32()
+    kairo.ui_text(mut u, x, y, 1.4, ink, label)
+    kairo.ui_text(mut u, x + w - 34.0, y, 1.4, ink, "$pct")
+    let bar_r = kairo.Rect { x, y: y + 13.0, w, h: 9.0 }
+    kairo.ui_panel(mut u, bar_r, track, edge)
+    let fill_w = (w - 2.0) * kairo.limit(value / 100.0, 0.0, 1.0)
+    kairo.ui_rect(mut u, kairo.Rect { x: x + 1.0, y: y + 14.0, w: fill_w, h: 7.0 }, need_color(value))
+}
+
+pub fn draw_empire_hud(
+    mut state: EmpireState,
+    mut ctrl: HudControl,
+    save_path: str,
+    prompt: str,
+    width: f64,
+    height: f64,
+    mx: f64,
+    my: f64,
+    clicked: bool,
+    mut canvas: kairo.UiCanvas,
+) -> bool needs { std.sys.Fs } {
+    let hit_ui = false
+    let bg = kairo.ui_rgba(0x131920, 0.92)
+    let header_bg = kairo.ui_rgba(0x1a222c, 0.96)
+    let edge = kairo.ui_rgba(0x2b3746, 1.0)
+    let ink = kairo.ui_rgba(0xe6edf3, 1.0)
+    let muted = kairo.ui_rgba(0x8d9aa9, 1.0)
+    let teal: u32 = 0x2ea095
+    let amber: u32 = 0xe5a646
+    let crimson: u32 = 0xd9534f
+
+    // Top resource bar
+    let top_bar = kairo.Rect { x: 0.0, y: 0.0, w: width, h: 42.0 }
+    if kairo.rect_hit(top_bar, mx, my) {
+        hit_ui = true
+    }
+    kairo.ui_panel(mut canvas, top_bar, header_bg, edge)
+    kairo.ui_rect(mut canvas, kairo.Rect { x: 10.0, y: 9.0, w: 6.0, h: 24.0 }, kairo.ui_rgba(amber, 1.0))
+    kairo.ui_text(mut canvas, 22.0, 14.0, 1.8, ink, "EMPIRE")
+    kairo.ui_text(mut canvas, 118.0, 15.0, 1.6, kairo.ui_rgba(amber, 1.0), format_clock(state.day, state.minute_of_day))
+    let cash_color = if state.cash < 0 { kairo.ui_rgba(crimson, 1.0) } else { kairo.ui_rgba(teal, 1.0) }
+    kairo.ui_text(mut canvas, 276.0, 15.0, 1.6, cash_color, "CASH $$${state.cash}")
+    kairo.ui_text(mut canvas, 418.0, 15.0, 1.6, ink, "NET $$${net_worth(state)}")
+    kairo.ui_text(mut canvas, 560.0, 15.0, 1.6, muted, "JOB: ${job_title(state.resident.job)}")
+
+    // Speed & save controls on right of top bar
+    let rx = width - 356.0
+    if kairo.ui_button(mut canvas, kairo.Rect { x: rx, y: 7.0, w: 42.0, h: 28.0 }, "II", mx, my, ctrl.sim_speed == 0, amber) && clicked {
+        ctrl.sim_speed = 0
+        state.last_event = "SIM PAUSED"
+    }
+    if kairo.ui_button(mut canvas, kairo.Rect { x: rx + 46.0, y: 7.0, w: 44.0, h: 28.0 }, "1X", mx, my, ctrl.sim_speed == 1, teal) && clicked {
+        ctrl.sim_speed = 1
+        state.last_event = "SPEED 1X"
+    }
+    if kairo.ui_button(mut canvas, kairo.Rect { x: rx + 94.0, y: 7.0, w: 44.0, h: 28.0 }, "5X", mx, my, ctrl.sim_speed == 5, teal) && clicked {
+        ctrl.sim_speed = 5
+        state.last_event = "SPEED 5X"
+    }
+    if kairo.ui_button(mut canvas, kairo.Rect { x: rx + 142.0, y: 7.0, w: 58.0, h: 28.0 }, "+2H", mx, my, false, amber) && clicked {
+        tick_empire(mut state, 120)
+    }
+    if kairo.ui_button(mut canvas, kairo.Rect { x: rx + 206.0, y: 7.0, w: 68.0, h: 28.0 }, "SAVE", mx, my, false, teal) && clicked {
+        state.last_event = if save_empire(state, save_path) { "SAVED EMPIRE" } else { "SAVE FAILED" }
+    }
+    if kairo.ui_button(mut canvas, kairo.Rect { x: rx + 278.0, y: 7.0, w: 68.0, h: 28.0 }, "LOAD", mx, my, false, teal) && clicked {
+        state.last_event = if load_empire(mut state, save_path) { "LOADED EMPIRE" } else { "NO SAVE FILE" }
+    }
+
+    // Left compact household & resident status card
+    let card_h = if state.resident.activity_minutes > 0 { 308.0 } else { 292.0 }
+    let card = kairo.Rect { x: 12.0, y: 54.0, w: 252.0, h: card_h }
+    if kairo.rect_hit(card, mx, my) {
+        hit_ui = true
+    }
+    kairo.ui_panel(mut canvas, card, bg, edge)
+    kairo.ui_rect(mut canvas, kairo.Rect { x: card.x + 1.0, y: card.y + 1.0, w: card.w - 2.0, h: 28.0 }, header_bg)
+    kairo.ui_text(mut canvas, card.x + 10.0, card.y + 9.0, 1.5, ink, state.resident.name)
+
+    let cy = card.y + 38.0
+    let at_home = resident_at_home(state)
+    let act_color = if at_home { kairo.ui_rgba(teal, 1.0) } else { kairo.ui_rgba(amber, 1.0) }
+    kairo.ui_text(mut canvas, card.x + 10.0, cy, 1.4, act_color, activity_label(state.resident.activity))
+    cy += 18.0
+    if state.resident.activity_minutes > 0 {
+        kairo.ui_text(mut canvas, card.x + 10.0, cy, 1.3, muted, "REMAINING: ${state.resident.activity_minutes} MIN")
+        cy += 16.0
+    }
+
+    let bar_w = card.w - 20.0
+    draw_need_bar(mut canvas, card.x + 10.0, cy, bar_w, "ENERGY", state.resident.needs.energy)
+    cy += 28.0
+    draw_need_bar(mut canvas, card.x + 10.0, cy, bar_w, "HUNGER", state.resident.needs.hunger)
+    cy += 28.0
+    draw_need_bar(mut canvas, card.x + 10.0, cy, bar_w, "COMFORT", state.resident.needs.comfort)
+    cy += 28.0
+    draw_need_bar(mut canvas, card.x + 10.0, cy, bar_w, "MOOD", state.resident.needs.mood)
+    cy += 30.0
+
+    kairo.ui_rect(mut canvas, kairo.Rect { x: card.x + 10.0, y: cy, w: bar_w, h: 1.0 }, edge)
+    cy += 10.0
+    let c_lv = skill_level(state.resident.skills.coding)
+    let k_lv = skill_level(state.resident.skills.cooking)
+    let b_lv = skill_level(state.resident.skills.business)
+    kairo.ui_text(mut canvas, card.x + 10.0, cy, 1.4, ink, "SKILLS  CODE:$c_lv COOK:$k_lv BIZ:$b_lv")
+    cy += 20.0
+    let home_str = if state.owns_home { "HOME: OWNED STUDIO" } else { "RENT: $$${state.weekly_rent}/WK" }
+    kairo.ui_text(mut canvas, card.x + 10.0, cy, 1.4, muted, home_str)
+    cy += 18.0
+    let biz_str = if state.business.level == 0 {
+        "CAFE: NOT STARTED"
+    } else {
+        "CAFE LV ${state.business.level} +$$${state.business.daily_income}/D"
+    }
+    kairo.ui_text(mut canvas, card.x + 10.0, cy, 1.4, muted, biz_str)
+    cy += 20.0
+    kairo.ui_rect(mut canvas, kairo.Rect { x: card.x + 10.0, y: cy, w: bar_w, h: 1.0 }, edge)
+    cy += 10.0
+    let city_n = state.city.len()
+    kairo.ui_text(mut canvas, card.x + 10.0, cy, 1.3, muted, "CITY: $city_n UNLOADED HHS")
+    cy += 16.0
+    kairo.ui_text(mut canvas, card.x + 10.0, cy, 1.3, kairo.ui_rgba(amber, 1.0), "CITY WEALTH $$${city_wealth(state)}")
+
+    // Contextual event & proximity banner above bottom dock
+    let banner_y = height - 96.0
+    let banner_text = if !prompt.is_empty() { "${state.last_event}  |  $prompt" } else { state.last_event.clone() }
+    let bw = kairo.limit(kairo.ui_text_width(banner_text, 1.5) + 24.0, 220.0, width - 24.0)
+    let banner = kairo.Rect { x: (width - bw) * 0.5, y: banner_y, w: bw, h: 26.0 }
+    kairo.ui_panel(mut canvas, banner, bg, edge)
+    kairo.ui_text(mut canvas, banner.x + 12.0, banner.y + 8.0, 1.5, kairo.ui_rgba(amber, 1.0), banner_text)
+
+    // Bottom action dock
+    let dock = kairo.Rect { x: 12.0, y: height - 62.0, w: width - 24.0, h: 50.0 }
+    if kairo.rect_hit(dock, mx, my) {
+        hit_ui = true
+    }
+    kairo.ui_panel(mut canvas, dock, bg, edge)
+    let gap = 8.0
+    let count = 7.0
+    let btn_w = (dock.w - 16.0 - gap * (count - 1.0)) / count
+    let by = dock.y + 9.0
+    let bh = 32.0
+    let bx = dock.x + 8.0
+
+    if kairo.ui_button(mut canvas, kairo.Rect { x: bx, y: by, w: btn_w, h: bh }, "WORK 6H", mx, my, state.resident.activity == .Working, amber) && clicked {
+        let _ = start_work(mut state)
+    }
+    bx += btn_w + gap
+    if kairo.ui_button(mut canvas, kairo.Rect { x: bx, y: by, w: btn_w, h: bh }, "COOK $$12", mx, my, state.resident.activity == .Cooking, teal) && clicked {
+        let _ = start_cook(mut state)
+    }
+    bx += btn_w + gap
+    if kairo.ui_button(mut canvas, kairo.Rect { x: bx, y: by, w: btn_w, h: bh }, "STUDY", mx, my, state.resident.activity == .Studying, teal) && clicked {
+        let _ = start_study(mut state)
+    }
+    bx += btn_w + gap
+    if kairo.ui_button(mut canvas, kairo.Rect { x: bx, y: by, w: btn_w, h: bh }, "PROMOTE", mx, my, can_promote(state), amber) && clicked {
+        let _ = promote_job(mut state)
+    }
+    bx += btn_w + gap
+    let biz_cost = business_upgrade_cost(state.business.level)
+    let biz_label = if biz_cost == 0 { "CAFE MAX" } else if state.business.level == 0 { "CAFE $$${biz_cost}" } else { "UPG $$${biz_cost}" }
+    if kairo.ui_button(mut canvas, kairo.Rect { x: bx, y: by, w: btn_w, h: bh }, biz_label, mx, my, biz_cost > 0 && state.cash >= biz_cost, amber) && clicked {
+        let _ = invest_business(mut state)
+    }
+    bx += btn_w + gap
+    let home_label = if state.owns_home { "OWNED" } else { "BUY $$${state.home_value}" }
+    if kairo.ui_button(mut canvas, kairo.Rect { x: bx, y: by, w: btn_w, h: bh }, home_label, mx, my, !state.owns_home && state.cash >= state.home_value, amber) && clicked {
+        let _ = buy_home(mut state)
+    }
+    bx += btn_w + gap
+    let cam_label = if ctrl.follow_cam { "OVERVIEW" } else { "FOLLOW" }
+    if kairo.ui_button(mut canvas, kairo.Rect { x: bx, y: by, w: btn_w, h: bh }, cam_label, mx, my, !ctrl.follow_cam, teal) && clicked {
+        ctrl.follow_cam = !ctrl.follow_cam
+    }
+
+    return hit_ui
+}

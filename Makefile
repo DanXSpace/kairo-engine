@@ -9,14 +9,17 @@ $(error MODE must be debug or release)
 endif
 OUT := build/$(MODE)
 # Use Blood's own incremental dependency tracking, including package and C inputs.
-.PHONY: build editor official check test lint probe smoke bench
+.PHONY: build editor empire official check test lint probe smoke bench
 build:
 	mkdir -p $(OUT)
 	blood build $(FLAGS) kairo.main -o $(OUT)/kairo
 editor:
 	mkdir -p $(OUT)
 	blood build $(FLAGS) kairo.editor.main -o $(OUT)/kairo-editor
-official: probe check test build editor lint
+empire:
+	mkdir -p $(OUT)
+	blood build $(FLAGS) kairo.empire.main -o $(OUT)/kairo-empire
+official: probe check test build editor empire lint
 probe:
 	mkdir -p build
 	blood build kairo.probe.main -o build/hello-blood
@@ -27,7 +30,7 @@ test:
 	blood test $(FLAGS) --all-reaching --engine native
 lint:
 	blood lint
-smoke: build editor
+smoke: build editor empire
 	KAIRO_DEMO=1 KAIRO_OFFSCREEN=1 KAIRO_FRAMES=3 KAIRO_CAPTURE=build/triangle.ppm $(OUT)/kairo
 	python3 tools/check_frame.py triangle build/triangle.ppm build/triangle.png
 	KAIRO_FIXED=1 KAIRO_OFFSCREEN=1 KAIRO_CAPTURE=build/first.ppm $(OUT)/kairo
@@ -43,6 +46,8 @@ smoke: build editor
 	python3 tools/check_frame.py grid build/grid.ppm build/grid.png
 	KAIRO_OFFSCREEN=1 KAIRO_FIXED=1 KAIRO_PICK=1 KAIRO_WIDTH=1440 KAIRO_HEIGHT=900 KAIRO_CAPTURE=build/editor.ppm $(OUT)/kairo-editor
 	python3 tools/check_frame.py editor build/editor.ppm build/editor.png
+	KAIRO_OFFSCREEN=1 KAIRO_FIXED=1 KAIRO_WIDTH=1440 KAIRO_HEIGHT=900 KAIRO_CAPTURE=build/empire.ppm $(OUT)/kairo-empire
+	python3 tools/check_frame.py empire build/empire.ppm build/empire.png
 	python3 tools/check_lifecycle.py $(OUT)/kairo
 
 .PHONY: bench
@@ -57,9 +62,10 @@ bench:
 .DELETE_ON_ERROR:
 
 .PHONY: window-test probe-sdl3
-window-test: build editor
+window-test: build editor empire
 	xvfb-run -a -s "-screen 0 1280x800x24" python3 tools/check_window.py $(OUT)/kairo
 	xvfb-run -a -s "-screen 0 1280x800x24" python3 tools/check_editor.py $(OUT)/kairo-editor
+	xvfb-run -a -s "-screen 0 1280x800x24" python3 tools/check_empire.py $(OUT)/kairo-empire
 probe-sdl3:
 	mkdir -p build
 	glslc probes/sdl3_triangle.vert -o build/sdl3_triangle.vert.spv
