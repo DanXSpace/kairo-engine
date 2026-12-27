@@ -24,12 +24,15 @@ priv fn part(mut w: World, mut r: Rig, center: Vec3, size: Vec3, angle: f64, col
 }
 
 priv fn resident(mut a: Walker, ball: Mesh) {
-    let sitting = a.posture == .Sitting
-    let sleeping = a.posture == .Sleeping
+    let s = smoothstep(a.blend)
+    let sitting = if a.pose_posture == .Sitting { s } else { 0.0 }
+    let sleeping = if a.pose_posture == .Sleeping { s } else { 0.0 }
     let swing = a.phase.sin() * a.stride
-    let hip = if a.posture == .Standing { add(a.feet, vec(0.0, 0.909, 0.0)) } else { a.hip }
-    let tilt = if sleeping { 1.570796 } else { 0.0 }
-    let r = Rig { hip, turn: axis_angle(vec(0.0, 1.0, 0.0), a.yaw), tilt, ball }
+    let stand_hip = add(a.feet, vec(0.0, 0.909, 0.0))
+    let hip = lerp(stand_hip, a.hip, s)
+    let yaw = if s > 0.0 { angle_lerp(a.stand_yaw, a.rest_yaw, s) } else { a.yaw }
+    let tilt = sleeping * 1.570796
+    let r = Rig { hip, turn: axis_angle(vec(0.0, 1.0, 0.0), yaw), tilt, ball }
     let teal: u32 = 0x267775
     let navy: u32 = 0x27334a
     let skin: u32 = 0xd9966e
@@ -43,28 +46,25 @@ priv fn resident(mut a: Walker, ball: Mesh) {
     let lift = -1.0
     for i in 0..2 {
         let side = i.to_f64()*2.0 - 1.0
-        part(mut a.body, mut r, vec(0.061*side, 0.675, -0.169), vec(0.029, if sleeping { 0.009 } else { 0.042 }, 0.023), 0.0, hair, true)
-        let thigh = if sitting { 1.570796 } else { side*swing*0.40 }
-        let shin = if sitting { 0.0 } else { thigh - 0.46*limit(side*a.phase.cos(), 0.0, 1.0)*a.stride }
+        part(mut a.body, mut r, vec(0.061*side, 0.675, -0.169), vec(0.029, 0.042 + (0.009 - 0.042) * sleeping, 0.023), 0.0, hair, true)
+        let walk_thigh = side*swing*0.40
+        let walk_shin = walk_thigh - 0.46*limit(side*a.phase.cos(), 0.0, 1.0)*a.stride
+        let thigh = walk_thigh * (1.0 - s) + 1.570796 * sitting
+        let shin = walk_shin * (1.0 - s)
         let joint = vec(0.097*side, 0.0, 0.0)
         let knee = add(joint, bend(vec(0.0, -0.42, 0.0), thigh))
         let ankle = add(knee, bend(vec(0.0, -0.40, 0.0), shin))
         part(mut a.body, mut r, lerp(joint, knee, 0.5), vec(0.167, 0.45, 0.20), thigh, navy, false)
         part(mut a.body, mut r, lerp(knee, ankle, 0.5), vec(0.146, 0.43, 0.16), shin, navy, false)
         part(mut a.body, mut r, add(ankle, vec(0.0, -0.026, -0.052)), vec(0.16, 0.126, 0.285), 0.0, 0xf6e4c7, false)
-        if a.posture == .Standing {
-            let shoe = occupied(a.body.poses[r.index - 1], false)
-            let floor = 0.0
-            for surface in a.floors {
-                if shoe.low.x < surface.high.x && shoe.high.x > surface.low.x &&
-                    shoe.low.z < surface.high.z && shoe.high.z > surface.low.z {
-                    floor = std.num.max(floor, surface.high.y)
-                }
-            }
+        if s < 1.0 {
+            let pose = a.body.poses[r.index - 1]
+            let shoe = occupied(pose, false)
+            let floor = floor_at(a, pose.position.x, pose.position.z)
             lift = std.num.max(lift, floor - shoe.low.y)
         }
-        let arm = -side*swing*0.38
-        let forearm = if sitting { 1.20 } else { arm + 0.14 }
+        let arm = (-side*swing*0.38) * (1.0 - s)
+        let forearm = (arm + 0.14) * (1.0 - s) + 1.20 * sitting + 0.14 * sleeping
         let shoulder = vec(0.245*side, 0.468, 0.0)
         let elbow = add(shoulder, bend(vec(0.0, -0.30, 0.0), arm))
         let wrist = add(elbow, bend(vec(0.0, -0.25, 0.0), forearm))
@@ -73,9 +73,10 @@ priv fn resident(mut a: Walker, ball: Mesh) {
         part(mut a.body, mut r, wrist, vec(0.116, 0.175, 0.13), forearm, skin, true)
     }
     // Move the entire rig by the minimum amount that keeps both soles clear.
-    if a.posture == .Standing {
+    if s < 1.0 {
+        let shift = lift * (1.0 - s)
         for pose in mut a.body.poses {
-            pose.position.y += lift
+            pose.position.y += shift
         }
     }
 }

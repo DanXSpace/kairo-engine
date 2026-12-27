@@ -9,12 +9,41 @@ priv struct RestPoint { priv approach: Vec3, priv hip: Vec3, priv yaw: f64, priv
 priv struct Walker {
     priv feet: Vec3, priv yaw: f64 = 0.0, priv phase: f64 = 0.0, priv stride: f64 = 0.0,
     priv active: bool = false, priv solids: Vec<Bounds>, priv floors: Vec<Bounds>, priv rests: Vec<RestPoint>,
-    priv posture: Posture = .Standing, priv hip: Vec3, priv body: World
+    priv posture: Posture = .Standing, priv pose_posture: Posture = .Standing,
+    priv blend: f64 = 0.0, priv stand_yaw: f64 = 0.0, priv rest_yaw: f64 = 0.0,
+    priv hip: Vec3, priv view: Camera, priv has_view: bool = false, priv body: World
 }
 
 priv fn walker() -> Walker {
     let zero = vec(0.0, 0.0, 0.0)
-    return Walker { feet: zero, solids: [], floors: [], rests: [], hip: zero, body: world() }
+    return Walker { feet: zero, solids: [], floors: [], rests: [], hip: zero, view: walk_camera(), body: world() }
+}
+
+priv fn smoothstep(t: f64) -> f64 {
+    let x = limit(t, 0.0, 1.0)
+    return x * x * (3.0 - 2.0 * x)
+}
+
+priv fn angle_lerp(from: f64, to: f64, t: f64) -> f64 {
+    let pi = 3.141592653589793
+    let diff = to - from
+    while diff > pi {
+        diff -= 2.0 * pi
+    }
+    while diff < -pi {
+        diff += 2.0 * pi
+    }
+    return from + diff * t
+}
+
+priv fn floor_at(a: Walker, x: f64, z: f64) -> f64 {
+    let height = 0.0
+    for surface in a.floors {
+        if x >= surface.low.x && x <= surface.high.x && z >= surface.low.z && z <= surface.high.z {
+            height = std.num.max(height, surface.high.y)
+        }
+    }
+    return height
 }
 
 // Squared distance from a vertical capsule's centre segment to each box.
@@ -54,7 +83,10 @@ priv fn enter_walk(mut a: Walker, w: World) -> bool {
         }
     }
     a.posture = .Standing
+    a.pose_posture = .Standing
+    a.blend = 0.0
     a.stride = 0.0
+    a.has_view = false
     // If a moved prop covers the old position, search outward from the origin.
     if !clear_at(a, a.feet) {
         for ring in 0..8 {
@@ -76,16 +108,32 @@ priv fn enter_walk(mut a: Walker, w: World) -> bool {
 }
 
 priv fn walk(mut a: Walker, input: Vec3, steps: i32, fast: bool) {
-    if steps == 0 || a.posture != .Standing {
+    if steps == 0 {
         return
     }
     let speed = if fast { 2.9 } else { 1.65 }
     let delta = scale(unit(input), speed / 60.0)
-    if magnitude(delta) == 0.0 && a.stride < 0.0001 {
-        a.stride = 0.0
-        return
-    }
+    let rate = 1.0 / 20.0
     for i in 0..steps {
+        if a.posture != .Standing {
+            a.blend = limit(a.blend + rate, 0.0, 1.0)
+            if a.blend == 1.0 {
+                a.stride = 0.0
+            }
+            continue
+        }
+        if a.blend > 0.0 {
+            a.blend = limit(a.blend - rate, 0.0, 1.0)
+            if a.blend == 0.0 {
+                a.pose_posture = .Standing
+            }
+            a.stride = 0.0
+            continue
+        }
+        if magnitude(delta) == 0.0 && a.stride < 0.0001 {
+            a.stride = 0.0
+            continue
+        }
         let start = a.feet
         // A tick travels under 5 cm. Resolve axes separately to slide.
         let x = add(start, vec(delta.x, 0.0, 0.0))
@@ -124,17 +172,40 @@ priv fn control_walker(mut a: Walker, mut desired: Camera, dt: f64, steps: i32, 
         interact(mut a)
     }
     walk(mut a, input, steps, Native.key(11) != 0)
-    let view_camera = desired
-    follow(mut view_camera, a)
-    return view_camera
+    return settle_follow(mut a, desired, dt)
+}
+
+// Smooth camera focus, pitch and opening distance while clamping immediately on occlusion.
+priv fn settle_follow(mut a: Walker, desired: Camera, dt: f64) -> Camera {
+    let target = desired
+    follow(mut target, a)
+    if !a.has_view {
+        a.view = target
+        a.has_view = true
+        return a.view
+    }
+    let step = limit(dt, 0.0, 0.1)
+    let k = 1.0 - (-10.0 * step).exp()
+    a.view.focus = lerp(a.view.focus, target.focus, k)
+    a.view.yaw = target.yaw
+    a.view.pitch += (target.pitch - a.view.pitch) * k
+    a.view.goal = target.goal
+    a.view.orbit = target.orbit
+    a.view.ortho = target.ortho
+    if target.radius < a.view.radius {
+        a.view.radius = target.radius
+    } else {
+        a.view.radius += (target.radius - a.view.radius) * k
+    }
+    clip_orbit(mut a.view, a)
+    return a.view
 }
 
 // Clip the rendered camera only. The caller retains the requested orbit.
 priv fn follow(mut c: Camera, a: Walker) {
-    c.focus = add(a.feet, vec(0.0, 1.1, 0.0))
-    if a.posture != .Standing {
-        c.focus = add(a.hip, vec(0.0, 0.32, 0.0))
-    }
+    let stand = add(a.feet, vec(0.0, 1.1, 0.0))
+    let rest = add(a.hip, vec(0.0, 0.32, 0.0))
+    c.focus = lerp(stand, rest, smoothstep(a.blend))
     let desired = c
     clip_orbit(mut c, a)
     // Look over partitions first, then under low fixtures. Keep input yaw.
@@ -167,14 +238,16 @@ priv fn clip_orbit(mut c: Camera, a: Walker) {
 priv fn interact(mut a: Walker) {
     if a.posture != .Standing {
         a.posture = .Standing
+        a.yaw = a.stand_yaw
         return
     }
     for point in a.rests {
         if distance(a.feet, point.approach) < 0.49 && clear_at(a, point.approach) {
             a.posture = point.posture
+            a.pose_posture = point.posture
             a.hip = point.hip
-            a.yaw = point.yaw
-            a.stride = 0.0
+            a.stand_yaw = a.yaw
+            a.rest_yaw = point.yaw
             return
         }
     }

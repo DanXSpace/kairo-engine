@@ -43,12 +43,16 @@ test "apartment routes reach both rest points and resume from safe feet" {
     walk(mut a, vec(-1.0, 0.0, 0.0), 89, false)
     walk(mut a, vec(0.0, 0.0, 1.0), 69, false)
     interact(mut a)
-    assert a.posture == .Sitting
+    assert a.posture == .Sitting && a.blend == 0.0
     let saved = a.feet
-    walk(mut a, backward(cam), 30, true)
-    assert distance(a.feet, saved) == 0.0
+    walk(mut a, backward(cam), 10, true)
+    assert a.blend > 0.45 && a.blend < 0.55 && distance(a.feet, saved) == 0.0
+    walk(mut a, backward(cam), 20, true)
+    assert a.blend == 1.0 && distance(a.feet, saved) == 0.0
     interact(mut a)
-    assert a.posture == .Standing
+    assert a.posture == .Standing && a.blend == 1.0
+    walk(mut a, vec(0.0, 0.0, 0.0), 20, false)
+    assert a.blend == 0.0 && a.pose_posture == .Standing
     resident(mut a, sphere(mut g, 16, 10))
     assert (lowest_part(a.body).y - 0.0275).abs() < 0.0001
     walk(mut a, vec(0.0, 0.0, -1.0), 69, false)
@@ -57,9 +61,12 @@ test "apartment routes reach both rest points and resume from safe feet" {
     walk(mut a, vec(1.0, 0.0, 0.0), 25, false)
     interact(mut a)
     assert a.posture == .Sleeping
+    walk(mut a, vec(0.0, 0.0, 0.0), 20, false)
+    assert a.blend == 1.0
     let bedside = a.feet
     interact(mut a)
-    assert a.posture == .Standing && distance(a.feet, bedside) == 0.0
+    walk(mut a, vec(0.0, 0.0, 0.0), 20, false)
+    assert a.posture == .Standing && a.blend == 0.0 && distance(a.feet, bedside) == 0.0
 }
 
 test "editing over the walker finds a safe spawn and moves the interaction with its group" {
@@ -156,4 +163,108 @@ test "follow clears the resident under the pendant after moving the dining set" 
     follow(mut c, a)
     assert c.radius >= 1.35
     assert eye(c).y < 1.89
+}
+
+test "follow camera eases across obstruction recovery and pitch switches without clipping" {
+    let w = world()
+    panel(mut w, 0.0, 1.0, 1.0, 2.0, 1.4, 0.1, 0xffffff, 8)
+    let a = walker()
+    a.feet = vec(0.0, 0.0, 0.0)
+    assert enter_walk(mut a, w)
+    let desired = walk_camera()
+    desired.pitch = 0.46
+    desired.yaw = 3.14159265
+    let first = settle_follow(mut a, desired, 1.0 / 60.0)
+    assert (first.radius - 3.6).abs() < 0.001 && (first.pitch - 0.46).abs() < 0.001
+    // Rotate toward the low partition: target pitches up to look over, easing smoothly while clipped.
+    desired.yaw = 0.0
+    let step1 = settle_follow(mut a, desired, 1.0 / 60.0)
+    assert step1.pitch > 0.46 && step1.pitch < 1.46
+    assert eye(step1).z < 0.96
+    let prev_pitch = step1.pitch
+    for i in 0..30 {
+        let next = settle_follow(mut a, desired, 1.0 / 60.0)
+        assert next.pitch >= prev_pitch
+        prev_pitch = next.pitch
+    }
+    assert prev_pitch > 1.35
+    // Rotate away again: pitch and radius recover smoothly without snapping in one tick.
+    desired.yaw = 3.14159265
+    let back1 = settle_follow(mut a, desired, 1.0 / 60.0)
+    assert back1.pitch < prev_pitch && back1.pitch > 0.46
+    for j in 0..40 {
+        let _ = settle_follow(mut a, desired, 1.0 / 60.0)
+    }
+    assert (a.view.pitch - 0.46).abs() < 0.05 && (a.view.radius - 3.6).abs() < 0.05
+}
+
+test "shoe stays grounded on wood when only its outer box grazes a rug edge" {
+    let w = world()
+    let g = geometry()
+    let ball = sphere(mut g, 16, 10)
+    panel(mut w, 0.0, -0.045, 0.0, 6.0, 0.09, 6.0, 0xd09b66, 7)
+    panel(mut w, 1.25, 0.015, 0.0, 2.0, 0.025, 2.0, 0xede1c8, 12)
+    let a = walker()
+    // Rug starts at x = 0.25. Facing +X puts shoe toes past 0.25 while sole centers stay on wood.
+    a.feet = vec(0.14, 0.0, 0.0)
+    a.yaw = -1.570796
+    assert enter_walk(mut a, w)
+    resident(mut a, ball)
+    assert lowest_part(a.body).y.abs() < 0.0001
+    // Step until the sole centers are on the rug.
+    a.feet = vec(0.26, 0.0, 0.0)
+    resident(mut a, ball)
+    assert (lowest_part(a.body).y - 0.0275).abs() < 0.0001
+}
+
+test "rest pose transition interpolates hip height smoothly from the rug" {
+    let w = world()
+    let g = geometry()
+    let ball = sphere(mut g, 16, 10)
+    let _ = apartment(mut w, mut g)
+    let a = walker()
+    assert enter_walk(mut a, w)
+    walk(mut a, vec(0.0, 0.0, -1.0), 16, false)
+    walk(mut a, vec(-1.0, 0.0, 0.0), 89, false)
+    walk(mut a, vec(0.0, 0.0, 1.0), 69, false)
+    resident(mut a, ball)
+    let stand_hip_y = a.body.poses[0].position.y
+    interact(mut a)
+    resident(mut a, ball)
+    assert (a.body.poses[0].position.y - stand_hip_y).abs() < 0.001
+    walk(mut a, vec(0.0, 0.0, 0.0), 10, false)
+    resident(mut a, ball)
+    let mid_hip_y = a.body.poses[0].position.y
+    walk(mut a, vec(0.0, 0.0, 0.0), 10, false)
+    resident(mut a, ball)
+    let sit_hip_y = a.body.poses[0].position.y
+    assert mid_hip_y < stand_hip_y && mid_hip_y > sit_hip_y
+    assert lowest_part(a.body).y >= -0.001
+}
+
+test "relocated sofa and coffee table open new lounge routes and move rest interaction" {
+    let w = world()
+    let g = geometry()
+    let _ = apartment(mut w, mut g)
+    // Relocate coffee table into the kitchen aisle.
+    let table_ray = Ray { origin: vec(-3.45, 4.0, 1.47), direction: vec(0.0, -1.0, 0.0) }
+    let table = pick(w, table_ray, 0.0)
+    assert relocate(mut w, table, Ray { origin: vec(-2.5, 4.0, -1.75), direction: vec(0.0, -1.0, 0.0) })
+    // Shift sofa west toward the cleared rug center.
+    let sofa_ray = Ray { origin: vec(-1.53, 4.0, 1.46), direction: vec(0.0, -1.0, 0.0) }
+    let sofa = pick(w, sofa_ray, 0.0)
+    assert relocate(mut w, sofa, Ray { origin: vec(-2.5, 4.0, 1.5), direction: vec(0.0, -1.0, 0.0) })
+    let a = walker()
+    assert enter_walk(mut a, w)
+    // Walk through where the sofa used to be, around the north end of the moved sofa, to its approach point.
+    walk(mut a, vec(0.0, 0.0, 1.0), 55, false)
+    assert a.feet.z > 1.3
+    walk(mut a, vec(-1.0, 0.0, 0.0), 60, false)
+    walk(mut a, vec(0.0, 0.0, -1.0), 70, false)
+    walk(mut a, vec(-1.0, 0.0, 0.0), 65, false)
+    walk(mut a, vec(0.0, 0.0, 1.0), 68, false)
+    interact(mut a)
+    assert a.posture == .Sitting
+    walk(mut a, vec(0.0, 0.0, 0.0), 20, false)
+    assert a.blend == 1.0
 }
