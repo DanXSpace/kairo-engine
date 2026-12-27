@@ -22,7 +22,7 @@ static int copy_to_x11;
 static int width, height, held[32], pressed[32], mx, my, dx, dy, scroll;
 static const KeySym keys[] = {XK_Escape, XK_w, XK_s, XK_a, XK_d, XK_q, XK_e,
     XK_Left, XK_Right, XK_Up, XK_Down, XK_Shift_L, XK_space, XK_period,
-    XK_minus, XK_equal, XK_r, XK_Tab, XK_o, XK_n, XK_Delete, XK_b, NoSymbol, NoSymbol, XK_v, XK_f};
+    XK_minus, XK_equal, XK_r, XK_Tab, XK_o, XK_n, XK_Delete, XK_b, NoSymbol, NoSymbol, XK_v, XK_f, XK_k, XK_l};
 
 double kairo_now(void) {
     struct timespec t;

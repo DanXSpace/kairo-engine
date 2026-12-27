@@ -1,0 +1,121 @@
+namespace kairo
+
+@derive(std.Json)
+pub struct GroupPlacement { pub id: str, pub x: f64, pub y: f64, pub z: f64 }
+
+@derive(std.Json)
+pub struct SceneLayout { pub version: i32, pub groups: Vec<GroupPlacement> }
+
+pub fn export_layout(w: World) -> SceneLayout {
+    let groups: Vec<GroupPlacement> = []
+    for g in w.groups {
+        groups.push(GroupPlacement { id: g.id.clone(), x: g.anchor.x, y: g.anchor.y, z: g.anchor.z })
+    }
+    return SceneLayout { version: 1, groups }
+}
+
+pub fn encode_layout(w: World) -> str {
+    let raw = std.json.encode(export_layout(w))
+    return try { std.json.format_pretty(raw)? } catch { std.json.Bad { .. } => raw }
+}
+
+priv fn finite(value: f64) -> bool {
+    return !value.is_nan() && value.abs() < 1.0e9
+}
+
+priv fn group_index(w: World, id: str) -> Option<u64> {
+    for i in 0..w.groups.len() {
+        if w.groups[i].id == id {
+            return .Some(i)
+        }
+    }
+    return .None
+}
+
+// Validate every proposed move together so swapped groups succeed atomically.
+pub fn apply_layout(mut w: World, layout: SceneLayout) -> bool {
+    if layout.version != 1 {
+        return false
+    }
+    let count = w.groups.len()
+    let deltas = Vec.filled(count, vec(0.0, 0.0, 0.0))
+    let seen = Vec.filled(count, false)
+    for entry in layout.groups {
+        if !finite(entry.x) || !finite(entry.y) || !finite(entry.z) {
+            return false
+        }
+        let .Some(g) = group_index(w, entry.id) else {
+            return false
+        }
+        if seen[g] {
+            return false
+        }
+        seen[g] = true
+        let delta = sub(vec(entry.x, entry.y, entry.z), w.groups[g].anchor)
+        if delta.y.abs() > 0.001 {
+            return false
+        }
+        deltas[g] = vec(delta.x, 0.0, delta.z)
+    }
+    for i in 0..w.slots.len() {
+        let gi = w.slots[i].group
+        if !w.slots[i].alive || gi == 0 || w.visuals[i].mesh.shape is .Ground {
+            continue
+        }
+        let di = deltas[gi - 1]
+        if magnitude(di) <= 0.00001 {
+            continue
+        }
+        let bi = occupied(w.poses[i], false)
+        let a = Bounds { low: add(bi.low, di), high: add(bi.high, di) }
+        if a.low.x < -w.half_width || a.low.z < -w.half_depth || a.high.x > w.half_width || a.high.z > w.half_depth {
+            return false
+        }
+        for j in 0..w.slots.len() {
+            let gj = w.slots[j].group
+            if !w.slots[j].alive || gj == gi || w.visuals[j].mesh.shape is .Ground {
+                continue
+            }
+            let dj = if gj != 0 { deltas[gj - 1] } else { vec(0.0, 0.0, 0.0) }
+            let bj = occupied(w.poses[j], false)
+            let b = Bounds { low: add(bj.low, dj), high: add(bj.high, dj) }
+            if intersects(a, b) {
+                return false
+            }
+        }
+    }
+    for i in 0..w.slots.len() {
+        let g = w.slots[i].group
+        if w.slots[i].alive && g != 0 {
+            w.poses[i].position = add(w.poses[i].position, deltas[g - 1])
+        }
+    }
+    for g in 0..count {
+        w.groups[g].anchor = add(w.groups[g].anchor, deltas[g])
+    }
+    return true
+}
+
+pub fn decode_layout(mut w: World, text: str) -> bool {
+    let parsed = try { std.json.decode<SceneLayout>(text)? } catch { std.json.Bad { .. } => return false }
+    return apply_layout(mut w, parsed)
+}
+
+pub fn save_layout(w: World, path: str) -> bool needs { std.sys.Fs } {
+    return try {
+        std.sys.write_text(path, encode_layout(w))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+pub fn load_layout(mut w: World, path: str) -> bool needs { std.sys.Fs } {
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => return false
+        std.Malformed { .. } => return false
+    }
+    return decode_layout(mut w, text)
+}

@@ -1,0 +1,80 @@
+namespace kairo
+
+test "apartment assigns unique stable identities to every movable furniture group" {
+    let w = world()
+    let g = geometry()
+    let _ = apartment(mut w, mut g)
+    assert w.groups.len() == 12
+    let table = pick(w, Ray { origin: vec(-3.45, 4.0, 1.47), direction: vec(0.0, -1.0, 0.0) }, 0.0)
+    assert group_id(w, table) == .Some("coffee_table")
+    let sofa = pick(w, Ray { origin: vec(-1.53, 4.0, 1.46), direction: vec(0.0, -1.0, 0.0) }, 0.0)
+    assert group_id(w, sofa) == .Some("sofa")
+    let bed = pick(w, Ray { origin: vec(4.18, 4.0, 0.78), direction: vec(0.0, -1.0, 0.0) }, 0.0)
+    assert group_id(w, bed) == .Some("bed")
+    let floor_id = Entity { index: 0, generation: 1 }
+    assert group_id(w, floor_id) == .None
+}
+
+test "layout round trip encodes and reloads moved furniture and rest points" {
+    let w = world()
+    let g = geometry()
+    let _ = apartment(mut w, mut g)
+    let table = pick(w, Ray { origin: vec(-3.45, 4.0, 1.47), direction: vec(0.0, -1.0, 0.0) }, 0.0)
+    assert relocate(mut w, table, Ray { origin: vec(-2.5, 4.0, -1.75), direction: vec(0.0, -1.0, 0.0) })
+    let sofa = pick(w, Ray { origin: vec(-1.53, 4.0, 1.46), direction: vec(0.0, -1.0, 0.0) }, 0.0)
+    assert relocate(mut w, sofa, Ray { origin: vec(-2.5, 4.0, 1.5), direction: vec(0.0, -1.0, 0.0) })
+    let encoded = encode_layout(w)
+    assert encoded.contains("\"coffee_table\"") && encoded.contains("\"sofa\"")
+
+    let fresh = world()
+    let g2 = geometry()
+    let _ = apartment(mut fresh, mut g2)
+    assert decode_layout(mut fresh, encoded)
+    for i in 0..w.groups.len() {
+        assert fresh.groups[i].id == w.groups[i].id
+        assert distance(fresh.groups[i].anchor, w.groups[i].anchor) < 0.0001
+    }
+    // Rest points translate with reloaded furniture when entering walk mode.
+    let a = walker()
+    assert enter_walk(mut a, fresh)
+    assert (a.rests[0].approach.x - (-3.20)).abs() < 0.01
+}
+
+test "layout reload swaps two furniture groups atomically" {
+    let w = world()
+    let size = vec(1.0, 1.0, 1.0)
+    block(mut w, vec(-2.0, 0.5, 0.0), size, size, 0.0)
+    bundle_parts(mut w, 0, "left_box")
+    block(mut w, vec(2.0, 0.5, 0.0), size, size, 0.0)
+    bundle_parts(mut w, 1, "right_box")
+    let swapped = SceneLayout {
+        version: 1,
+        groups: [
+            GroupPlacement { id: "left_box", x: 2.0, y: 0.5, z: 0.0 },
+            GroupPlacement { id: "right_box", x: -2.0, y: 0.5, z: 0.0 },
+        ],
+    }
+    assert apply_layout(mut w, swapped)
+    assert (w.poses[0].position.x - 2.0).abs() < 0.0001
+    assert (w.poses[1].position.x - (-2.0)).abs() < 0.0001
+}
+
+test "invalid or colliding layouts leave the scene unchanged" {
+    let w = world()
+    w.half_width = 5.0
+    w.half_depth = 5.0
+    let size = vec(1.0, 1.0, 1.0)
+    block(mut w, vec(-2.0, 0.5, 0.0), size, size, 0.0)
+    bundle_parts(mut w, 0, "chair")
+    block(mut w, vec(2.0, 0.5, 0.0), size, size, 0.0)
+    bundle_parts(mut w, 1, "table")
+
+    assert !decode_layout(mut w, "not json")
+    assert !decode_layout(mut w, "{\"version\":2,\"groups\":[]}")
+    assert !decode_layout(mut w, "{\"version\":1,\"groups\":[{\"id\":\"unknown\",\"x\":0,\"y\":0.5,\"z\":0}]}")
+    assert !decode_layout(mut w, "{\"version\":1,\"groups\":[{\"id\":\"chair\",\"x\":0,\"y\":0.5,\"z\":0},{\"id\":\"chair\",\"x\":1,\"y\":0.5,\"z\":0}]}")
+    assert !decode_layout(mut w, "{\"version\":1,\"groups\":[{\"id\":\"chair\",\"x\":2.0,\"y\":0.5,\"z\":0}]}")
+    assert !decode_layout(mut w, "{\"version\":1,\"groups\":[{\"id\":\"chair\",\"x\":10.0,\"y\":0.5,\"z\":0}]}")
+    assert !decode_layout(mut w, "{\"version\":1,\"groups\":[{\"id\":\"chair\",\"x\":-1.0,\"y\":2.0,\"z\":0}]}")
+    assert w.poses[0].position.x == -2.0 && w.poses[1].position.x == 2.0
+}

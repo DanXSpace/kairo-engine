@@ -10,18 +10,40 @@ pub struct Material { pub color: Vec3, pub mode: i32, pub power: f64 = 0.0 }
 pub struct MeshRenderer { pub mesh: Mesh, pub material: Material, pub spin: f64, pub placed: bool = false }
 @derive(Copy)
 pub struct Entity { pub index: u64, pub generation: u64 }
+pub struct SceneGroup { pub id: str, pub anchor: Vec3 }
 @derive(Copy)
 priv struct Slot { priv generation: u64, priv alive: bool, priv next: u64, priv wall: i32 = 0, priv hidden: bool = false, priv fixed: bool = false, priv group: u64 = 0, priv rest: u64 = 0 }
 
 // The free-list stores index + 1 so that zero always means empty.
-pub struct World { priv slots: Vec<Slot>, priv rests: Vec<RestPoint>, priv poses: Vec<Transform>, priv velocity: Vec<Vec3>, priv visuals: Vec<MeshRenderer>, priv free_head: u64, pub active: i32, pub half_width: f64 = 75.0, pub half_depth: f64 = 75.0 }
+pub struct World { priv slots: Vec<Slot>, priv groups: Vec<SceneGroup>, priv rests: Vec<RestPoint>, priv poses: Vec<Transform>, priv velocity: Vec<Vec3>, priv visuals: Vec<MeshRenderer>, priv free_head: u64, pub active: i32, pub half_width: f64 = 75.0, pub half_depth: f64 = 75.0 }
 
 pub fn world() -> World {
     let slots: Vec<Slot> = []
     let poses: Vec<Transform> = []
     let velocity: Vec<Vec3> = []
     let visuals: Vec<MeshRenderer> = []
-    return World { slots: slots, rests: [], poses: poses, velocity: velocity, visuals: visuals, free_head: 0, active: 0 }
+    return World { slots: slots, groups: [], rests: [], poses: poses, velocity: velocity, visuals: visuals, free_head: 0, active: 0 }
+}
+
+pub fn name_group(mut w: World, start: u64, id: str) -> u64 {
+    assert start < w.slots.len() && !id.is_empty()
+    for existing in w.groups {
+        assert existing.id != id
+    }
+    let number = w.groups.len() + 1
+    w.groups.push(SceneGroup { id: id.clone(), anchor: w.poses[start].position })
+    for i in start..w.slots.len() {
+        w.slots[i].fixed = false
+        w.slots[i].group = number
+    }
+    return number
+}
+
+pub fn group_id(w: World, id: Entity) -> Option<str> {
+    if !valid(w, id) || w.slots[id.index].group == 0 {
+        return .None
+    }
+    return .Some(w.groups[w.slots[id.index].group - 1].id.clone())
 }
 
 pub fn valid(w: World, id: Entity) -> bool {

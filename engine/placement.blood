@@ -97,5 +97,6 @@ pub fn relocate(mut w: World, source: Entity, ray: Ray) -> bool {
             w.poses[i].position = dest
         }
     }
+    w.groups[group - 1].anchor = add(w.groups[group - 1].anchor, delta)
     return true
 }

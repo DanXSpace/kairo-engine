@@ -1,6 +1,6 @@
 namespace kairo
 
-priv fn run_demo() -> u8 needs { Native } {
+priv fn run_demo() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
     let width = Native.option(6)
     let height = Native.option(7)
     if width == 0 {
@@ -35,6 +35,7 @@ priv fn run_demo() -> u8 needs { Native } {
     }
     let g = geometry()
     let rig: Option<WalkerRig> = .None
+    let layout_path: Option<str> = .None
     let pixels: Vec<u8> = []
     if headless != 0 {
         let i: i32 = 0
@@ -55,6 +56,17 @@ priv fn run_demo() -> u8 needs { Native } {
             initial = apartment(mut items, mut g)
             rig = .Some(WalkerRig { mesh: sphere(mut g, 16, 10), pose: resident })
             sky = vec(0.12, 0.16, 0.20)
+            let chosen = match std.sys.Env.var("KAIRO_LAYOUT") {
+                .Some(p) => if p.is_empty() { "build/apartment-layout.json" } else { p },
+                .None => "build/apartment-layout.json",
+            }
+            if std.sys.Env.var("KAIRO_LAYOUT") is .Some(p) && !p.is_empty() {
+                let exists = try { std.sys.Fs.exists(p)? } catch { std.sys.IoError { .. } => false }
+                if exists && !load_layout(mut items, p) {
+                    return 2
+                }
+            }
+            layout_path = .Some(chosen)
         } else {
             if demo == 4 {
                 initial = benchmark_grid(mut items)
@@ -68,7 +80,7 @@ priv fn run_demo() -> u8 needs { Native } {
         bake_contacts(items, mut pixels)
     }
 
-    let config = Config { width: width, height: height, frames: frames, offscreen: offscreen, headless: headless, fixed: fixed, capture: capture, triangle_only: demo == 1, normals: normals, auto_pick: auto_pick, initial, sky, rig }
+    let config = Config { width: width, height: height, frames: frames, offscreen: offscreen, headless: headless, fixed: fixed, capture: capture, triangle_only: demo == 1, normals: normals, auto_pick: auto_pick, initial, sky, rig, layout_path }
     let clock = timeline()
     let status = run(config, mut items, g, pixels, mut clock)
     if population > 0 {
@@ -82,7 +94,7 @@ priv fn run_demo() -> u8 needs { Native } {
 }
 
 pub fn main() -> u8 {
-    provide { Native } {
+    provide { Native, std.sys.Host } {
         return run_demo()
     }
 }

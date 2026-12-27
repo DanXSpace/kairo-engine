@@ -74,7 +74,7 @@ test "editing over the walker finds a safe spawn and moves the interaction with 
     let a = walker()
     let size = vec(1.0, 1.0, 1.0)
     block(mut w, vec(3.0, 0.5, 0.0), size, size, 0.0)
-    bundle_parts(mut w, 0)
+    bundle_parts(mut w, 0, "seat")
     w.rests.push(RestPoint { approach: vec(1.0, -0.5, 0.0), hip: vec(0.0, 0.5, 0.0), yaw: 0.0, posture: .Sitting })
     w.slots[0].rest = 1
     assert enter_walk(mut a, w)

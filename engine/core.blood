@@ -3,10 +3,10 @@ namespace kairo
 @derive(Copy)
 pub struct WalkerRig { pub mesh: Mesh, pub pose: fn(mut Walker, Mesh) -> () }
 
-pub struct Config { pub width: i32, pub height: i32, pub frames: i32, pub offscreen: i32, pub headless: i32, pub fixed: i32, pub capture: i32, pub triangle_only: bool, pub normals: bool, pub auto_pick: bool, pub initial: Camera, pub sky: Vec3, pub rig: Option<WalkerRig> = .None }
+pub struct Config { pub width: i32, pub height: i32, pub frames: i32, pub offscreen: i32, pub headless: i32, pub fixed: i32, pub capture: i32, pub triangle_only: bool, pub normals: bool, pub auto_pick: bool, pub initial: Camera, pub sky: Vec3, pub rig: Option<WalkerRig> = .None, pub layout_path: Option<str> = .None }
 
 // The caller retains scene and atlas ownership after the graphics context closes.
-pub fn run(config: Config, mut items: World, g: Geometry, pixels: Vec<u8>, mut clock: Timeline) -> u8 needs { Native } {
+pub fn run(config: Config, mut items: World, g: Geometry, pixels: Vec<u8>, mut clock: Timeline) -> u8 needs { Native, std.sys.Fs } {
     let width = config.width
     let height = config.height
     let frames = config.frames
@@ -112,6 +112,17 @@ pub fn run(config: Config, mut items: World, g: Geometry, pixels: Vec<u8>, mut c
                 if Native.key(52) != 0 && remove_copy(mut items, selection) {
                     selection = Entity { index: 0, generation: 0 }
                 }
+                if !a.active && config.layout_path is .Some(path) && items.groups.len() > 0 {
+                    if Native.key(58) != 0 {
+                        let _ = save_layout(items, path)
+                    }
+                    if Native.key(59) != 0 && load_layout(mut items, path) {
+                        selection = Entity { index: 0, generation: 0 }
+                        let map: Vec<u8> = []
+                        bake_contacts(items, mut map)
+                        Native.texture(map)
+                    }
+                }
                 if !a.active && (Native.key(54) != 0 || Native.key(53) != 0) {
                     let x = 2.0 * Native.axis(2) / Native.axis(0) - 1.0
                     let y = 1.0 - 2.0 * Native.axis(3) / Native.axis(1)
@@ -119,7 +130,7 @@ pub fn run(config: Config, mut items: World, g: Geometry, pixels: Vec<u8>, mut c
                     if Native.key(54) != 0 {
                         selection = pick(items, ray, render_time(clock))
                     } else {
-                        if valid(items, selection) && items.slots[selection.index].group != 0 {
+                        if group_id(items, selection) is .Some(_) {
                             let moved = relocate(mut items, selection, ray)
                             if moved {
                                 let map: Vec<u8> = []
