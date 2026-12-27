@@ -31,3 +31,5 @@ KAIRO_X11_READBACK=1 make MODE=release window-test
 ```
 
 Use the renderer string to identify the actual device. A physical desktop compositor is still untested. Re-evaluate SDL3 GPU on macOS and Linux before adopting another backend.
+
+On Arch with EGL_PLATFORM=wayland, implicit display selection sent an Xlib pointer to Wayland and crashed in wl_proxy_create_wrapper. Select EGL_PLATFORM_X11_EXT explicitly for window surfaces. The window suite sets the conflicting default to cover this case. Direct desktop X11 presentation passed a bounded apartment launch on Radeon RX 9070 XT, Mesa 26.3.1.

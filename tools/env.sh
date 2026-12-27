@@ -8,6 +8,9 @@ if [ -x "$KAIRO_DEPS/kairo-clang" ]; then
     export BLOOD_CC="${BLOOD_CC:-$KAIRO_DEPS/kairo-clang}"
     export LD_LIBRARY_PATH="$KAIRO_DEPS/local/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 fi
+if [ -f "$KAIRO_DEPS/local/usr/lib/libxdo.so.4" ]; then
+    export LD_LIBRARY_PATH="$KAIRO_DEPS/local/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
 # Only the test server needs a separate GLVND vendor directory.
 vendor="$KAIRO_DEPS/driver/usr/share/glvnd/egl_vendor.d/10_nvidia.json"
 if [ -f "$vendor" ] && [ ! -f /usr/share/glvnd/egl_vendor.d/10_nvidia.json ]; then

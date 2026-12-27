@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include <X11/Xutil.h>
 #include <EGL/egl.h>
+#include <EGL/eglext.h>
 #include <GLES3/gl3.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -55,7 +56,8 @@ int32_t kairo_open(int32_t w, int32_t h, int32_t offscreen) {
         if (!display) { fprintf(stderr,"Cannot open X11 display. Use KAIRO_OFFSCREEN=1\n"); return 0; }
     }
     if (display && !copy_to_x11) {
-        egl = eglGetDisplay(display);
+        // The native handle is Xlib even when the desktop defaults to Wayland.
+        egl = eglGetPlatformDisplay(EGL_PLATFORM_X11_EXT, display, NULL);
     } else {
         egl = eglGetPlatformDisplay(0x31DD /* EGL_PLATFORM_SURFACELESS_MESA */,NULL,NULL);
     }

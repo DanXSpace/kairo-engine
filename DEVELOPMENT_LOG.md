@@ -23,3 +23,7 @@
 ## 2026-12-27 · Public preview
 
 * Prepared a source snapshot with clone and build instructions, a contributor guide, bug report and pull request templates. The license decision remains open.
+
+## 2026-12-27 · Arch desktop
+
+* Verified the official 0.0.25 archive and Clang 23.1.5, 20 native tests in both modes and software smoke. Installed Xvfb and xdotool under the optional local prefix. Traced a desktop crash to implicit EGL platform selection. After specifying X11, a direct 180-frame apartment run used Radeon RX 9070 XT GLES 3.2. Direct Xvfb used llvmpipe and readback used Radeon.

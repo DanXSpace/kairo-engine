@@ -47,6 +47,8 @@ def find_window():
 
 
 env = {k: v for k, v in os.environ.items() if not k.startswith("KAIRO_") or k == "KAIRO_X11_READBACK"}
+# Mesa must treat the native Xlib handle as X11 even on Wayland desktops.
+env["EGL_PLATFORM"] = "wayland"
 for demo in ("1", "0", "2", "3"):
     app = subprocess.Popen([binary], env=dict(env, KAIRO_DEMO=demo))
     try:
