@@ -1,0 +1,218 @@
+namespace kairo
+
+@derive(Copy)
+pub struct Rect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
+
+@derive(Copy)
+pub struct UiColor { pub r: f64, pub g: f64, pub b: f64, pub a: f64 }
+
+pub struct UiCanvas { pub verts: Vec<f64> }
+
+pub struct EditorLayout {
+    pub width: f64,
+    pub height: f64,
+    pub top_bar: Rect,
+    pub hierarchy: Rect,
+    pub inspector: Rect,
+    pub assets: Rect,
+    pub viewport: Rect,
+}
+
+pub fn ui_canvas() -> UiCanvas {
+    return UiCanvas { verts: [] }
+}
+
+pub fn ui_rgba(hex: u32, a: f64) -> UiColor {
+    let r = (hex / 65536).to_f64() / 255.0
+    let g = (hex / 256 % 256).to_f64() / 255.0
+    let b = (hex % 256).to_f64() / 255.0
+    return UiColor { r, g, b, a }
+}
+
+pub fn rect_hit(r: Rect, x: f64, y: f64) -> bool {
+    return r.w > 0.0 && r.h > 0.0 && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
+}
+
+pub fn editor_layout(width: f64, height: f64, playing: bool) -> EditorLayout {
+    let top_h = 40.0
+    let top_bar = Rect { x: 0.0, y: 0.0, w: width, h: top_h }
+    let empty = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    if playing {
+        let vp = Rect { x: 0.0, y: top_h, w: width, h: std.num.max(1.0, height - top_h) }
+        return EditorLayout { width, height, top_bar, hierarchy: empty, inspector: empty, assets: empty, viewport: vp }
+    }
+    let left_w = limit(width * 0.18, 190.0, 250.0)
+    let right_w = limit(width * 0.20, 210.0, 270.0)
+    let bottom_h = limit(height * 0.18, 108.0, 128.0)
+    let mid_h = std.num.max(60.0, height - top_h - bottom_h)
+    let vp_w = std.num.max(60.0, width - left_w - right_w)
+    return EditorLayout {
+        width,
+        height,
+        top_bar,
+        hierarchy: Rect { x: 0.0, y: top_h, w: left_w, h: mid_h },
+        inspector: Rect { x: width - right_w, y: top_h, w: right_w, h: mid_h },
+        assets: Rect { x: 0.0, y: top_h + mid_h, w: width, h: bottom_h },
+        viewport: Rect { x: left_w, y: top_h, w: vp_w, h: mid_h },
+    }
+}
+
+priv fn push_ui_vert(mut u: UiCanvas, x: f64, y: f64, c: UiColor) {
+    u.verts.push(x)
+    u.verts.push(y)
+    u.verts.push(c.r)
+    u.verts.push(c.g)
+    u.verts.push(c.b)
+    u.verts.push(c.a)
+}
+
+pub fn ui_rect(mut u: UiCanvas, r: Rect, c: UiColor) {
+    if r.w <= 0.0 || r.h <= 0.0 {
+        return
+    }
+    let x0 = r.x
+    let y0 = r.y
+    let x1 = r.x + r.w
+    let y1 = r.y + r.h
+    push_ui_vert(mut u, x0, y0, c)
+    push_ui_vert(mut u, x1, y0, c)
+    push_ui_vert(mut u, x1, y1, c)
+    push_ui_vert(mut u, x0, y0, c)
+    push_ui_vert(mut u, x1, y1, c)
+    push_ui_vert(mut u, x0, y1, c)
+}
+
+pub fn ui_border(mut u: UiCanvas, r: Rect, t: f64, c: UiColor) {
+    ui_rect(mut u, Rect { x: r.x, y: r.y, w: r.w, h: t }, c)
+    ui_rect(mut u, Rect { x: r.x, y: r.y + r.h - t, w: r.w, h: t }, c)
+    ui_rect(mut u, Rect { x: r.x, y: r.y, w: t, h: r.h }, c)
+    ui_rect(mut u, Rect { x: r.x + r.w - t, y: r.y, w: t, h: r.h }, c)
+}
+
+pub fn ui_panel(mut u: UiCanvas, r: Rect, fill: UiColor, edge: UiColor) {
+    ui_rect(mut u, r, fill)
+    ui_border(mut u, r, 1.0, edge)
+}
+
+// Crisp 5x7 bitmap font packed as 5-bit rows (bit 4 = leftmost pixel).
+priv fn glyph_bits(ch: u32, row: i32) -> i32 {
+    let c = if ch >= 97 && ch <= 122 { ch - 32 } else { ch }
+    return match c {
+        65 => match row { 0 => 14, 1 => 17, 2 => 17, 3 => 31, 4 => 17, 5 => 17, _ => 17 }, // A
+        66 => match row { 0 => 30, 1 => 17, 2 => 17, 3 => 30, 4 => 17, 5 => 17, _ => 30 }, // B
+        67 => match row { 0 => 14, 1 => 17, 2 => 16, 3 => 16, 4 => 16, 5 => 17, _ => 14 }, // C
+        68 => match row { 0 => 28, 1 => 18, 2 => 17, 3 => 17, 4 => 17, 5 => 18, _ => 28 }, // D
+        69 => match row { 0 => 31, 1 => 16, 2 => 16, 3 => 30, 4 => 16, 5 => 16, _ => 31 }, // E
+        70 => match row { 0 => 31, 1 => 16, 2 => 16, 3 => 30, 4 => 16, 5 => 16, _ => 16 }, // F
+        71 => match row { 0 => 14, 1 => 17, 2 => 16, 3 => 23, 4 => 17, 5 => 17, _ => 15 }, // G
+        72 => match row { 0 => 17, 1 => 17, 2 => 17, 3 => 31, 4 => 17, 5 => 17, _ => 17 }, // H
+        73 => match row { 0 => 14, 1 => 4, 2 => 4, 3 => 4, 4 => 4, 5 => 4, _ => 14 },     // I
+        74 => match row { 0 => 7, 1 => 2, 2 => 2, 3 => 2, 4 => 18, 5 => 18, _ => 12 },    // J
+        75 => match row { 0 => 17, 1 => 18, 2 => 20, 3 => 24, 4 => 20, 5 => 18, _ => 17 },// K
+        76 => match row { 0 => 16, 1 => 16, 2 => 16, 3 => 16, 4 => 16, 5 => 16, _ => 31 },// L
+        77 => match row { 0 => 17, 1 => 27, 2 => 21, 3 => 21, 4 => 17, 5 => 17, _ => 17 },// M
+        78 => match row { 0 => 17, 1 => 25, 2 => 21, 3 => 19, 4 => 17, 5 => 17, _ => 17 },// N
+        79 => match row { 0 => 14, 1 => 17, 2 => 17, 3 => 17, 4 => 17, 5 => 17, _ => 14 },// O
+        80 => match row { 0 => 30, 1 => 17, 2 => 17, 3 => 30, 4 => 16, 5 => 16, _ => 16 },// P
+        81 => match row { 0 => 14, 1 => 17, 2 => 17, 3 => 17, 4 => 21, 5 => 18, _ => 13 },// Q
+        82 => match row { 0 => 30, 1 => 17, 2 => 17, 3 => 30, 4 => 20, 5 => 18, _ => 17 },// R
+        83 => match row { 0 => 15, 1 => 16, 2 => 16, 3 => 14, 4 => 1, 5 => 1, _ => 30 },  // S
+        84 => match row { 0 => 31, 1 => 4, 2 => 4, 3 => 4, 4 => 4, 5 => 4, _ => 4 },      // T
+        85 => match row { 0 => 17, 1 => 17, 2 => 17, 3 => 17, 4 => 17, 5 => 17, _ => 14 },// U
+        86 => match row { 0 => 17, 1 => 17, 2 => 17, 3 => 17, 4 => 17, 5 => 10, _ => 4 }, // V
+        87 => match row { 0 => 17, 1 => 17, 2 => 17, 3 => 21, 4 => 21, 5 => 27, _ => 17 },// W
+        88 => match row { 0 => 17, 1 => 17, 2 => 10, 3 => 4, 4 => 10, 5 => 17, _ => 17 }, // X
+        89 => match row { 0 => 17, 1 => 17, 2 => 10, 3 => 4, 4 => 4, 5 => 4, _ => 4 },    // Y
+        90 => match row { 0 => 31, 1 => 1, 2 => 2, 3 => 4, 4 => 8, 5 => 16, _ => 31 },    // Z
+        48 => match row { 0 => 14, 1 => 17, 2 => 19, 3 => 21, 4 => 25, 5 => 17, _ => 14 },// 0
+        49 => match row { 0 => 4, 1 => 12, 2 => 4, 3 => 4, 4 => 4, 5 => 4, _ => 14 },     // 1
+        50 => match row { 0 => 14, 1 => 17, 2 => 1, 3 => 6, 4 => 8, 5 => 16, _ => 31 },   // 2
+        51 => match row { 0 => 30, 1 => 1, 2 => 1, 3 => 14, 4 => 1, 5 => 1, _ => 30 },    // 3
+        52 => match row { 0 => 2, 1 => 6, 2 => 10, 3 => 18, 4 => 31, 5 => 2, _ => 2 },    // 4
+        53 => match row { 0 => 31, 1 => 16, 2 => 30, 3 => 1, 4 => 1, 5 => 17, _ => 14 },  // 5
+        54 => match row { 0 => 14, 1 => 16, 2 => 30, 3 => 17, 4 => 17, 5 => 17, _ => 14 },// 6
+        55 => match row { 0 => 31, 1 => 1, 2 => 2, 3 => 4, 4 => 8, 5 => 8, _ => 8 },      // 7
+        56 => match row { 0 => 14, 1 => 17, 2 => 17, 3 => 14, 4 => 17, 5 => 17, _ => 14 },// 8
+        57 => match row { 0 => 14, 1 => 17, 2 => 17, 3 => 15, 4 => 1, 5 => 2, _ => 12 },  // 9
+        45 => match row { 3 => 31, _ => 0 },                                              // -
+        43 => match row { 1 => 4, 2 => 4, 3 => 31, 4 => 4, 5 => 4, _ => 0 },              // +
+        46 => match row { 5 => 6, 6 => 6, _ => 0 },                                       // .
+        58 => match row { 2 => 4, 5 => 4, _ => 0 },                                       // :
+        95 => match row { 6 => 31, _ => 0 },                                              // _
+        47 => match row { 0 => 1, 1 => 2, 2 => 4, 3 => 4, 4 => 8, 5 => 16, _ => 0 },      // /
+        40 => match row { 0 => 2, 1 => 4, 2 => 8, 3 => 8, 4 => 8, 5 => 4, _ => 2 },       // (
+        41 => match row { 0 => 8, 1 => 4, 2 => 2, 3 => 2, 4 => 2, 5 => 4, _ => 8 },       // )
+        62 => match row { 1 => 16, 2 => 8, 3 => 4, 4 => 8, 5 => 16, _ => 0 },             // >
+        44 => match row { 5 => 4, 6 => 8, _ => 0 },                                       // ,
+        _ => 0,
+    }
+}
+
+pub fn ui_text_width(label: str, scale: f64) -> f64 {
+    let n = label.len().to_f64()
+    if n == 0.0 {
+        return 0.0
+    }
+    return (n * 6.0 - 1.0) * scale
+}
+
+pub fn ui_text(mut u: UiCanvas, x: f64, y: f64, scale: f64, c: UiColor, label: str) {
+    let cursor = x
+    for ch in label.chars() {
+        for row in 0..7 {
+            let bits = glyph_bits(ch, row.to_i32())
+            if bits != 0 {
+                let mask = 16
+                for col in 0..5 {
+                    if (bits / mask) % 2 != 0 {
+                        ui_rect(mut u, Rect { x: cursor + col.to_f64() * scale, y: y + row.to_f64() * scale, w: scale, h: scale }, c)
+                    }
+                    mask /= 2
+                }
+            }
+        }
+        cursor += 6.0 * scale
+    }
+}
+
+pub fn ui_button(mut u: UiCanvas, r: Rect, label: str, mx: f64, my: f64, active: bool, accent: u32) -> bool {
+    let hovered = rect_hit(r, mx, my)
+    let fill = if active {
+        ui_rgba(accent, 0.95)
+    } else if hovered {
+        ui_rgba(0x283546, 0.96)
+    } else {
+        ui_rgba(0x1b232e, 0.94)
+    }
+    let edge = if active {
+        ui_rgba(0xf4c44e, 0.95)
+    } else if hovered {
+        ui_rgba(0x4b627d, 1.0)
+    } else {
+        ui_rgba(0x2d3a4a, 1.0)
+    }
+    let ink = if active { ui_rgba(0x0c1117, 1.0) } else { ui_rgba(0xe6edf3, 1.0) }
+    ui_panel(mut u, r, fill, edge)
+    let scale = 1.6
+    let tw = ui_text_width(label, scale)
+    let tx = r.x + std.num.max(6.0, (r.w - tw) * 0.5)
+    let ty = r.y + (r.h - 7.0 * scale) * 0.5
+    ui_text(mut u, tx, ty, scale, ink, label)
+    return hovered
+}
+
+pub fn format_fixed(value: f64) -> str {
+    let scaled = (value * 100.0).round().to_i64()
+    let neg = scaled < 0
+    let mag = if neg { -scaled } else { scaled }
+    let whole = mag / 100
+    let frac = mag % 100
+    let prefix = if neg { "-" } else { "" }
+    let pad = if frac < 10 { "0" } else { "" }
+    return "$prefix$whole.$pad$frac"
+}
+
+pub fn format_deg(radians: f64) -> str {
+    let deg = ((radians * 180.0 / 3.141592653589793).round().to_i64() % 360 + 360) % 360
+    return "$deg DEG"
+}

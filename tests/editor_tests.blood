@@ -1,0 +1,149 @@
+namespace kairo
+
+test "editor layout allocates non-overlapping panels and expands viewport in play mode" {
+    let edit = editor_layout(1440.0, 900.0, false)
+    assert edit.top_bar.h == 40.0
+    assert edit.hierarchy.x == 0.0 && edit.hierarchy.w > 180.0
+    assert edit.viewport.x == edit.hierarchy.w
+    assert (edit.viewport.x + edit.viewport.w - edit.inspector.x).abs() < 0.001
+    assert (edit.assets.y - (edit.top_bar.h + edit.viewport.h)).abs() < 0.001
+
+    let play = editor_layout(1440.0, 900.0, true)
+    assert play.hierarchy.w == 0.0 && play.inspector.w == 0.0 && play.assets.h == 0.0
+    assert play.viewport.x == 0.0 && play.viewport.w == 1440.0 && play.viewport.h == 860.0
+}
+
+test "ui canvas emits aligned triangle batches and clean formatted numbers" {
+    let u = ui_canvas()
+    let hovered = ui_button(mut u, Rect { x: 10.0, y: 10.0, w: 100.0, h: 28.0 }, "MOVE", 25.0, 20.0, true, 0x2ea095)
+    assert hovered
+    assert u.verts.len() > 0 && u.verts.len() % 18 == 0
+    assert format_fixed(-3.45) == "-3.45"
+    assert format_fixed(0.05) == "0.05"
+    assert format_deg(1.5707963267948966) == "90 DEG"
+    assert format_deg(-1.5707963267948966) == "270 DEG"
+}
+
+test "group rotation turns parts and attached rest points and persists through layout JSON" {
+    let w = world()
+    let g = geometry()
+    let _ = apartment(mut w, mut g)
+    // Move coffee table out of the way so the sofa has room to rotate 90 degrees.
+    let table_ray = Ray { origin: vec(-3.45, 4.0, 1.47), direction: vec(0.0, -1.0, 0.0) }
+    assert relocate(mut w, pick(w, table_ray, 0.0), Ray { origin: vec(-2.5, 4.0, -1.75), direction: vec(0.0, -1.0, 0.0) })
+    // Move sofa into open lounge center and rotate 90 degrees.
+    assert translate_group(mut w, 2, vec(-1.25, 0.0, 0.0))
+    assert rotate_group(mut w, 2, 1.5707963267948966)
+    assert (w.groups[1].yaw - 1.5707963267948966).abs() < 0.001
+
+    let a = walker()
+    assert enter_walk(mut a, w)
+    // Sofa rest approach originally pointed along -X (-0.80, 0, 0); +90 deg around +Y maps -X to +Z.
+    assert (a.rests[0].approach.z - (w.groups[1].anchor.z + 0.80)).abs() < 0.02
+
+    let encoded = encode_layout(w)
+    let fresh = world()
+    let g2 = geometry()
+    let _ = apartment(mut fresh, mut g2)
+    assert decode_layout(mut fresh, encoded)
+    assert (fresh.groups[1].yaw - 1.5707963267948966).abs() < 0.001
+    let a2 = walker()
+    assert enter_walk(mut a2, fresh)
+    assert distance(a2.rests[0].approach, a.rests[0].approach) < 0.01
+}
+
+test "asset browser spawns, scales and deletes props while protecting fixed furniture" {
+    let w = world()
+    let g = geometry()
+    let _ = apartment(mut w, mut g)
+    let kit = Kit { ball: sphere(mut g, 20, 12), drum: cylinder(mut g, 24) }
+    let before_active = w.active
+    let spawned = spawn_asset_near(mut w, kit, "lamp", vec(0.0, 0.0, 0.0), 1)
+    assert spawned is .Some(_)
+    let .Some(gnum) = spawned else { return }
+    assert w.groups[gnum - 1].id == "lamp_1" && w.groups[gnum - 1].kind == "lamp"
+    assert w.active == before_active + 3
+    assert scale_group(mut w, gnum, 1.1)
+    assert (w.groups[gnum - 1].scale - 1.1).abs() < 0.001
+    // Built-in furniture groups cannot be deleted or rescaled.
+    assert !scale_group(mut w, 3, 1.1)
+    assert !remove_group(mut w, 3)
+    assert remove_group(mut w, gnum)
+    assert !w.groups[gnum - 1].alive && w.active == before_active
+}
+
+test "transform gizmo picks axes and drags groups along X, Yaw and Scale" {
+    let w = world()
+    let g = geometry()
+    let _ = apartment(mut w, mut g)
+    let kit = Kit { ball: sphere(mut g, 20, 12), drum: cylinder(mut g, 24) }
+    let .Some(gnum) = spawn_asset_at(mut w, kit, "crate", 0.0, 0.0, 1) else {
+        assert false
+        return
+    }
+    let .Some(origin) = gizmo_origin(w, gnum) else {
+        assert false
+        return
+    }
+    // Translate gizmo: pick +X handle and drag +0.50m along X.
+    let gz = gizmo_state()
+    let ray_x = Ray { origin: vec(origin.x + 0.96, origin.y + 3.0, origin.z), direction: vec(0.0, -1.0, 0.0) }
+    assert pick_gizmo(.Translate, origin, true, ray_x) == .X
+    assert begin_gizmo_drag(mut gz, .X, origin, ray_x)
+    let drag_x = Ray { origin: vec(origin.x + 1.46, origin.y + 3.0, origin.z + 2.0), direction: vec(0.0, -1.0, 0.0) }
+    assert update_gizmo_drag(mut gz, mut w, gnum, drag_x)
+    assert (w.groups[gnum - 1].anchor.x - 0.5).abs() < 0.001
+    assert w.groups[gnum - 1].anchor.z.abs() < 0.001
+
+    // Rotate gizmo: pick ring and rotate 90 degrees.
+    gz.mode = .Rotate
+    let .Some(rot_origin) = gizmo_origin(w, gnum) else {
+        assert false
+        return
+    }
+    let ray_rot = Ray { origin: vec(rot_origin.x, rot_origin.y + 3.0, rot_origin.z + 0.68), direction: vec(0.0, -1.0, 0.0) }
+    assert pick_gizmo(.Rotate, rot_origin, true, ray_rot) == .Yaw
+    assert begin_gizmo_drag(mut gz, .Yaw, rot_origin, ray_rot)
+    let drag_rot = Ray { origin: vec(rot_origin.x + 0.68, rot_origin.y + 3.0, rot_origin.z), direction: vec(0.0, -1.0, 0.0) }
+    assert update_gizmo_drag(mut gz, mut w, gnum, drag_rot)
+    assert (w.groups[gnum - 1].yaw - 1.5707963267948966).abs() < 0.01
+
+    // Scale gizmo: drag outward to enlarge spawned crate.
+    gz.mode = .Scale
+    let ray_scl = Ray { origin: vec(rot_origin.x + 0.74, rot_origin.y + 3.0, rot_origin.z), direction: vec(0.0, -1.0, 0.0) }
+    assert pick_gizmo(.Scale, rot_origin, true, ray_scl) == .X
+    assert begin_gizmo_drag(mut gz, .X, rot_origin, ray_scl)
+    let drag_scl = Ray { origin: vec(rot_origin.x + 1.1, rot_origin.y + 3.0, rot_origin.z), direction: vec(0.0, -1.0, 0.0) }
+    assert update_gizmo_drag(mut gz, mut w, gnum, drag_scl)
+    assert w.groups[gnum - 1].scale > 1.05
+}
+
+test "play mode tests live edits and stop restores pre-play transforms and camera" {
+    let w = world()
+    let g = geometry()
+    let cam = apartment(mut w, mut g)
+    let kit = Kit { ball: sphere(mut g, 20, 12), drum: cylinder(mut g, 24) }
+    let .Some(gnum) = spawn_asset_at(mut w, kit, "stool", 0.5, 0.5, 1) else {
+        assert false
+        return
+    }
+    let ed = editor_state(cam)
+    ed.selected_group = gnum
+    let a = walker()
+    let clock = timeline()
+    assert enter_play_mode(mut ed, mut w, mut a, cam, clock)
+    assert ed.playing && a.active
+    // Walk into the newly spawned stool to verify live collision in play mode.
+    walk(mut a, vec(1.0, 0.0, 1.0), 40, false)
+    assert distance(a.feet, vec(0.5, 0.0, 0.5)) > 0.35
+    // Mutate a pose during play and advance clock, then exit play mode to verify full restore.
+    let saved_x = w.poses[0].position.x
+    w.poses[0].position.x = 99.0
+    clock.ticks = 42
+    let restored_cam = exit_play_mode(mut ed, mut w, mut a, mut clock)
+    assert !ed.playing && !a.active
+    assert w.poses[0].position.x == saved_x
+    assert clock.ticks == 0
+    assert distance(restored_cam.focus, cam.focus) < 0.0001
+    assert ed.selected_group == gnum
+}

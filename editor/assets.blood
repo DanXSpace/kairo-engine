@@ -1,0 +1,128 @@
+namespace kairo
+
+pub struct AssetDef { pub kind: str, pub title: str, pub tag: str, pub swatch: u32 }
+
+pub fn asset_catalog() -> Vec<AssetDef> {
+    return [
+        AssetDef { kind: "lamp", title: "FLOOR LAMP", tag: "LIGHT", swatch: 0xffda8c },
+        AssetDef { kind: "plant", title: "POTTED PLANT", tag: "DECOR", swatch: 0x5c8a56 },
+        AssetDef { kind: "stool", title: "WOOD STOOL", tag: "SEAT", swatch: 0xb27c4f },
+        AssetDef { kind: "ottoman", title: "OTTOMAN", tag: "FABRIC", swatch: 0x527569 },
+        AssetDef { kind: "crate", title: "OAK CRATE", tag: "PROP", swatch: 0x996748 },
+        AssetDef { kind: "table", title: "SIDE TABLE", tag: "WOOD", swatch: 0xc38e5d },
+    ]
+}
+
+priv fn build_asset_parts(mut w: World, kit: Kit, kind: str, x: f64, z: f64) -> bool {
+    if kind == "lamp" {
+        piece(mut w, kit.drum, transform(vec(x, 0.04, z), vec(0.38, 0.08, 0.38), 0.0), 0x4a382c, 9)
+        piece(mut w, kit.drum, transform(vec(x, 0.72, z), vec(0.06, 1.36, 0.06), 0.0), 0x3b312a, 8)
+        piece(mut w, kit.ball, transform(vec(x, 1.46, z), vec(0.46, 0.44, 0.46), 0.0), 0xffda8c, 14)
+        return true
+    }
+    if kind == "plant" {
+        piece(mut w, kit.drum, transform(vec(x, 0.19, z), vec(0.48, 0.38, 0.48), 0.0), 0xbd6e4a, 8)
+        piece(mut w, kit.drum, transform(vec(x, 0.38, z), vec(0.42, 0.02, 0.42), 0.0), 0x463224, 8)
+        piece(mut w, kit.ball, transform(vec(x, 0.68, z), vec(0.56, 0.56, 0.56), 0.0), 0x4d774c, 8)
+        piece(mut w, kit.ball, transform(vec(x + 0.12, 0.84, z - 0.08), vec(0.36, 0.36, 0.36), 0.0), 0x769458, 8)
+        return true
+    }
+    if kind == "stool" {
+        piece(mut w, kit.drum, transform(vec(x, 0.46, z), vec(0.46, 0.08, 0.46), 0.0), 0xb27c4f, 9)
+        legs(mut w, x, z, 0.24, 0.24, 0.44, 0x6c4a32)
+        return true
+    }
+    if kind == "ottoman" {
+        panel(mut w, x, 0.22, z, 0.62, 0.40, 0.62, 0x527569, 8)
+        panel(mut w, x, 0.43, z, 0.56, 0.06, 0.56, 0x6a8e81, 8)
+        return true
+    }
+    if kind == "crate" {
+        panel(mut w, x, 0.26, z, 0.56, 0.52, 0.56, 0x996748, 9)
+        panel(mut w, x, 0.53, z, 0.58, 0.04, 0.58, 0x785037, 9)
+        return true
+    }
+    if kind == "table" {
+        piece(mut w, kit.drum, transform(vec(x, 0.52, z), vec(0.68, 0.07, 0.68), 0.0), 0xc38e5d, 9)
+        piece(mut w, kit.drum, transform(vec(x, 0.26, z), vec(0.14, 0.50, 0.14), 0.0), 0x6d4530, 9)
+        piece(mut w, kit.drum, transform(vec(x, 0.03, z), vec(0.42, 0.06, 0.42), 0.0), 0x6d4530, 9)
+        return true
+    }
+    return false
+}
+
+priv fn group_clear(w: World, group: u64) -> bool {
+    for i in 0..w.slots.len() {
+        if w.slots[i].alive && w.slots[i].group == group {
+            let a = occupied(w.poses[i], false)
+            if a.low.x < -w.half_width || a.low.z < -w.half_depth || a.high.x > w.half_width || a.high.z > w.half_depth {
+                return false
+            }
+            for j in 0..w.slots.len() {
+                if w.slots[j].alive && w.slots[j].group != group && !(w.visuals[j].mesh.shape is .Ground) {
+                    if intersects(a, occupied(w.poses[j], false)) {
+                        return false
+                    }
+                }
+            }
+        }
+    }
+    return true
+}
+
+pub fn spawn_asset_at(mut w: World, kit: Kit, kind: str, x: f64, z: f64, serial: u64) -> Option<u64> {
+    let sx = (x * 4.0).round() * 0.25
+    let sz = (z * 4.0).round() * 0.25
+    let before = w.slots.len()
+    let fresh: Vec<u64> = []
+    // Capture newly created or reused slots by recording alive mask before spawn.
+    let was_alive: Vec<bool> = []
+    for i in 0..before {
+        was_alive.push(w.slots[i].alive)
+    }
+    if !build_asset_parts(mut w, kit, kind, sx, sz) {
+        return .None
+    }
+    for i in 0..w.slots.len() {
+        if w.slots[i].alive && (i >= before || !was_alive[i]) {
+            fresh.push(i)
+        }
+    }
+    if fresh.is_empty() {
+        return .None
+    }
+    let id = "${kind}_${serial}"
+    let number = w.groups.len() + 1
+    let anchor = w.poses[fresh[0]].position
+    w.groups.push(SceneGroup { id, anchor, kind: kind.clone() })
+    for idx in fresh {
+        w.slots[idx].fixed = false
+        w.slots[idx].group = number
+    }
+    if !group_clear(w, number) {
+        let _ = remove_group(mut w, number)
+        assert (try w.groups.pop()).is_ok()
+        return .None
+    }
+    return .Some(number)
+}
+
+pub fn spawn_asset_near(mut w: World, kit: Kit, kind: str, focus: Vec3, serial: u64) -> Option<u64> {
+    let attempt = spawn_asset_at(mut w, kit, kind, focus.x, focus.z, serial)
+    if attempt is .Some(g) {
+        return .Some(g)
+    }
+    for ring in 1..10 {
+        let r = ring.to_f64() * 0.5
+        for sector in 0..12 {
+            let angle = sector.to_f64() * 0.523598775
+            let px = focus.x + angle.cos() * r
+            let pz = focus.z + angle.sin() * r
+            let res = spawn_asset_at(mut w, kit, kind, px, pz, serial)
+            if res is .Some(g) {
+                return .Some(g)
+            }
+        }
+    }
+    return .None
+}

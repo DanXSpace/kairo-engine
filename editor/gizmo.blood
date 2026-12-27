@@ -1,0 +1,191 @@
+namespace kairo
+
+@derive(Copy, Eq)
+pub enum GizmoMode { Translate, Rotate, Scale }
+
+@derive(Copy, Eq)
+pub enum GizmoAxis { None, X, Y, Z, Plane, Yaw }
+
+pub struct GizmoHandle { pub axis: GizmoAxis, pub pose: Transform, pub color: Vec3 }
+
+pub struct GizmoState {
+    pub mode: GizmoMode = .Translate,
+    pub active: GizmoAxis = .None,
+    pub hovered: GizmoAxis = .None,
+    pub drag_origin: Vec3,
+    pub applied_delta: Vec3,
+    pub start_angle: f64 = 0.0,
+    pub applied_steps: i32 = 0,
+    pub start_dist: f64 = 1.0,
+}
+
+pub fn gizmo_state() -> GizmoState {
+    let z = vec(0.0, 0.0, 0.0)
+    return GizmoState { drag_origin: z, applied_delta: z }
+}
+
+pub fn gizmo_origin(w: World, group: u64) -> Option<Vec3> {
+    let .Some(b) = group_bounds(w, group) else {
+        return .None
+    }
+    let cx = (b.low.x + b.high.x) * 0.5
+    let cz = (b.low.z + b.high.z) * 0.5
+    let cy = std.num.max(b.high.y + 0.16, 0.55)
+    return .Some(vec(cx, cy, cz))
+}
+
+pub fn gizmo_handles(mode: GizmoMode, origin: Vec3, resizable: bool) -> Vec<GizmoHandle> {
+    let handles: Vec<GizmoHandle> = []
+    let red = vec(0.95, 0.30, 0.30)
+    let green = vec(0.24, 0.82, 0.56)
+    let blue = vec(0.30, 0.58, 0.98)
+    let gold = vec(0.96, 0.78, 0.28)
+    let muted = vec(0.45, 0.50, 0.56)
+    if mode == .Translate {
+        handles.push(GizmoHandle { axis: .X, pose: transform(add(origin, vec(0.48, 0.0, 0.0)), vec(0.88, 0.09, 0.09), 0.0), color: red })
+        handles.push(GizmoHandle { axis: .X, pose: transform(add(origin, vec(0.96, 0.0, 0.0)), vec(0.22, 0.22, 0.22), 0.0), color: red })
+        handles.push(GizmoHandle { axis: .Z, pose: transform(add(origin, vec(0.0, 0.0, 0.48)), vec(0.09, 0.09, 0.88), 0.0), color: blue })
+        handles.push(GizmoHandle { axis: .Z, pose: transform(add(origin, vec(0.0, 0.0, 0.96)), vec(0.22, 0.22, 0.22), 0.0), color: blue })
+        handles.push(GizmoHandle { axis: .Plane, pose: transform(origin, vec(0.24, 0.10, 0.24), 0.0), color: gold })
+    } else if mode == .Rotate {
+        let r = 0.68
+        handles.push(GizmoHandle { axis: .Yaw, pose: transform(add(origin, vec(r, 0.0, 0.0)), vec(0.14, 0.10, 0.62), 0.0), color: green })
+        handles.push(GizmoHandle { axis: .Yaw, pose: transform(add(origin, vec(-r, 0.0, 0.0)), vec(0.14, 0.10, 0.62), 0.0), color: green })
+        handles.push(GizmoHandle { axis: .Yaw, pose: transform(add(origin, vec(0.0, 0.0, r)), vec(0.62, 0.10, 0.14), 0.0), color: green })
+        handles.push(GizmoHandle { axis: .Yaw, pose: transform(add(origin, vec(0.0, 0.0, -r)), vec(0.62, 0.10, 0.14), 0.0), color: green })
+        handles.push(GizmoHandle { axis: .Yaw, pose: transform(origin, vec(0.16, 0.16, 0.16), 0.0), color: gold })
+    } else {
+        let cx = if resizable { red } else { muted }
+        let cy = if resizable { green } else { muted }
+        let cz = if resizable { blue } else { muted }
+        handles.push(GizmoHandle { axis: .X, pose: transform(add(origin, vec(0.38, 0.0, 0.0)), vec(0.64, 0.06, 0.06), 0.0), color: cx })
+        handles.push(GizmoHandle { axis: .X, pose: transform(add(origin, vec(0.74, 0.0, 0.0)), vec(0.20, 0.20, 0.20), 0.0), color: cx })
+        handles.push(GizmoHandle { axis: .Y, pose: transform(add(origin, vec(0.0, 0.38, 0.0)), vec(0.06, 0.64, 0.06), 0.0), color: cy })
+        handles.push(GizmoHandle { axis: .Y, pose: transform(add(origin, vec(0.0, 0.74, 0.0)), vec(0.20, 0.20, 0.20), 0.0), color: cy })
+        handles.push(GizmoHandle { axis: .Z, pose: transform(add(origin, vec(0.0, 0.0, 0.38)), vec(0.06, 0.06, 0.64), 0.0), color: cz })
+        handles.push(GizmoHandle { axis: .Z, pose: transform(add(origin, vec(0.0, 0.0, 0.74)), vec(0.20, 0.20, 0.20), 0.0), color: cz })
+    }
+    return handles
+}
+
+pub fn pick_gizmo(mode: GizmoMode, origin: Vec3, resizable: bool, ray: Ray) -> GizmoAxis {
+    let handles = gizmo_handles(mode, origin, resizable)
+    let nearest = 1.0e30
+    let hit = GizmoAxis.None
+    let pad = vec(0.09, 0.09, 0.09)
+    for h in handles {
+        let b = occupied(h.pose, false)
+        let box = Bounds { low: sub(b.low, pad), high: add(b.high, pad) }
+        let t = ray_box(ray, box)
+        if t >= 0.0 && t < nearest {
+            nearest = t
+            hit = h.axis
+        }
+    }
+    return hit
+}
+
+priv fn plane_hit(ray: Ray, y: f64) -> Option<Vec3> {
+    let t = ray_plane(ray, Plane { normal: vec(0.0, 1.0, 0.0), offset: -y })
+    if t < 0.0 {
+        return .None
+    }
+    return .Some(add(ray.origin, scale(ray.direction, t)))
+}
+
+pub fn begin_gizmo_drag(mut g: GizmoState, axis: GizmoAxis, origin: Vec3, ray: Ray) -> bool {
+    if axis == .None {
+        return false
+    }
+    let .Some(hit) = plane_hit(ray, origin.y) else {
+        return false
+    }
+    g.active = axis
+    g.drag_origin = hit
+    g.applied_delta = vec(0.0, 0.0, 0.0)
+    g.start_angle = (hit.x - origin.x).atan2(hit.z - origin.z)
+    g.applied_steps = 0
+    g.start_dist = std.num.max(0.2, distance(hit, origin))
+    return true
+}
+
+// Returns true when the scene geometry changed and contacts should rebake.
+pub fn update_gizmo_drag(mut g: GizmoState, mut w: World, group: u64, ray: Ray) -> bool {
+    if g.active == .None || group == 0 || group > w.groups.len() || !w.groups[group - 1].alive {
+        return false
+    }
+    let .Some(origin) = gizmo_origin(w, group) else {
+        return false
+    }
+    let .Some(hit) = plane_hit(ray, g.drag_origin.y) else {
+        return false
+    }
+    if g.mode == .Translate {
+        let raw = sub(hit, g.drag_origin)
+        let masked = match g.active {
+            .X => vec(raw.x, 0.0, 0.0),
+            .Z => vec(0.0, 0.0, raw.z),
+            _ => vec(raw.x, 0.0, raw.z),
+        }
+        let snapped = vec((masked.x * 4.0).round() * 0.25, 0.0, (masked.z * 4.0).round() * 0.25)
+        let step = sub(snapped, g.applied_delta)
+        if magnitude(step) > 0.001 && translate_group(mut w, group, step) {
+            g.applied_delta = add(g.applied_delta, step)
+            return true
+        }
+        return false
+    }
+    if g.mode == .Rotate {
+        let angle = (hit.x - origin.x).atan2(hit.z - origin.z)
+        let diff = angle - g.start_angle
+        let pi = 3.141592653589793
+        while diff > pi {
+            diff -= 2.0 * pi
+        }
+        while diff < -pi {
+            diff += 2.0 * pi
+        }
+        let quarter = (diff / (pi * 0.5)).round().to_i32()
+        let delta_steps = quarter - g.applied_steps
+        if delta_steps != 0 {
+            let turn = delta_steps.to_f64() * (pi * 0.5)
+            if rotate_group(mut w, group, turn) {
+                g.applied_steps = quarter
+                return true
+            }
+        }
+        return false
+    }
+    // Scale mode for spawned props.
+    let dist = std.num.max(0.2, distance(hit, origin))
+    let ratio = dist / g.start_dist
+    if ratio > 1.12 {
+        if scale_group(mut w, group, 1.1) {
+            g.start_dist = dist
+            return true
+        }
+    } else if ratio < 0.89 {
+        if scale_group(mut w, group, 1.0 / 1.1) {
+            g.start_dist = dist
+            return true
+        }
+    }
+    return false
+}
+
+pub fn draw_gizmo(g: GizmoState, w: World, group: u64, mut scratch: Vec<f64>) -> bool needs { Native } {
+    let .Some(origin) = gizmo_origin(w, group) else {
+        return true
+    }
+    let resizable = !w.groups[group - 1].kind.is_empty()
+    let handles = gizmo_handles(g.mode, origin, resizable)
+    Native.clear_depth()
+    for h in handles {
+        let rgb = if h.axis == g.active || h.axis == g.hovered { vec(1.0, 0.92, 0.35) } else { h.color }
+        submit_matrix(1, model_matrix(h.pose), mut scratch)
+        if Native.draw(3, 36, 10, rgb.x, rgb.y, rgb.z) == 0 {
+            return false
+        }
+    }
+    return true
+}

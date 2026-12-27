@@ -1,0 +1,747 @@
+namespace kairo
+
+pub struct EditorState {
+    pub selected_group: u64 = 0,
+    pub playing: bool = false,
+    pub armed_asset: i32 = -1,
+    pub hierarchy_scroll: u64 = 0,
+    pub next_serial: u64 = 1,
+    pub gizmo: GizmoState,
+    pub status: str = "READY",
+    pub saved_cam: Camera,
+    pub saved_poses: Vec<Transform>,
+    pub saved_clock: Timeline,
+}
+
+pub fn editor_state(initial: Camera) -> EditorState {
+    return EditorState {
+        gizmo: gizmo_state(),
+        saved_cam: initial,
+        saved_poses: [],
+        saved_clock: timeline(),
+    }
+}
+
+pub fn enter_play_mode(mut ed: EditorState, mut w: World, mut a: Walker, cam: Camera, clock: Timeline) -> bool {
+    if ed.playing {
+        return true
+    }
+    if !enter_walk(mut a, w) {
+        ed.status = "NO WALK SPACE"
+        return false
+    }
+    ed.saved_cam = cam
+    ed.saved_clock = clock
+    ed.saved_poses.clear()
+    for p in w.poses {
+        ed.saved_poses.push(p.clone())
+    }
+    ed.armed_asset = -1
+    ed.gizmo.active = .None
+    ed.playing = true
+    ed.status = "PLAY MODE - WASD MOVE / F REST / P STOP"
+    return true
+}
+
+pub fn exit_play_mode(mut ed: EditorState, mut w: World, mut a: Walker, mut clock: Timeline) -> Camera {
+    if !ed.playing {
+        return ed.saved_cam
+    }
+    a.active = false
+    ed.playing = false
+    let n = std.num.min(ed.saved_poses.len(), w.poses.len())
+    for i in 0..n {
+        w.poses[i] = ed.saved_poses[i].clone()
+    }
+    clock = ed.saved_clock
+    ed.status = "EDIT MODE RESTORED"
+    return ed.saved_cam
+}
+
+priv fn rebake(w: World) needs { Native } {
+    let map: Vec<u8> = []
+    bake_contacts(w, mut map)
+    Native.texture(map)
+}
+
+priv fn alive_groups(w: World) -> Vec<u64> {
+    let list: Vec<u64> = []
+    for i in 0..w.groups.len() {
+        if w.groups[i].alive {
+            list.push(i + 1)
+        }
+    }
+    return list
+}
+
+priv fn group_part_count(w: World, group: u64) -> i32 {
+    let count: i32 = 0
+    for i in 0..w.slots.len() {
+        if w.slots[i].alive && w.slots[i].group == group {
+            count += 1
+        }
+    }
+    return count
+}
+
+priv fn group_rest_label(w: World, group: u64) -> str {
+    for i in 0..w.slots.len() {
+        if w.slots[i].alive && w.slots[i].group == group && w.slots[i].rest != 0 {
+            return match w.rests[w.slots[i].rest - 1].posture {
+                .Sitting => "REST: SITTING",
+                .Sleeping => "REST: SLEEPING",
+                .Standing => "REST: NONE",
+            }
+        }
+    }
+    return ""
+}
+
+priv fn draw_editor_ui(
+    mut ed: EditorState,
+    mut w: World,
+    mut a: Walker,
+    mut cam: Camera,
+    mut desired: Camera,
+    mut clock: Timeline,
+    kit: Kit,
+    catalog: Vec<AssetDef>,
+    layout: EditorLayout,
+    layout_path: str,
+    stats: FrameStats,
+    mx: f64,
+    my: f64,
+    clicked: bool,
+    mut canvas: UiCanvas,
+) -> bool needs { Native, std.sys.Fs } {
+    let changed = false
+    let bg = ui_rgba(0x131920, 1.0)
+    let header_bg = ui_rgba(0x1a222c, 1.0)
+    let edge = ui_rgba(0x2b3746, 1.0)
+    let ink = ui_rgba(0xe6edf3, 1.0)
+    let muted = ui_rgba(0x8d9aa9, 1.0)
+    let teal: u32 = 0x2ea095
+    let amber: u32 = 0xe5a646
+    let crimson: u32 = 0xd9534f
+
+    // Top toolbar
+    ui_panel(mut canvas, layout.top_bar, header_bg, edge)
+    ui_rect(mut canvas, Rect { x: 10.0, y: 9.0, w: 6.0, h: 22.0 }, ui_rgba(teal, 1.0))
+    ui_text(mut canvas, 22.0, 14.0, 1.8, ink, "KAIRO EDITOR")
+
+    let x = 192.0
+    if !ed.playing {
+        let r_move = Rect { x, y: 6.0, w: 84.0, h: 28.0 }
+        if ui_button(mut canvas, r_move, "MOVE", mx, my, ed.gizmo.mode == .Translate, teal) && clicked {
+            ed.gizmo.mode = .Translate
+            ed.status = "GIZMO: MOVE"
+        }
+        x += 90.0
+        let r_rot = Rect { x, y: 6.0, w: 92.0, h: 28.0 }
+        if ui_button(mut canvas, r_rot, "ROTATE", mx, my, ed.gizmo.mode == .Rotate, teal) && clicked {
+            ed.gizmo.mode = .Rotate
+            ed.status = "GIZMO: ROTATE"
+        }
+        x += 98.0
+        let r_scl = Rect { x, y: 6.0, w: 86.0, h: 28.0 }
+        if ui_button(mut canvas, r_scl, "SCALE", mx, my, ed.gizmo.mode == .Scale, teal) && clicked {
+            ed.gizmo.mode = .Scale
+            ed.status = "GIZMO: SCALE"
+        }
+        x += 102.0
+        let r_save = Rect { x, y: 6.0, w: 72.0, h: 28.0 }
+        if ui_button(mut canvas, r_save, "SAVE", mx, my, false, teal) && clicked {
+            if save_layout(w, layout_path) {
+                ed.status = "SAVED LAYOUT"
+            } else {
+                ed.status = "SAVE FAILED"
+            }
+        }
+        x += 78.0
+        let r_load = Rect { x, y: 6.0, w: 88.0, h: 28.0 }
+        if ui_button(mut canvas, r_load, "RELOAD", mx, my, false, teal) && clicked {
+            if load_layout(mut w, layout_path) {
+                changed = true
+                ed.status = "RELOADED LAYOUT"
+            } else {
+                ed.status = "NO SAVED LAYOUT"
+            }
+        }
+    }
+
+    let play_w = 104.0
+    let play_x = layout.width - play_w - 12.0
+    let r_play = Rect { x: play_x, y: 6.0, w: play_w, h: 28.0 }
+    let play_label = if ed.playing { "STOP" } else { "> PLAY" }
+    let play_color = if ed.playing { crimson } else { teal }
+    if ui_button(mut canvas, r_play, play_label, mx, my, true, play_color) && clicked {
+        if ed.playing {
+            cam = exit_play_mode(mut ed, mut w, mut a, mut clock)
+        } else if enter_play_mode(mut ed, mut w, mut a, cam, clock) {
+            desired = walk_camera()
+        }
+    }
+
+    // Status strip in top bar
+    let status_x = if ed.playing { 196.0 } else { x + 102.0 }
+    if status_x + 90.0 < play_x {
+        ui_text(mut canvas, status_x, 15.0, 1.5, ui_rgba(amber, 1.0), ed.status)
+    }
+
+    if ed.playing {
+        return changed
+    }
+
+    // Left panel: Hierarchy
+    let h = layout.hierarchy
+    ui_panel(mut canvas, h, bg, edge)
+    ui_rect(mut canvas, Rect { x: h.x + 1.0, y: h.y + 1.0, w: h.w - 2.0, h: 28.0 }, header_bg)
+    let groups = alive_groups(w)
+    let gcount = groups.len()
+    ui_text(mut canvas, h.x + 10.0, h.y + 9.0, 1.6, ink, "HIERARCHY ($gcount)")
+
+    let list_top = h.y + 34.0
+    let row_h = 24.0
+    let max_rows = std.num.max(1.0, ((h.h - 68.0) / row_h).floor()).to_u64()
+    if ed.hierarchy_scroll > gcount {
+        ed.hierarchy_scroll = 0
+    }
+    let visible_end = std.num.min(gcount, ed.hierarchy_scroll + max_rows)
+    for idx in ed.hierarchy_scroll..visible_end {
+        let gnum = groups[idx]
+        let g = w.groups[gnum - 1]
+        let row_y = list_top + (idx - ed.hierarchy_scroll).to_f64() * row_h
+        let row_r = Rect { x: h.x + 6.0, y: row_y, w: h.w - 12.0, h: row_h - 2.0 }
+        let is_sel = ed.selected_group == gnum
+        let hov = rect_hit(row_r, mx, my)
+        if is_sel {
+            ui_panel(mut canvas, row_r, ui_rgba(teal, 0.35), ui_rgba(amber, 0.95))
+        } else if hov {
+            ui_rect(mut canvas, row_r, ui_rgba(0x233040, 0.9))
+        }
+        let dot_color = if g.kind.is_empty() { ui_rgba(amber, 1.0) } else { ui_rgba(teal, 1.0) }
+        ui_rect(mut canvas, Rect { x: row_r.x + 6.0, y: row_r.y + 7.0, w: 8.0, h: 8.0 }, dot_color)
+        ui_text(mut canvas, row_r.x + 20.0, row_r.y + 6.0, 1.4, if is_sel { ui_rgba(0xffffff, 1.0) } else { ink }, g.id)
+        if hov && clicked {
+            ed.selected_group = gnum
+            ed.armed_asset = -1
+            ed.status = "SELECTED ${g.id}"
+        }
+    }
+    if gcount > max_rows {
+        let btn_y = h.y + h.h - 28.0
+        let up_r = Rect { x: h.x + 6.0, y: btn_y, w: (h.w - 18.0) * 0.5, h: 22.0 }
+        let dn_r = Rect { x: h.x + 12.0 + up_r.w, y: btn_y, w: up_r.w, h: 22.0 }
+        if ui_button(mut canvas, up_r, "UP", mx, my, false, teal) && clicked && ed.hierarchy_scroll > 0 {
+            ed.hierarchy_scroll -= 1
+        }
+        if ui_button(mut canvas, dn_r, "DOWN", mx, my, false, teal) && clicked && ed.hierarchy_scroll + max_rows < gcount {
+            ed.hierarchy_scroll += 1
+        }
+    }
+
+    // Right panel: Inspector
+    let p = layout.inspector
+    ui_panel(mut canvas, p, bg, edge)
+    ui_rect(mut canvas, Rect { x: p.x + 1.0, y: p.y + 1.0, w: p.w - 2.0, h: 28.0 }, header_bg)
+    ui_text(mut canvas, p.x + 10.0, p.y + 9.0, 1.6, ink, "INSPECTOR")
+
+    let iy = p.y + 40.0
+    if ed.selected_group != 0 && ed.selected_group <= w.groups.len() && w.groups[ed.selected_group - 1].alive {
+        let gnum = ed.selected_group
+        let gid = w.groups[gnum - 1].id.clone()
+        let gkind = w.groups[gnum - 1].kind.clone()
+        let ganchor = w.groups[gnum - 1].anchor
+        let gyaw = w.groups[gnum - 1].yaw
+        let gscale = w.groups[gnum - 1].scale
+        let parts = group_part_count(w, gnum)
+        ui_text(mut canvas, p.x + 10.0, iy, 1.7, ui_rgba(amber, 1.0), gid)
+        iy += 22.0
+        let kind_text = if gkind.is_empty() { "FURNITURE ($parts PARTS)" } else { "ASSET: $gkind ($parts)" }
+        ui_text(mut canvas, p.x + 10.0, iy, 1.4, muted, kind_text)
+        iy += 18.0
+        let rest_lbl = group_rest_label(w, gnum)
+        if !rest_lbl.is_empty() {
+            ui_text(mut canvas, p.x + 10.0, iy, 1.4, ui_rgba(teal, 1.0), rest_lbl)
+            iy += 18.0
+        }
+        ui_rect(mut canvas, Rect { x: p.x + 10.0, y: iy + 2.0, w: p.w - 20.0, h: 1.0 }, edge)
+        iy += 12.0
+
+        // Position X stepper
+        let bx = p.x + p.w - 76.0
+        ui_text(mut canvas, p.x + 10.0, iy + 6.0, 1.5, ink, "X: ${format_fixed(ganchor.x)}")
+        if ui_button(mut canvas, Rect { x: bx, y: iy, w: 30.0, h: 24.0 }, "-", mx, my, false, teal) && clicked {
+            if translate_group(mut w, gnum, vec(-0.25, 0.0, 0.0)) {
+                changed = true
+                ed.status = "MOVED X -0.25"
+            } else {
+                ed.status = "BLOCKED MOVE"
+            }
+        }
+        if ui_button(mut canvas, Rect { x: bx + 36.0, y: iy, w: 30.0, h: 24.0 }, "+", mx, my, false, teal) && clicked {
+            if translate_group(mut w, gnum, vec(0.25, 0.0, 0.0)) {
+                changed = true
+                ed.status = "MOVED X +0.25"
+            } else {
+                ed.status = "BLOCKED MOVE"
+            }
+        }
+        iy += 30.0
+
+        // Position Z stepper
+        ui_text(mut canvas, p.x + 10.0, iy + 6.0, 1.5, ink, "Z: ${format_fixed(ganchor.z)}")
+        if ui_button(mut canvas, Rect { x: bx, y: iy, w: 30.0, h: 24.0 }, "-", mx, my, false, teal) && clicked {
+            if translate_group(mut w, gnum, vec(0.0, 0.0, -0.25)) {
+                changed = true
+                ed.status = "MOVED Z -0.25"
+            } else {
+                ed.status = "BLOCKED MOVE"
+            }
+        }
+        if ui_button(mut canvas, Rect { x: bx + 36.0, y: iy, w: 30.0, h: 24.0 }, "+", mx, my, false, teal) && clicked {
+            if translate_group(mut w, gnum, vec(0.0, 0.0, 0.25)) {
+                changed = true
+                ed.status = "MOVED Z +0.25"
+            } else {
+                ed.status = "BLOCKED MOVE"
+            }
+        }
+        iy += 30.0
+
+        // Rotation yaw stepper
+        ui_text(mut canvas, p.x + 10.0, iy + 6.0, 1.5, ink, "YAW: ${format_deg(gyaw)}")
+        let rx = p.x + p.w - 92.0
+        if ui_button(mut canvas, Rect { x: rx, y: iy, w: 38.0, h: 24.0 }, "-90", mx, my, false, teal) && clicked {
+            if rotate_group(mut w, gnum, -1.5707963267948966) {
+                changed = true
+                ed.status = "ROTATED -90"
+            } else {
+                ed.status = "BLOCKED ROTATE"
+            }
+        }
+        if ui_button(mut canvas, Rect { x: rx + 44.0, y: iy, w: 38.0, h: 24.0 }, "+90", mx, my, false, teal) && clicked {
+            if rotate_group(mut w, gnum, 1.5707963267948966) {
+                changed = true
+                ed.status = "ROTATED +90"
+            } else {
+                ed.status = "BLOCKED ROTATE"
+            }
+        }
+        iy += 30.0
+
+        // Scale stepper for spawned assets
+        if !gkind.is_empty() {
+            ui_text(mut canvas, p.x + 10.0, iy + 6.0, 1.5, ink, "SCL: ${format_fixed(gscale)}")
+            if ui_button(mut canvas, Rect { x: bx, y: iy, w: 30.0, h: 24.0 }, "-", mx, my, false, teal) && clicked {
+                if scale_group(mut w, gnum, 1.0 / 1.1) {
+                    changed = true
+                    ed.status = "SCALED DOWN"
+                } else {
+                    ed.status = "BLOCKED SCALE"
+                }
+            }
+            if ui_button(mut canvas, Rect { x: bx + 36.0, y: iy, w: 30.0, h: 24.0 }, "+", mx, my, false, teal) && clicked {
+                if scale_group(mut w, gnum, 1.1) {
+                    changed = true
+                    ed.status = "SCALED UP"
+                } else {
+                    ed.status = "BLOCKED SCALE"
+                }
+            }
+            iy += 32.0
+        }
+
+        // Action buttons
+        let focus_r = Rect { x: p.x + 10.0, y: iy + 4.0, w: p.w - 20.0, h: 26.0 }
+        if ui_button(mut canvas, focus_r, "FOCUS CAMERA", mx, my, false, teal) && clicked {
+            cam.focus = vec(ganchor.x, 0.9, ganchor.z)
+            ed.status = "FOCUSED $gid"
+        }
+        iy += 36.0
+        if !gkind.is_empty() {
+            let del_r = Rect { x: p.x + 10.0, y: iy, w: p.w - 20.0, h: 26.0 }
+            if ui_button(mut canvas, del_r, "DELETE ASSET", mx, my, false, crimson) && clicked {
+                if remove_group(mut w, gnum) {
+                    ed.selected_group = 0
+                    changed = true
+                    ed.status = "DELETED ASSET"
+                }
+            }
+        }
+    } else {
+        ui_text(mut canvas, p.x + 10.0, iy, 1.6, ink, "APARTMENT SCENE")
+        iy += 24.0
+        ui_text(mut canvas, p.x + 10.0, iy, 1.4, muted, "GROUPS: $gcount")
+        iy += 18.0
+        ui_text(mut canvas, p.x + 10.0, iy, 1.4, muted, "ACTIVE: ${w.active}")
+        iy += 18.0
+        ui_text(mut canvas, p.x + 10.0, iy, 1.4, muted, "DRAWS: ${stats.draws}")
+        iy += 18.0
+        ui_text(mut canvas, p.x + 10.0, iy, 1.4, muted, "TRIS: ${stats.triangles}")
+        iy += 28.0
+        ui_text(mut canvas, p.x + 10.0, iy, 1.4, muted, "CLICK HIERARCHY OR")
+        iy += 16.0
+        ui_text(mut canvas, p.x + 10.0, iy, 1.4, muted, "VIEWPORT TO INSPECT")
+    }
+
+    // Bottom panel: Asset Browser
+    let a_rect = layout.assets
+    ui_panel(mut canvas, a_rect, bg, edge)
+    ui_rect(mut canvas, Rect { x: a_rect.x + 1.0, y: a_rect.y + 1.0, w: a_rect.w - 2.0, h: 26.0 }, header_bg)
+    ui_text(mut canvas, a_rect.x + 10.0, a_rect.y + 8.0, 1.6, ink, "ASSET BROWSER")
+    let hint = if ed.armed_asset >= 0 && ed.armed_asset.to_u64() < catalog.len() {
+        "CLICK FLOOR TO PLACE ${catalog[ed.armed_asset.to_u64()].title}"
+    } else {
+        "SELECT AN ASSET CARD TO PLACE OR SPAWN"
+    }
+    ui_text(mut canvas, a_rect.x + 172.0, a_rect.y + 9.0, 1.4, ui_rgba(amber, 1.0), hint)
+
+    let spawn_btn = Rect { x: a_rect.x + a_rect.w - 118.0, y: a_rect.y + 3.0, w: 108.0, h: 20.0 }
+    let spawn_idx = if ed.armed_asset >= 0 { ed.armed_asset.to_u64() } else { 0 }
+    if ui_button(mut canvas, spawn_btn, "+ SPAWN", mx, my, ed.armed_asset >= 0, teal) && clicked {
+        let def = catalog[spawn_idx]
+        if spawn_asset_near(mut w, kit, def.kind, cam.focus, ed.next_serial) is .Some(gnum) {
+            ed.next_serial += 1
+            ed.selected_group = gnum
+            ed.armed_asset = -1
+            changed = true
+            ed.status = "SPAWNED ${w.groups[gnum - 1].id}"
+        } else {
+            ed.status = "NO ROOM TO SPAWN"
+        }
+    }
+
+    let card_gap = 10.0
+    let card_count = catalog.len().to_f64()
+    let card_w = limit((a_rect.w - 20.0 - card_gap * (card_count - 1.0)) / card_count, 110.0, 240.0)
+    let card_h = a_rect.h - 38.0
+    let card_y = a_rect.y + 32.0
+    for i in 0..catalog.len() {
+        let def = catalog[i]
+        let cx = a_rect.x + 10.0 + i.to_f64() * (card_w + card_gap)
+        if cx + card_w > a_rect.x + a_rect.w - 6.0 {
+            break
+        }
+        let cr = Rect { x: cx, y: card_y, w: card_w, h: card_h }
+        let armed = ed.armed_asset == i.to_i32()
+        let hov = rect_hit(cr, mx, my)
+        let cfill = if armed { ui_rgba(0x233845, 0.98) } else if hov { ui_rgba(0x222d3b, 0.96) } else { ui_rgba(0x1a222d, 0.95) }
+        let cedge = if armed { ui_rgba(amber, 1.0) } else if hov { ui_rgba(teal, 1.0) } else { edge }
+        ui_panel(mut canvas, cr, cfill, cedge)
+        ui_rect(mut canvas, Rect { x: cr.x + 8.0, y: cr.y + 8.0, w: 28.0, h: card_h - 16.0 }, ui_rgba(def.swatch, 1.0))
+        ui_border(mut canvas, Rect { x: cr.x + 8.0, y: cr.y + 8.0, w: 28.0, h: card_h - 16.0 }, 1.0, ui_rgba(0x0c1117, 0.8))
+        ui_text(mut canvas, cr.x + 44.0, cr.y + 14.0, 1.4, ink, def.title)
+        ui_text(mut canvas, cr.x + 44.0, cr.y + 34.0, 1.3, muted, def.tag)
+        if hov && clicked {
+            if armed {
+                ed.armed_asset = -1
+                ed.status = "PLACEMENT CANCELED"
+            } else {
+                ed.armed_asset = i.to_i32()
+                ed.status = "ARMED ${def.title}"
+            }
+        }
+    }
+
+    // Thin viewport frame border
+    ui_border(mut canvas, layout.viewport, 1.0, edge)
+    return changed
+}
+
+pub fn run_editor() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
+    let width = Native.option(6)
+    let height = Native.option(7)
+    if width == 0 {
+        width = 1440
+    }
+    if height == 0 {
+        height = 900
+    }
+    let offscreen = Native.option(2)
+    let frames = Native.option(1)
+    let capture = Native.option(4)
+    let fixed = Native.option(5)
+    let auto_pick = Native.option(9) == 1
+    let normals = Native.option(10) == 1
+    if width < 320 || height < 240 || width > 8192 || height > 8192 || frames < 0 || offscreen < 0 || fixed < 0 {
+        return 2
+    }
+    if frames == 0 && (offscreen != 0 || capture != 0) {
+        frames = 1
+    }
+
+    let items = world()
+    let g = geometry()
+    triangle(mut g)
+    cube(mut g)
+    plane(mut g)
+    let initial = apartment(mut items, mut g)
+    let kit = Kit { ball: sphere(mut g, 20, 12), drum: cylinder(mut g, 24) }
+    let rig_ball = sphere(mut g, 16, 10)
+    let layout_path = match std.sys.Env.var("KAIRO_LAYOUT") {
+        .Some(p) => if p.is_empty() { "build/apartment-layout.json" } else { p },
+        .None => "build/apartment-layout.json",
+    }
+    if std.sys.Env.var("KAIRO_LAYOUT") is .Some(p) && !p.is_empty() {
+        let exists = try { std.sys.Fs.exists(p)? } catch { std.sys.IoError { .. } => false }
+        if exists && !load_layout(mut items, p) {
+            return 2
+        }
+    }
+    let pixels: Vec<u8> = []
+    bake_contacts(items, mut pixels)
+
+    if Native.open(width, height, offscreen) == 0 {
+        Native.close()
+        return 3
+    }
+    if Native.upload(g.vertices, g.indices, pixels) == 0 {
+        Native.release()
+        Native.close()
+        return 4
+    }
+
+    let ed = editor_state(initial)
+    if auto_pick && items.groups.len() >= 3 {
+        // Select coffee_table for deterministic offscreen inspector + gizmo captures.
+        ed.selected_group = 3
+        ed.status = "SELECTED coffee_table"
+    }
+    let catalog = asset_catalog()
+    let cam = initial
+    let desired = walk_camera()
+    let a = walker()
+    let clock = timeline()
+    let scratch: Vec<f64> = []
+    let canvas = ui_canvas()
+    let stats = FrameStats { draws: 0, triangles: 0 }
+    let sky = vec(0.10, 0.14, 0.18)
+    let status: u8 = 0
+    let last = Native.now()
+    let start = last
+    let total: i32 = 0
+    let sample: i32 = 0
+    let cpu: f64 = 0.0
+
+    while frames == 0 || total < frames {
+        let event = Native.poll()
+        if event < 0 {
+            status = 7
+            break
+        }
+        if event == 0 {
+            break
+        }
+        let now = Native.now()
+        let dt = if fixed != 0 { 1.0 / 60.0 } else { now - last }
+        last = now
+
+        if Native.key(44) != 0 {
+            clock.paused = !clock.paused
+        }
+        if Native.key(63) != 0 {
+            if ed.playing {
+                cam = exit_play_mode(mut ed, mut items, mut a, mut clock)
+            } else if enter_play_mode(mut ed, mut items, mut a, cam, clock) {
+                desired = walk_camera()
+            }
+        }
+        if !ed.playing {
+            if Native.key(60) != 0 {
+                ed.gizmo.mode = .Translate
+                ed.status = "GIZMO: MOVE"
+            }
+            if Native.key(61) != 0 {
+                ed.gizmo.mode = .Rotate
+                ed.status = "GIZMO: ROTATE"
+            }
+            if Native.key(62) != 0 {
+                ed.gizmo.mode = .Scale
+                ed.status = "GIZMO: SCALE"
+            }
+            if Native.key(58) != 0 {
+                ed.status = if save_layout(items, layout_path) { "SAVED LAYOUT" } else { "SAVE FAILED" }
+            }
+            if Native.key(59) != 0 && load_layout(mut items, layout_path) {
+                rebake(items)
+                ed.status = "RELOADED LAYOUT"
+            }
+            if Native.key(52) != 0 && ed.selected_group != 0 && remove_group(mut items, ed.selected_group) {
+                ed.selected_group = 0
+                rebake(items)
+                ed.status = "DELETED ASSET"
+            }
+            if Native.key(51) != 0 {
+                normals = !normals
+            }
+        }
+
+        let steps = advance(mut clock, dt, Native.key(45) != 0)
+        simulate(mut items, steps)
+
+        let win_w = Native.axis(0)
+        let win_h = Native.axis(1)
+        let mx = Native.axis(2)
+        let my = Native.axis(3)
+        let clicked = Native.key(54) != 0
+        let held_lmb = Native.key(22) != 0
+        let layout = editor_layout(win_w, win_h, ed.playing)
+
+        if ed.playing {
+            cam = control_walker(mut a, mut desired, dt, steps, clock.paused)
+            resident(mut a, rig_ball)
+        } else if ed.gizmo.active == .None {
+            move_camera(mut cam, initial, dt)
+        }
+        cutaway(mut items, backward(cam))
+
+        // Build UI and process panel/toolbar clicks before viewport picking.
+        canvas.verts.clear()
+        let ui_changed = draw_editor_ui(
+            mut ed, mut items, mut a, mut cam, mut desired, mut clock,
+            kit, catalog, layout, layout_path, stats, mx, my, clicked, mut canvas,
+        )
+        if ui_changed {
+            rebake(items)
+        }
+        // Refresh layout in case Play/Stop button toggled mode this frame.
+        let active_layout = editor_layout(win_w, win_h, ed.playing)
+        let vp_rect = active_layout.viewport
+        let vp_aspect = std.num.max(0.1, vp_rect.w / std.num.max(1.0, vp_rect.h))
+        let vp_mat = camera_matrix(cam, vp_aspect)
+
+        if !ed.playing {
+            let in_vp = rect_hit(vp_rect, mx, my)
+            if !held_lmb {
+                ed.gizmo.active = .None
+            }
+            if in_vp {
+                let nx = 2.0 * (mx - vp_rect.x) / vp_rect.w - 1.0
+                let ny = 1.0 - 2.0 * (my - vp_rect.y) / vp_rect.h
+                let ray = screen_ray(vp_mat, nx, ny)
+                if ed.gizmo.active != .None && held_lmb {
+                    if update_gizmo_drag(mut ed.gizmo, mut items, ed.selected_group, ray) {
+                        rebake(items)
+                        ed.status = "TRANSFORMED"
+                    }
+                } else {
+                    ed.gizmo.hovered = .None
+                    if ed.selected_group != 0 && ed.selected_group <= items.groups.len() && items.groups[ed.selected_group - 1].alive {
+                        if gizmo_origin(items, ed.selected_group) is .Some(origin) {
+                            let resizable = !items.groups[ed.selected_group - 1].kind.is_empty()
+                            ed.gizmo.hovered = pick_gizmo(ed.gizmo.mode, origin, resizable, ray)
+                        }
+                    }
+                    if clicked {
+                        if ed.armed_asset >= 0 && ed.armed_asset.to_u64() < catalog.len() {
+                            let t = ray_plane(ray, Plane { normal: vec(0.0, 1.0, 0.0), offset: 0.0 })
+                            if t >= 0.0 {
+                                let hit = add(ray.origin, scale(ray.direction, t))
+                                let def = catalog[ed.armed_asset.to_u64()]
+                                if spawn_asset_at(mut items, kit, def.kind, hit.x, hit.z, ed.next_serial) is .Some(gnum) {
+                                    ed.next_serial += 1
+                                    ed.selected_group = gnum
+                                    ed.armed_asset = -1
+                                    rebake(items)
+                                    ed.status = "PLACED ${items.groups[gnum - 1].id}"
+                                } else {
+                                    ed.status = "BLOCKED PLACEMENT"
+                                }
+                            }
+                        } else if ed.gizmo.hovered != .None && ed.selected_group != 0 {
+                            if gizmo_origin(items, ed.selected_group) is .Some(origin) {
+                                let _ = begin_gizmo_drag(mut ed.gizmo, ed.gizmo.hovered, origin, ray)
+                            }
+                        } else {
+                            let picked = pick(items, ray, render_time(clock))
+                            if valid(items, picked) && items.slots[picked.index].group != 0 {
+                                ed.selected_group = items.slots[picked.index].group
+                                ed.status = "SELECTED ${items.groups[ed.selected_group - 1].id}"
+                            } else {
+                                ed.selected_group = 0
+                                ed.status = "CLEARED SELECTION"
+                            }
+                        }
+                    } else if Native.key(53) != 0 && ed.selected_group != 0 {
+                        let sel_ent = group_entity(items, ed.selected_group)
+                        if relocate(mut items, sel_ent, ray) {
+                            rebake(items)
+                            ed.status = "MOVED GROUP"
+                        } else {
+                            ed.status = "BLOCKED MOVE"
+                        }
+                    }
+                }
+            }
+        }
+
+        cpu += Native.now() - now
+
+        // Clear full framebuffer, then render 3D scene into the editor viewport.
+        Native.begin(1, sky.x, sky.y, sky.z)
+        let gl_y = std.num.max(0.0, win_h - (vp_rect.y + vp_rect.h)).to_i32()
+        Native.viewport(vp_rect.x.to_i32(), gl_y, vp_rect.w.to_i32(), vp_rect.h.to_i32())
+        let selection = if !ed.playing && ed.selected_group != 0 {
+            group_entity(items, ed.selected_group)
+        } else {
+            Entity { index: 0, generation: 0 }
+        }
+        submit_matrix(0, vp_mat, mut scratch)
+        scratch.clear()
+        for index in 0..items.slots.len() {
+            if visible(items, index) && items.visuals[index].material.power > 0.0 {
+                column(mut scratch, homogeneous(items.poses[index].position, items.visuals[index].material.power))
+                if scratch.len() == 32 {
+                    break
+                }
+            }
+        }
+        Native.lights(scratch)
+        stats.draws = 0
+        stats.triangles = 0
+        if !draw_objects(items, render_time(clock), mut scratch, normals, selection, mut stats) {
+            status = 5
+            break
+        }
+        if ed.playing {
+            if !draw_objects(a.body, render_time(clock), mut scratch, normals, selection, mut stats) {
+                status = 5
+                break
+            }
+        } else if ed.selected_group != 0 && ed.selected_group <= items.groups.len() && items.groups[ed.selected_group - 1].alive {
+            if !draw_gizmo(ed.gizmo, items, ed.selected_group, mut scratch) {
+                status = 5
+                break
+            }
+        }
+
+        // Draw 2D editor overlay across full window.
+        if Native.ui(canvas.verts) == 0 {
+            status = 5
+            break
+        }
+
+        if capture != 0 && total + 1 == frames && Native.capture() == 0 {
+            status = 6
+            break
+        }
+        if Native.swap() == 0 {
+            status = 7
+            break
+        }
+        total += 1
+        sample += 1
+        let end = Native.now()
+        if (frames == 0 && end - start >= 1.0) || total == frames {
+            Native.stats(sample, end - start, cpu, render_time(clock), stats.draws, stats.triangles, items.active)
+            start = end
+            sample = 0
+            cpu = 0.0
+        }
+    }
+
+    Native.release()
+    Native.close()
+    return status
+}

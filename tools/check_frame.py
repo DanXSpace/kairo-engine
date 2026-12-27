@@ -6,7 +6,7 @@ from PIL import Image, ImageChops
 scene, source, dest = sys.argv[1:4]
 im = Image.open(source)
 assert im.mode == "RGB"
-assert im.size == {"apartment": (1600, 1000), "grid": (1920, 1080)}.get(scene, (960, 540))
+assert im.size == {"apartment": (1600, 1000), "grid": (1920, 1080), "editor": (1440, 900)}.get(scene, (960, 540))
 if scene == "triangle":
     assert im.getpixel((5, 5)) == (10, 14, 25)
     r, g, b = im.getpixel((480, 125))
@@ -59,6 +59,21 @@ elif scene == "normals":
     assert im.getpixel((100, 400))[1] == 255
     assert im.getpixel((405, 255))[2] > 230
     assert im.getpixel((530, 250))[0] > 230
+elif scene == "editor":
+    # Top toolbar, left hierarchy, right inspector, bottom asset browser, central apartment viewport.
+    assert max(abs(a - b) for a, b in zip(im.getpixel((150, 20)), (26, 34, 44))) <= 2
+    assert max(abs(a - b) for a, b in zip(im.getpixel((120, 450)), (19, 25, 32))) <= 2
+    assert max(abs(a - b) for a, b in zip(im.getpixel((1320, 450)), (19, 25, 32))) <= 2
+    assert max(abs(a - b) for a, b in zip(im.getpixel((700, 896)), (19, 25, 32))) <= 2
+    # Active Play button teal accent on top right.
+    r, g, b = im.getpixel((1360, 14))
+    assert g > r and b > r and g > 120
+    # Central 3D viewport shows warm apartment floor and selected gold coffee table + red/blue gizmo.
+    vp = im.crop((300, 120, 1100, 740))
+    colors = vp.getcolors(600000)
+    assert any(r > 200 and g < 110 and b < 110 for _, (r, g, b) in colors), "missing red X gizmo"
+    assert any(b > 200 and r < 120 for _, (r, g, b) in colors), "missing blue Z gizmo"
+    assert any(r > 180 and g > 120 and b < 100 for _, (r, g, b) in colors), "missing warm oak apartment"
 else:
     raise ValueError(scene)
 im.save(dest)
