@@ -61,12 +61,16 @@ pub fn draw_empire_hud(
     kairo.ui_text(mut canvas, 22.0, 14.0, 1.8, ink, "EMPIRE")
     kairo.ui_text(mut canvas, 118.0, 15.0, 1.6, kairo.ui_rgba(amber, 1.0), format_clock(state.day, state.minute_of_day))
     let cash_color = if state.cash < 0 { kairo.ui_rgba(crimson, 1.0) } else { kairo.ui_rgba(teal, 1.0) }
+    let rx = width - 356.0
     kairo.ui_text(mut canvas, 276.0, 15.0, 1.6, cash_color, "CASH $$${state.cash}")
-    kairo.ui_text(mut canvas, 418.0, 15.0, 1.6, ink, "NET $$${net_worth(state)}")
-    kairo.ui_text(mut canvas, 560.0, 15.0, 1.6, muted, "JOB: ${job_title(state.resident.job)}")
+    if 418.0 + 130.0 < rx {
+        kairo.ui_text(mut canvas, 418.0, 15.0, 1.6, ink, "NET $$${net_worth(state)}")
+    }
+    if 560.0 + 145.0 < rx {
+        kairo.ui_text(mut canvas, 560.0, 15.0, 1.6, muted, "JOB: ${job_title(state.resident.job)}")
+    }
 
     // Speed & save controls on right of top bar
-    let rx = width - 356.0
     if kairo.ui_button(mut canvas, kairo.Rect { x: rx, y: 7.0, w: 42.0, h: 28.0 }, "II", mx, my, ctrl.sim_speed == 0, amber) && clicked {
         ctrl.sim_speed = 0
         state.last_event = "SIM PAUSED"

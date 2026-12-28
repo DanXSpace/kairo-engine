@@ -99,7 +99,7 @@ pub fn enter_walk(mut a: Walker, w: World) -> bool {
     return a.active
 }
 
-priv fn walk(mut a: Walker, input: Vec3, steps: i32, fast: bool) {
+pub fn walk(mut a: Walker, input: Vec3, steps: i32, fast: bool) {
     if steps == 0 {
         return
     }

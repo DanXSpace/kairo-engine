@@ -158,6 +158,14 @@ pub fn start_study(mut s: EmpireState) -> bool {
         s.last_event = "RETURN HOME FIRST"
         return false
     }
+    if s.resident.activity == .Studying {
+        s.last_event = "ALREADY STUDYING"
+        return false
+    }
+    if s.resident.activity == .Cooking {
+        s.last_event = "FINISH COOKING FIRST"
+        return false
+    }
     if s.resident.needs.energy < 12.0 {
         s.last_event = "TOO TIRED TO STUDY"
         return false
@@ -171,6 +179,14 @@ pub fn start_study(mut s: EmpireState) -> bool {
 pub fn start_cook(mut s: EmpireState) -> bool {
     if !resident_at_home(s) {
         s.last_event = "RETURN HOME FIRST"
+        return false
+    }
+    if s.resident.activity == .Cooking {
+        s.last_event = "ALREADY COOKING"
+        return false
+    }
+    if s.resident.activity == .Studying {
+        s.last_event = "FINISH STUDYING FIRST"
         return false
     }
     if s.cash < 12 {

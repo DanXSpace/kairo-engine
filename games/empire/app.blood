@@ -11,7 +11,7 @@ priv fn proximity_prompt(state: EmpireState, a: kairo.Walker) -> str {
     if p.x < -1.2 && p.z < -1.5 {
         return "NEAR KITCHEN - PRESS F TO COOK"
     }
-    if p.x > 1.0 && p.x < 3.5 && p.z > 1.0 {
+    if p.x > 1.0 && p.x < 3.5 && p.z > 1.45 {
         return "NEAR DESK - PRESS F TO STUDY"
     }
     return "WASD WALK / F INTERACT / V CAMERA"
@@ -133,6 +133,7 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
         }
 
         // Advance Empire game clock (1 game minute per real second at 1x).
+        let was_sleeping = state.resident.activity == .Sleeping
         if ctrl.sim_speed > 0 {
             sim_accum += kairo.limit(dt, 0.0, 0.25) * ctrl.sim_speed.to_f64()
             let whole = sim_accum.floor().to_i32()
@@ -154,7 +155,12 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
         // Draw HUD and handle button actions before syncing visual resident presence.
         canvas.verts.clear()
         let prompt = proximity_prompt(state, a)
-        let _ = draw_empire_hud(mut state, mut ctrl, save_path, prompt, win_w, win_h, mx, my, clicked, mut canvas)
+        let hit_ui = draw_empire_hud(mut state, mut ctrl, save_path, prompt, win_w, win_h, mx, my, clicked, mut canvas)
+
+        // If simulation auto-woke a sleeping resident, stand the 3D walker up cleanly.
+        if was_sleeping && state.resident.activity == .Idle && visual_loaded && a.posture == .Sleeping {
+            kairo.interact(mut a)
+        }
 
         // Spawn or release the visual resident based on persistent household presence.
         let at_home = resident_at_home(state)
@@ -170,26 +176,32 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
         }
 
         if visual_loaded {
-            // Contextual F interaction at kitchen or desk when not already resting on furniture.
-            if kairo.Native.key(57) != 0 && a.posture == .Standing {
-                if a.feet.x < -1.2 && a.feet.z < -1.5 {
-                    let _ = start_cook(mut state)
-                } else if a.feet.x > 1.0 && a.feet.x < 3.5 && a.feet.z > 1.0 {
-                    let _ = start_study(mut state)
-                }
-            }
-            let follow_view = kairo.control_walker(mut a, mut desired, dt, steps, false)
-            kairo.resident(mut a, rig_ball)
-            sync_posture_activity(mut state, a.posture)
             if ctrl.follow_cam {
+                let prev_posture = a.posture
+                let follow_view = kairo.control_walker(mut a, mut desired, dt, steps, false)
+                // Only fire kitchen/desk F triggers when furniture interact did not claim the press.
+                if kairo.Native.key(57) != 0 && prev_posture == .Standing && a.posture == .Standing {
+                    if a.feet.x < -1.2 && a.feet.z < -1.5 {
+                        let _ = start_cook(mut state)
+                    } else if a.feet.x > 1.0 && a.feet.x < 3.5 && a.feet.z > 1.45 {
+                        let _ = start_study(mut state)
+                    }
+                }
+                sync_posture_activity(mut state, a.posture)
                 cam = follow_view
             } else {
+                kairo.walk(mut a, kairo.vec(0.0, 0.0, 0.0), steps, false)
                 kairo.move_camera(mut overview, initial_overview, dt)
                 cam = overview
             }
+            kairo.resident(mut a, rig_ball)
         } else {
             kairo.move_camera(mut overview, initial_overview, dt)
             cam = overview
+        }
+        if clicked && hit_ui {
+            canvas.verts.clear()
+            let _ = draw_empire_hud(mut state, mut ctrl, save_path, proximity_prompt(state, a), win_w, win_h, mx, my, false, mut canvas)
         }
         kairo.cutaway(mut items, kairo.backward(cam))
 

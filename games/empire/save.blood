@@ -14,8 +14,16 @@ pub fn validate_empire(s: EmpireState) -> bool {
     if s.weekly_rent < 0 || s.home_value <= 0 || s.business.level < 0 || s.business.level > 3 || s.business.daily_income < 0 {
         return false
     }
+    if s.total_earned < 0 || (s.business.level == 0 && s.business.daily_income != 0) {
+        return false
+    }
     if s.resident.skills.coding < 0 || s.resident.skills.cooking < 0 || s.resident.skills.business < 0 || s.resident.activity_minutes < 0 {
         return false
+    }
+    for hh in s.city {
+        if hh.id.is_empty() || hh.name.is_empty() || hh.properties < 0 || hh.daily_net < 0 {
+            return false
+        }
     }
     let n = s.resident.needs
     if !valid_need(n.energy) || !valid_need(n.hunger) || !valid_need(n.comfort) || !valid_need(n.mood) {
