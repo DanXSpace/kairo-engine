@@ -141,6 +141,8 @@ pub fn add_resident(mut w: World, a: Walker, mesh: Mesh, appearance: ResidentApp
     let palette: Vec<f64> = []
     bone(mut palette,root,root,0.0)
     let lift = -1.0
+    let clearance = -1.0
+    let rotation = mul_quat(turn,axis_angle(vec(1.0,0.0,0.0),sleep*1.505796))
     for i in 0..2 {
         let side = i.to_f64()*2.0-1.0
         let swing = side*a.phase.sin()*stride
@@ -155,6 +157,12 @@ pub fn add_resident(mut w: World, a: Walker, mesh: Mesh, appearance: ResidentApp
         let sole = add(ankle,vec(0.0,-0.085,-0.05))
         let foot = add(pelvis,rotate(turn,sub(sole,root)))
         lift = std.num.max(lift,floor_at(a,foot.x,foot.z)-foot.y)
+        // Tilting back pivots on the heel, then on the raised edge behind it.
+        // Offsets follow the packaged mesh, measured from the sole center.
+        let tilted = add(pelvis,rotate(rotation,sub(sole,root)))
+        let heel = tilted.y + rotate(rotation,vec(0.0,0.0,0.07)).y
+        let edge = tilted.y + rotate(rotation,vec(0.0,0.012,0.12)).y
+        clearance = std.num.max(clearance,floor_at(a,tilted.x,tilted.z)-std.num.min(heel,edge))
         let shoulder = vec(side*0.184,1.380,-0.017)
         let elbow = vec(side*0.238,1.14,0.005)
         let arm = -0.38*swing+0.16*sit
@@ -169,11 +177,7 @@ pub fn add_resident(mut w: World, a: Walker, mesh: Mesh, appearance: ResidentApp
     column(mut palette,homogeneous(scale(rgb(appearance.pants),2.0),1.0))
     column(mut palette,homogeneous(rgb(appearance.skin),1.0))
     column(mut palette,homogeneous(scale(rgb(appearance.hair),3.0),1.0))
-    // These soles are measured upright, so they only bound clearance until the
-    // body tilts into bed.
-    let clearance = if sleep > 0.0 { -1.0 } else { lift }
     pelvis.y += grounding_shift(lift, clearance, s)
-    let rotation = mul_quat(turn,axis_angle(vec(1.0,0.0,0.0),sleep*1.505796))
     let pose = Transform { position: sub(pelvis,rotate(rotation,root)), size: vec(1.0,1.0,1.0), rotation }
     // Enclose both rigs over the full stride and seated reach, then rotate
     // that envelope with the body (including the tilt onto the mattress).

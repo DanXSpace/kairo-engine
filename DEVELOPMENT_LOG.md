@@ -135,3 +135,10 @@
 * The detailed rig's bed motion is unchanged. Measuring it showed its shoes dipping 2.1 cm into the floor while tilting, now listed in KNOWN_ISSUES.md.
 * Official Blood 0.0.25 (store #e480e909) passed all 77 tests in native debug, native release and the VM with zero lint findings. Debug and release smoke, X11 readback for demos 0–3, the editor and Empire, and the SDL3 Vulkan probe passed on Radeon RX 9070 XT with Mesa 26.3.1-arch1.3. Benchmarks were not rerun.
 * The local Blood store still held two uncommitted review probes, so the previous entry's 78 tests were 76 from the repository plus those two. A fresh clone runs the correct number.
+
+## 2026-12-28 · Detailed residents keep their shoes above the floor on the way into bed
+
+* Reproduced the shoe dip with the packaged resident mesh and its real joint weights. The heel reached 2.9 cm below the floor while the body tilted back. The rig now measures clearance at the heel and at the raised edge behind it in the tilted pose, for every posture. The shoes stay above the floor from the third tick on.
+* Up to 5 mm of overlap remains at the ball of the foot in the first two ticks. It comes from the walking pose, which shows 6.4 mm at a full stride before any tilt.
+* The new test covers 12 gait phases, each uninterrupted and cancelled after 1, 10 and 19 ticks. It fails on the previous rig. The finished sleeping view matches its saved capture exactly.
+* Official Blood 0.0.25 (store #e480e909) passed all 78 tests in native debug, native release and the VM with zero lint findings. Debug and release smoke and X11 readback passed on Radeon RX 9070 XT with Mesa 26.3.1-arch1.3. Benchmarks were not rerun.
