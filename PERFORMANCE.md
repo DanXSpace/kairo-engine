@@ -1,8 +1,21 @@
-# Performance baseline · 2026-12-27
+# Performance baseline · 2026-12-28
 
 Run `. tools/env.sh` then `make bench` at the repository root. Each row records a single 600-iteration run with no warmup exclusion. Timing begins after scene construction, context creation, shader compilation and uploads. Each iteration advances a synthetic 1/60 s tick. Offscreen timing includes `glFinish` before swap and excludes screenshot capture, X11 transfer and physical presentation. These figures do not measure display refresh or GPU-only time. Re-run on target hardware before making capacity claims.
 
-## HDR PBR + Post-Processing + Smooth Geometry (current engine)
+## Static glTF room and screen-space lighting
+
+Measured on AMD Radeon RX 9070 XT, Mesa 26.3.1-arch1.3, OpenGL ES 3.2, Arch Linux x86-64. Official Blood 0.0.25 `--release` and Clang 23.1.5. The apartment row uses the overhead view with the packaged room, HDR probe, screen-space reflections and contact shadows, PCSS, AgX and FXAA. Draws and triangles cover the visible geometry pass. Cold loading and image decode are outside the measurement.
+
+| Workload | Resolution | Draws | Triangles | Mean wall ms/iteration |
+|---|---|---:|---:|---:|
+| 10,000 entities integrating velocity | Headless | 0 | 0 | 0.014 |
+| Triangle | 960×540 | 1 | 1 | 0.100 |
+| First 3D scene | 960×540 | 2 | 110 | 0.332 |
+| Sandbox | 1920×1080 | 4 | 7,118 | 0.852 |
+| Apartment | 1920×1080 | 22 | 425,759 | 1.227 |
+| Grid (1,100 objects) | 1920×1080 | 1 | 13,200 | 0.788 |
+
+## Prior baseline · HDR PBR + Post-Processing + Smooth Geometry
 
 Measured on AMD Radeon RX 9070 XT, Mesa 26.3.1-arch1.3, OpenGL ES 3.2, Arch Linux x86-64. Official Blood 0.0.25 `--release` and Clang 23.1.5. Includes instanced draw batching (`glDrawElementsInstanced`), 6-plane frustum culling, nearest-8 light selection, 2048×2048 16-tap rotated Poisson-disk PCF directional shadows, linear Cook-Torrance GGX PBR + hemisphere/specular IBL + procedural/2D PBR texture sampling, beveled furniture + lathe vase geometry, and the `RGBA16F` HDR post-processing pipeline (symmetric-pair depth SSAO + half-res emissive Bloom + ACES filmic tone mapping + FXAA).
 

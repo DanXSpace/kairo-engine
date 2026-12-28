@@ -1,12 +1,14 @@
 # Kairo Engine
 
-Kairo is an experimental 3D game engine written in [Blood](https://github.com/anomalyco/blood) with a small C bridge for Linux graphics and input (EGL/GLES3 default plus a drop-in SDL3 GPU Vulkan backend). It features a linear Cook-Torrance GGX PBR renderer with `RGBA16F` HDR post-processing (SSAO, Bloom, ACES filmic tone mapping, FXAA), 2048×2048 16-tap Poisson PCF soft shadows, procedural smooth geometry (`beveled_box`, `capsule`, `lathe`), 2D PBR texture maps, pure Blood glTF 2.0 (`.glb`/`.gltf`) and OBJ asset loaders, instanced rendering, frustum culling, parent-child hierarchies, OBB capsule collision, pure Blood A* navigation, a standalone editor with undo/redo, and a playable Empire prototype.
+Kairo is an experimental 3D game engine written in [Blood](https://github.com/anomalyco/blood). The default Linux GLES3 renderer supports multi-material static glTF scenes, embedded PNG/JPEG maps, HDR image-based lighting, soft shadows, screen-space reflections and contact shadows, AgX tone mapping and FXAA. A separate SDL3 GPU Vulkan probe exercises the basic forward renderer.
+
+The apartment demo, standalone editor and playable Empire studio share [CC0 furniture and materials](assets/README.md). The world, geometry, camera, collision, navigation, layout and game simulation run in Blood.
 
 [Build and run](#build-and-run) · [Contributing](CONTRIBUTING.md) · [Roadmap](ROADMAP.md) · [Known limitations](KNOWN_ISSUES.md) · [License status](#license-status)
 
-![Kairo apartment rendered on the Radeon RX 9070 XT](docs/captures/apartment.png)
+![Kairo lounge rendered on the Radeon RX 9070 XT](docs/captures/room.png)
 
-[Reverse view](docs/captures/reverse.png) · [Moved table](docs/captures/moved.png) · [Standalone editor](docs/captures/editor.png) · [Editor play mode](docs/captures/editor_play.png) · [Empire studio](docs/captures/empire.png) · [Empire cafe](docs/captures/empire_cafe.png) · [Empire tech hub](docs/captures/empire_labs.png) · [Empire plaza](docs/captures/empire_plaza.png) · [Empire away at work](docs/captures/empire_away.png) · [SDL3 GPU scene](docs/captures/sdl3_scene.png) · [Triangle](docs/captures/triangle.png) · [Cubes](docs/captures/cube.png) · [Sandbox](docs/captures/sandbox.png) · [Normals](docs/captures/normals.png) · [Benchmark](docs/captures/grid.png)
+[Apartment overview](docs/captures/apartment.png) · [Reverse view](docs/captures/reverse.png) · [Moved table](docs/captures/moved.png) · [Standalone editor](docs/captures/editor.png) · [Editor play mode](docs/captures/editor_play.png) · [Empire studio](docs/captures/empire.png) · [Empire cafe](docs/captures/empire_cafe.png) · [Empire tech hub](docs/captures/empire_labs.png) · [Empire plaza](docs/captures/empire_plaza.png) · [Empire away at work](docs/captures/empire_away.png) · [SDL3 GPU scene](docs/captures/sdl3_scene.png) · [Triangle](docs/captures/triangle.png) · [Cubes](docs/captures/cube.png) · [Sandbox](docs/captures/sandbox.png) · [Normals](docs/captures/normals.png) · [Benchmark](docs/captures/grid.png)
 
 ## Build and run
 
@@ -15,7 +17,7 @@ The tested platform is **Linux x86-64-v3** with Blood 0.0.25, Clang 16+, EGL, Op
 On Ubuntu, install the build and test dependencies.
 
 ```sh
-sudo apt install git curl make clang libx11-dev libegl-dev libgl-dev libgles-dev \
+sudo apt install git curl make clang libx11-dev libegl-dev libgl-dev libgles-dev libpng-dev libturbojpeg0-dev \
     python3 python3-pil xvfb xauth xdotool
 git clone https://github.com/DanXSpace/kairo-engine.git
 cd kairo-engine
@@ -32,6 +34,16 @@ KAIRO_DEMO=3 KAIRO_WIDTH=1600 KAIRO_HEIGHT=1000 build/release/kairo
 ```
 
 The last command opens an X11 window. Right-drag to rotate, scroll to zoom and click the coffee table to select it. Point at an empty area of floor and press **B** to move the table and everything on it.
+
+### Inspect the lounge
+
+Run from the repository root. The shipped GLBs, 2K parquet maps, window panorama and prefiltered lighting data load from `assets/` without a network connection. This camera starts inside the room.
+
+```sh
+KAIRO_DEMO=3 KAIRO_ROOM_VIEW=1 KAIRO_WIDTH=1600 KAIRO_HEIGHT=1000 build/release/kairo
+```
+
+Set `KAIRO_SIMPLE=1` to use the procedural furniture and lighting fallback. The standard overview and interior view share the same interactive world.
 
 ### Walk through the apartment
 
@@ -51,6 +63,8 @@ build/release/kairo-editor
 ```
 
 Select furniture groups from the left **Hierarchy** or directly in the 3D viewport, edit position/yaw/scale in the **Inspector**, drag interactive 3D **Move (`1`) / Rotate (`2`) / Scale (`3`)** gizmos, undo/redo edits via **`[UNDO]` / `[REDO]`**, place or quick-spawn props from the bottom **Asset Browser** (or import a glTF 2.0 `.glb`/`.gltf` via `KAIRO_GLTF` or an ASCII Wavefront OBJ via `KAIRO_OBJ`), save/reload full lot layout JSON including spawned props (`K` / `L` or toolbar), and press **P** or **`> PLAY`** to walk through your live edits in full-viewport Play Mode (press **P** / **`STOP`** to restore the pre-play editor state).
+
+To try an embedded multi-material model, run `KAIRO_GLTF=assets/plant.glb build/release/kairo-editor`, then select **CUSTOM GLTF** in the asset browser. Use self-contained static triangle scenes with UV0. See [import limits](KNOWN_ISSUES.md#engine).
 
 ![Kairo standalone editor](docs/captures/editor.png)
 
@@ -135,4 +149,4 @@ Bug reports, reproductions and feedback on running Kairo on other Linux systems 
 
 ## License status
 
-Kairo is public for review. An open-source license has not been selected yet.
+The [packaged art](assets/README.md) is CC0. Kairo is public for review. An open-source license has not been selected yet.

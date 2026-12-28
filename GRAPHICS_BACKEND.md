@@ -1,13 +1,19 @@
 # ADR 001 · Linux graphics proof and SDL3 GPU backend
 
-Decision updated 2026-12-27. Keep EGL and OpenGL ES 3 as the default Linux X11 backend in `package.blood` (preserving zero-DRI3 `xvfb-run` + `xdotool` headless window testing), and maintain a drop-in [SDL3 GPU API](https://wiki.libsdl.org/SDL3/CategoryGPU) backend (`native/sdl3_backend.c`) implementing the full 24-symbol `kairo_*` ABI as the cross-platform Vulkan/Metal/D3D12 path.
+Decision updated 2026-12-28. Keep EGL and OpenGL ES 3 as the default Linux X11 backend in `package.blood` (preserving zero-DRI3 `xvfb-run` + `xdotool` headless window testing), and maintain a drop-in [SDL3 GPU API](https://wiki.libsdl.org/SDL3/CategoryGPU) backend (`native/sdl3_backend.c`) implementing the `kairo_*` ABI as the cross-platform Vulkan/Metal/D3D12 path.
 
 | Path | Assessment |
 |---|---|
-| SDL3 GPU (`native/sdl3_backend.c`) | Full drop-in C11 implementation of all 24 `kairo_*` symbols (`kairo_open`, `kairo_upload`, `kairo_reupload`, `kairo_texture`, `kairo_shadow_begin`/`end`, `kairo_draw`, `kairo_draw_instanced`, `kairo_ui`, `kairo_viewport`, `kairo_clear_depth`, `kairo_capture`, `kairo_poll`, `kairo_key`, `kairo_axis`, etc.) backed by GLSL 450 SPIR-V shaders (`shaders/sdl3/{forward,shadow,ui}.{vert,frag}`). Verified on Linux with SDL3 3.4.22 on AMD Radeon RX 9070 XT (RADV Vulkan, Mesa 26.3.1), including `SDL_VIDEODRIVER=offscreen` and `KAIRO_GPU_DEBUG=1` with zero validation errors (`make probe-sdl3-backend`, matching `tools/check_frame.py triangle` plus lit instanced shadow-mapped 3D scene and UI bar in `docs/captures/sdl3_scene.png`). Isolated triangle probe also retained in `probes/sdl3_gpu.c` (`make probe-sdl3`). Metal/MSL on Apple Silicon and D3D12 on Windows remain untested. |
+| SDL3 GPU (`native/sdl3_backend.c`) | C11 implementation of the basic forward path with `kairo_*` symbols (`kairo_open`, `kairo_upload`, `kairo_reupload`, `kairo_texture`, `kairo_shadow_begin`/`end`, `kairo_draw`, `kairo_draw_instanced`, `kairo_ui`, `kairo_viewport`, `kairo_clear_depth`, `kairo_capture`, `kairo_poll`, `kairo_key`, `kairo_axis`, etc.) backed by GLSL 450 SPIR-V shaders (`shaders/sdl3/{forward,shadow,ui}.{vert,frag}`). Verified on Linux with SDL3 3.4.22 on AMD Radeon RX 9070 XT (RADV Vulkan, Mesa 26.3.1), including `SDL_VIDEODRIVER=offscreen` and `KAIRO_GPU_DEBUG=1` with zero validation errors (`make probe-sdl3-backend`, matching `tools/check_frame.py triangle` plus lit instanced shadow-mapped 3D scene and UI bar in `docs/captures/sdl3_scene.png`). Isolated triangle probe also retained in `probes/sdl3_gpu.c` (`make probe-sdl3`). Metal/MSL on Apple Silicon and D3D12 on Windows remain untested. |
 | Metal plus Vulkan | Direct native backends require maintaining two separate graphics APIs and synchronization paths. Deferred in favor of SDL3 GPU. |
 | [Blood gpu](https://github.com/anomalyco/blood/tree/v0.0.25/pkg/gpu) | Useful resource and host contracts. Its simulation layer does not rasterize. `pkg/shader` handles WGSL data. A real driver is still needed. |
-| EGL GLES (`native/platform.c` + `native/gles.c`) | Default Linux path in `package.blood`. Runtime GLSL ES 3.00 compilation, instanced VBOs, 2048×2048 shadow FBO with 3×3 PCF, 2D UI stream, and direct `xvfb-run` / `xdotool` compatibility without DRI3. Linux only. |
+| EGL GLES (`native/platform.c` + `native/gles.c`) | Default Linux path in `package.blood`. Runtime GLSL ES 3.00 compilation, instanced VBOs, 2048×2048 shadow FBO with PCSS, 2D UI stream, and direct `xvfb-run` / `xdotool` compatibility without DRI3. Linux only. |
+
+## Scene materials
+
+The default Linux path links libpng and libturbojpeg for compressed image upload. Blood selects the assets and submits primitive ranges. The device bridge only handles codec calls, GPU resources and graphics commands. GLES3 uses the guaranteed 16 fragment texture units. The HDR post pass has a second color attachment for normals and gloss.
+
+`kairo_scene_maps` reports capability before scene construction. SDL3 reports zero and keeps the procedural room. Its probe verifies the basic instanced scene, shadow, UI, triangle and re-upload path. HDR image-based lighting and screen-space post effects have only been implemented and tested on GLES.
 
 ## Verification
 
