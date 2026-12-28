@@ -2,9 +2,24 @@
 
 Run `. tools/env.sh` then `make bench` at the repository root. Each row records a single 600-iteration run with no warmup exclusion. Timing begins after scene construction, context creation, shader compilation and uploads. Each iteration advances a synthetic 1/60 s tick. Offscreen timing includes `glFinish` before swap and excludes screenshot capture, X11 transfer and physical presentation. These figures do not measure display refresh or GPU-only time. Re-run on target hardware before making capacity claims.
 
-## Instanced + dynamic shadow pass (current engine)
+## HDR PBR + Post-Processing + Smooth Geometry (current engine)
 
-Measured on AMD Radeon RX 9070 XT, Mesa 26.3.1-arch1.3, OpenGL ES 3.2, Arch Linux x86-64. Official Blood 0.0.25 `--release` and Clang 23.1.5. Includes instanced draw batching (`glDrawElementsInstanced`), 6-plane frustum culling, nearest-8 light selection, and a 2048×2048 3×3 PCF directional shadow pass on 3D scenes.
+Measured on AMD Radeon RX 9070 XT, Mesa 26.3.1-arch1.3, OpenGL ES 3.2, Arch Linux x86-64. Official Blood 0.0.25 `--release` and Clang 23.1.5. Includes instanced draw batching (`glDrawElementsInstanced`), 6-plane frustum culling, nearest-8 light selection, 2048×2048 16-tap rotated Poisson-disk PCF directional shadows, linear Cook-Torrance GGX PBR + hemisphere/specular IBL + procedural/2D PBR texture sampling, beveled furniture + lathe vase geometry, and the `RGBA16F` HDR post-processing pipeline (symmetric-pair depth SSAO + half-res emissive Bloom + ACES filmic tone mapping + FXAA).
+
+| Workload | Resolution | Draws | Triangles | Mean wall ms/iteration |
+|---|---|---:|---:|---:|
+| 10,000 entities integrating velocity | Headless | 0 | 0 | 0.015 |
+| Triangle (2D bypass) | 960×540 | 1 | 1 | 0.124 |
+| First 3D scene | 960×540 | 2 | 110 | 0.484 |
+| Sandbox | 1920×1080 | 4 | 7,118 | 1.204 |
+| Apartment | 1920×1080 | 5 | 34,188 | 1.037 |
+| Grid (1,100 objects) | 1920×1080 | 1 | 13,200 | 1.223 |
+
+With full 1080p HDR PBR + SSAO + Bloom + ACES + FXAA and beveled furniture + 2D PBR marble + lathe geometry (34,188 triangles across 317 entities in 5 instanced draws), the apartment renders at **964 FPS (1.037 ms/iteration)**. The headless workload averaged 0.0151 ms per update for 10,000 position integrations (66,193 FPS).
+
+## Prior baseline · instanced + 3×3 PCF shadows (pre-PBR/post)
+
+Measured on AMD Radeon RX 9070 XT, Mesa 26.3.1-arch1.3, OpenGL ES 3.2, Arch Linux x86-64. Official Blood 0.0.25 `--release` and Clang 23.1.5. Includes instanced draw batching (`glDrawElementsInstanced`), 6-plane frustum culling, nearest-8 light selection, and a 2048×2048 3×3 PCF directional shadow pass on 3D scenes, prior to HDR PBR and full-screen post-processing.
 
 | Workload | Resolution | Draws | Triangles | Mean wall ms/iteration |
 |---|---|---:|---:|---:|

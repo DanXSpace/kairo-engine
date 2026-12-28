@@ -1,6 +1,6 @@
 # Kairo Engine
 
-Kairo is an experimental 3D game engine written in [Blood](https://github.com/anomalyco/blood) with a small C bridge for Linux graphics and input (EGL/GLES3 default plus a drop-in SDL3 GPU Vulkan backend). It features instanced rendering, frustum culling, 2048×2048 PCF dynamic directional shadows, parent-child transform hierarchies, OBB capsule collision, pure Blood A* navigation, an OBJ asset loader, a standalone editor with undo/redo, and a playable Empire prototype.
+Kairo is an experimental 3D game engine written in [Blood](https://github.com/anomalyco/blood) with a small C bridge for Linux graphics and input (EGL/GLES3 default plus a drop-in SDL3 GPU Vulkan backend). It features a linear Cook-Torrance GGX PBR renderer with `RGBA16F` HDR post-processing (SSAO, Bloom, ACES filmic tone mapping, FXAA), 2048×2048 16-tap Poisson PCF soft shadows, procedural smooth geometry (`beveled_box`, `capsule`, `lathe`), 2D PBR texture maps, pure Blood glTF 2.0 (`.glb`/`.gltf`) and OBJ asset loaders, instanced rendering, frustum culling, parent-child hierarchies, OBB capsule collision, pure Blood A* navigation, a standalone editor with undo/redo, and a playable Empire prototype.
 
 [Build and run](#build-and-run) · [Contributing](CONTRIBUTING.md) · [Roadmap](ROADMAP.md) · [Known limitations](KNOWN_ISSUES.md) · [License status](#license-status)
 
@@ -50,7 +50,7 @@ make MODE=release editor
 build/release/kairo-editor
 ```
 
-Select furniture groups from the left **Hierarchy** or directly in the 3D viewport, edit position/yaw/scale in the **Inspector**, drag interactive 3D **Move (`1`) / Rotate (`2`) / Scale (`3`)** gizmos, undo/redo edits via **`[UNDO]` / `[REDO]`**, place or quick-spawn props from the bottom **Asset Browser** (or import an ASCII Wavefront OBJ via `KAIRO_OBJ`), save/reload full lot layout JSON including spawned props (`K` / `L` or toolbar), and press **P** or **`> PLAY`** to walk through your live edits in full-viewport Play Mode (press **P** / **`STOP`** to restore the pre-play editor state).
+Select furniture groups from the left **Hierarchy** or directly in the 3D viewport, edit position/yaw/scale in the **Inspector**, drag interactive 3D **Move (`1`) / Rotate (`2`) / Scale (`3`)** gizmos, undo/redo edits via **`[UNDO]` / `[REDO]`**, place or quick-spawn props from the bottom **Asset Browser** (or import a glTF 2.0 `.glb`/`.gltf` via `KAIRO_GLTF` or an ASCII Wavefront OBJ via `KAIRO_OBJ`), save/reload full lot layout JSON including spawned props (`K` / `L` or toolbar), and press **P** or **`> PLAY`** to walk through your live edits in full-viewport Play Mode (press **P** / **`STOP`** to restore the pre-play editor state).
 
 ![Kairo standalone editor](docs/captures/editor.png)
 
