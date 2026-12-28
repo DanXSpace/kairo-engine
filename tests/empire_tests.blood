@@ -264,6 +264,12 @@ test "milestone 8 guards: cooldowns, debt owner espresso, work travel, night sch
     assert decode_empire(raw.replace("\"shirt_color\": 14248786", "\"shirt_color\": 99999999")) is .None
 }
 
+// The first column of the tint matrix holds the shirt's linear RGB.
+priv fn shirt_rgb(skin: kairo.Skin) -> kairo.Vec3 {
+    let offset = 12*16
+    return kairo.vec(skin.palette[offset],skin.palette[offset+1],skin.palette[offset+2])
+}
+
 test "streamed appearance follows the persistent NPC when the crowd is reordered" {
     let g = kairo.geometry()
     let kit = kairo.apartment_kit(mut g)
@@ -279,7 +285,9 @@ test "streamed appearance follows the persistent NPC when the crowd is reordered
     let bodies = kairo.world()
     dress_crowd(crowd,mut bodies,kit.ball,kit)
     assert kairo.posed_skins(bodies)[1].mesh.first == kit.person.first
-    let shirt = kairo.posed_skins(bodies)[1].palette[192]
+    let kenji = shirt_rgb(kairo.posed_skins(bodies)[1])
+    let mei = shirt_rgb(kairo.posed_skins(bodies)[2])
+    assert kairo.distance(kenji,mei) > 0.001
 
     // Streaming Kenji out moves Mei into his slot. He returns at the end.
     state.npcs[1].present_in_district = false
@@ -291,5 +299,6 @@ test "streamed appearance follows the persistent NPC when the crowd is reordered
     let skins = kairo.posed_skins(bodies)
     assert skins.len() == 3
     assert skins[1].mesh.first == kit.neighbor.first && skins[2].mesh.first == kit.person.first
-    assert skins[1].palette[192] != shirt && skins[2].palette[192] == shirt
+    assert kairo.distance(shirt_rgb(skins[1]),mei) < 0.000001
+    assert kairo.distance(shirt_rgb(skins[2]),kenji) < 0.000001
 }
