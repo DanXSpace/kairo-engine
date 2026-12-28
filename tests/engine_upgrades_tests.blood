@@ -1,0 +1,159 @@
+namespace kairo
+
+test "frustum culling rejects offscreen bounds and select_lights chooses 8 nearest" {
+    let c = camera()
+    let vp = camera_matrix(c, 16.0 / 9.0)
+    let f = frustum_from_vp(vp)
+    assert in_frustum(f, Bounds { low: vec(-0.5, 0.0, -0.5), high: vec(0.5, 1.0, 0.5) })
+    assert !in_frustum(f, Bounds { low: vec(80.0, 0.0, 80.0), high: vec(81.0, 1.0, 81.0) })
+    assert !in_frustum(f, Bounds { low: vec(-100.0, 0.0, 50.0), high: vec(-99.0, 1.0, 51.0) })
+
+    let w = world()
+    for i in 0..12 {
+        let id = spawn(mut w, transform(vec(i.to_f64() * 2.0, 1.0, 0.0), vec(0.4, 0.4, 0.4), 0.0), vec(0.0, 0.0, 0.0))
+        let mat = Material { color: vec(1.0, 0.9, 0.7), mode: 14, power: 0.5 }
+        assert attach(mut w, id, MeshRenderer { mesh: Mesh { first: 3, count: 36 }, material: mat, spin: 0.0 })
+    }
+    let packed: Vec<f64> = []
+    select_lights(w, vec(22.0, 1.0, 0.0), mut packed)
+    assert packed.len() == 32
+    // Nearest light to x=22 is slot 11 at x=22.0; furthest light at x=0 must be excluded.
+    assert (packed[0] - 22.0).abs() < 0.001
+    let saw_zero = false
+    for k in 0..8 {
+        if packed[k * 4].abs() < 0.001 {
+            saw_zero = true
+        }
+    }
+    assert !saw_zero
+}
+
+test "spatial grid deduplicates multi-cell boxes and OBB capsule clears rotated corners" {
+    let sg = spatial_grid(-10.0, 10.0, -10.0, 10.0, 1.0)
+    spatial_insert(mut sg, Bounds { low: vec(-0.5, 0.0, -0.5), high: vec(1.5, 1.0, 1.5) }, 0)
+    spatial_insert(mut sg, Bounds { low: vec(6.0, 0.0, 6.0), high: vec(7.0, 1.0, 7.0) }, 1)
+    let hits: Vec<u64> = []
+    spatial_query(mut sg, Bounds { low: vec(-0.2, 0.0, -0.2), high: vec(1.2, 1.0, 1.2) }, mut hits)
+    assert hits.len() == 1 && hits[0] == 0
+
+    // A narrow beam rotated 45 deg around Y has an inflated world AABB corner at (1.0, 0, -1.0)
+    // that is actually well clear of the rotated OBB surface.
+    let w = world()
+    let id = spawn(mut w, transform(vec(0.0, 1.0, 0.0), vec(3.0, 2.0, 0.2), 0.78539816339), vec(0.0, 0.0, 0.0))
+    assert attach(mut w, id, MeshRenderer { mesh: Mesh { first: 3, count: 36 }, material: Material { color: vec(1.0, 1.0, 1.0), mode: 8 }, spin: 0.0 })
+    let a = walker()
+    a.feet = vec(1.5, 0.0, 1.5)
+    assert enter_walk(mut a, w)
+    // Inside world AABB [-1.13, 1.13] x [-1.13, 1.13] yet far from the diagonal beam centerline.
+    assert clear_at(a, vec(0.75, 0.0, 0.75))
+    // On the beam centerline must still block.
+    assert !clear_at(a, vec(0.0, 0.0, 0.0))
+}
+
+test "2D navgrid and A* steer a walker across apartment rooms around furniture" {
+    let w = world()
+    let g = geometry()
+    let _ = apartment(mut w, mut g)
+    let nav = build_nav_grid(w, 0.25)
+    let start = vec(0.0, 0.0, 0.0)
+    let kitchen_goal = vec(-3.1, 0.0, -2.0)
+    let path = find_path(nav, start, kitchen_goal)
+    assert path.len() >= 2
+
+    let a = walker()
+    assert enter_walk(mut a, w)
+    let wp: u64 = 0
+    let reached = steer_path(mut a, path, mut wp, 420, false)
+    assert reached && distance(vec(a.feet.x, 0.0, a.feet.z), kitchen_goal) < 0.45
+}
+
+test "walker steps smoothly up and down multi-height floor surfaces" {
+    let w = world()
+    panel(mut w, 0.0, -0.05, 0.0, 10.0, 0.1, 10.0, 0xd09b66, 7)
+    // Two elevated stair landings at y=0.20 and y=0.40.
+    panel(mut w, 1.5, 0.10, 0.0, 1.0, 0.20, 2.0, 0xb6b7a7, 13)
+    panel(mut w, 2.5, 0.20, 0.0, 1.0, 0.40, 2.0, 0xb6b7a7, 13)
+    let a = walker()
+    a.feet = vec(0.0, 0.0, 0.0)
+    assert enter_walk(mut a, w)
+    walk(mut a, vec(1.0, 0.0, 0.0), 55, false)
+    assert (a.feet.y - 0.20).abs() < 0.001
+    walk(mut a, vec(1.0, 0.0, 0.0), 40, false)
+    assert (a.feet.y - 0.40).abs() < 0.001
+    walk(mut a, vec(-1.0, 0.0, 0.0), 100, false)
+    assert a.feet.y.abs() < 0.001
+}
+
+test "parent-child hierarchy composes transforms and rejects cycles" {
+    let w = world()
+    let parent_id = spawn(mut w, transform(vec(2.0, 0.0, 1.0), vec(1.0, 1.0, 1.0), 1.5707963267948966), vec(0.0, 0.0, 0.0))
+    let child_id = spawn(mut w, transform(vec(1.0, 0.5, 0.0), vec(0.5, 0.5, 0.5), 0.0), vec(0.0, 0.0, 0.0))
+    assert set_parent(mut w, child_id, parent_id)
+    assert !set_parent(mut w, parent_id, child_id)
+    assert !set_parent(mut w, parent_id, parent_id)
+    let wp = world_pose(w, child_id.index, 0.0)
+    // Local +X rotated +90 deg around +Y maps to -Z: (2, 0.5, 0).
+    assert (wp.position.x - 2.0).abs() < 0.001
+    assert (wp.position.y - 0.5).abs() < 0.001
+    assert wp.position.z.abs() < 0.001
+    assert set_parent(mut w, child_id, Entity { index: 0, generation: 0 })
+    assert (world_pose(w, child_id.index, 0.0).position.x - 1.0).abs() < 0.001
+}
+
+test "asset registry stores named meshes/materials and parses ASCII OBJ quads" {
+    let g = geometry()
+    let reg = asset_registry()
+    let obj = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 4\n"
+    let parsed = parse_obj_mesh(mut g, obj, .Box)
+    assert parsed is .Some(_)
+    let .Some(mesh) = parsed else { return }
+    assert mesh.count == 6
+    register_mesh(mut reg, "quad_panel", mesh)
+    assert find_mesh(reg, "quad_panel") is .Some(_)
+    assert find_mesh(reg, "missing") is .None
+    register_material(mut reg, "warm_oak", Material { color: vec(0.8, 0.6, 0.4), mode: 7 })
+    assert find_material(reg, "warm_oak") is .Some(_)
+}
+
+test "full layout serialization preserves spawned props and editor undo/redo restores state" {
+    let w = world()
+    let g = geometry()
+    let _ = apartment(mut w, mut g)
+    let kit = Kit { ball: sphere(mut g, 20, 12), drum: cylinder(mut g, 24) }
+    let hist = editor_history()
+
+    // Edit 1: move coffee table
+    push_undo(mut hist, export_layout(w))
+    assert translate_group(mut w, 3, vec(0.25, 0.0, 0.0))
+    // Edit 2: spawn lamp, scale and rotate it
+    push_undo(mut hist, export_layout(w))
+    let .Some(lamp_g) = spawn_asset_at(mut w, kit, "lamp", 0.0, 0.0, 1) else {
+        assert false
+        return
+    }
+    assert scale_group(mut w, lamp_g, 1.1)
+    assert rotate_group(mut w, lamp_g, 1.5707963267948966)
+
+    // Encode full layout and decode into a fresh apartment.
+    let encoded = encode_layout(w)
+    assert encoded.contains("\"lamp_1\"")
+    let fresh = world()
+    let g2 = geometry()
+    let _ = apartment(mut fresh, mut g2)
+    let kit2 = Kit { ball: sphere(mut g2, 20, 12), drum: cylinder(mut g2, 24) }
+    assert decode_full_layout(mut fresh, kit2, encoded)
+    assert fresh.groups.len() == 13 && fresh.groups[12].alive && fresh.groups[12].id == "lamp_1"
+    assert (fresh.groups[12].scale - 1.1).abs() < 0.001
+    assert (fresh.groups[12].yaw - 1.5707963267948966).abs() < 0.001
+
+    // Undo spawn -> lamp gone, coffee table still shifted; Undo again -> coffee table back; Redo -> coffee table shifted.
+    assert can_undo(hist)
+    assert undo_layout(mut hist, mut w, kit)
+    assert export_layout(w).spawned.is_empty()
+    assert (w.groups[2].anchor.x - (-3.20)).abs() < 0.001
+    assert undo_layout(mut hist, mut w, kit)
+    assert (w.groups[2].anchor.x - (-3.45)).abs() < 0.001
+    assert can_redo(hist)
+    assert redo_layout(mut hist, mut w, kit)
+    assert (w.groups[2].anchor.x - (-3.20)).abs() < 0.001
+}

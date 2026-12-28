@@ -4,16 +4,25 @@ namespace kairo
 pub struct GroupPlacement { pub id: str, pub x: f64, pub y: f64, pub z: f64, pub yaw: f64 = 0.0 }
 
 @derive(std.Json)
-pub struct SceneLayout { pub version: i32, pub groups: Vec<GroupPlacement> }
+pub struct SpawnedProp { pub id: str, pub kind: str, pub x: f64, pub y: f64, pub z: f64, pub yaw: f64 = 0.0, pub scale: f64 = 1.0 }
+
+@derive(std.Json)
+pub struct SceneLayout { pub version: i32, pub groups: Vec<GroupPlacement>, pub spawned: Vec<SpawnedProp> = [] }
 
 pub fn export_layout(w: World) -> SceneLayout {
     let groups: Vec<GroupPlacement> = []
+    let spawned: Vec<SpawnedProp> = []
     for g in w.groups {
-        if g.alive && g.kind.is_empty() {
+        if !g.alive {
+            continue
+        }
+        if g.kind.is_empty() {
             groups.push(GroupPlacement { id: g.id.clone(), x: g.anchor.x, y: g.anchor.y, z: g.anchor.z, yaw: g.yaw })
+        } else {
+            spawned.push(SpawnedProp { id: g.id.clone(), kind: g.kind.clone(), x: g.anchor.x, y: g.anchor.y, z: g.anchor.z, yaw: g.yaw, scale: g.scale })
         }
     }
-    return SceneLayout { version: 1, groups }
+    return SceneLayout { version: 1, groups, spawned }
 }
 
 pub fn encode_layout(w: World) -> str {
@@ -149,4 +158,71 @@ pub fn load_layout(mut w: World, path: str) -> bool needs { std.sys.Fs } {
         std.Malformed { .. } => return false
     }
     return decode_layout(mut w, text)
+}
+
+// Atomically reload built-in groups AND recreate editor-spawned props from a SceneLayout.
+pub fn apply_full_layout(mut w: World, kit: Kit, layout: SceneLayout) -> bool {
+    if layout.version != 1 {
+        return false
+    }
+    for sp in layout.spawned {
+        if sp.id.is_empty() || sp.kind.is_empty() || !finite(sp.x) || !finite(sp.y) || !finite(sp.z) || !finite(sp.yaw) || !finite(sp.scale) {
+            return false
+        }
+        if sp.scale < 0.45 || sp.scale > 2.25 {
+            return false
+        }
+    }
+    let backup = export_layout(w)
+    // Remove currently spawned props first so relocated built-in furniture can occupy freed space.
+    for idx in 0..w.groups.len() {
+        if w.groups[idx].alive && !w.groups[idx].kind.is_empty() {
+            let _ = remove_group(mut w, idx + 1)
+        }
+    }
+    let base_only = SceneLayout { version: layout.version, groups: layout.groups.clone(), spawned: [] }
+    if !apply_layout(mut w, base_only) {
+        let _ = restore_full_layout(mut w, kit, backup)
+        return false
+    }
+    for sp in layout.spawned {
+        if !spawn_exact_prop(mut w, kit, sp) {
+            let _ = restore_full_layout(mut w, kit, backup)
+            return false
+        }
+    }
+    return true
+}
+
+priv fn restore_full_layout(mut w: World, kit: Kit, layout: SceneLayout) -> bool {
+    for idx in 0..w.groups.len() {
+        if w.groups[idx].alive && !w.groups[idx].kind.is_empty() {
+            let _ = remove_group(mut w, idx + 1)
+        }
+    }
+    let base_only = SceneLayout { version: layout.version, groups: layout.groups.clone(), spawned: [] }
+    if !apply_layout(mut w, base_only) {
+        return false
+    }
+    for sp in layout.spawned {
+        if !spawn_exact_prop(mut w, kit, sp) {
+            return false
+        }
+    }
+    return true
+}
+
+pub fn decode_full_layout(mut w: World, kit: Kit, text: str) -> bool {
+    let parsed = try { std.json.decode<SceneLayout>(text)? } catch { std.json.Bad { .. } => return false }
+    return apply_full_layout(mut w, kit, parsed)
+}
+
+pub fn load_full_layout(mut w: World, kit: Kit, path: str) -> bool needs { std.sys.Fs } {
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => return false
+        std.Malformed { .. } => return false
+    }
+    return decode_full_layout(mut w, kit, text)
 }

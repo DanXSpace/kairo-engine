@@ -7,6 +7,8 @@ pub struct EditorState {
     pub hierarchy_scroll: u64 = 0,
     pub next_serial: u64 = 1,
     pub gizmo: GizmoState,
+    pub history: EditorHistory,
+    pub drag_snapshot: Option<SceneLayout> = .None,
     pub status: str = "READY",
     pub saved_cam: Camera,
     pub saved_poses: Vec<Transform>,
@@ -16,6 +18,7 @@ pub struct EditorState {
 pub fn editor_state(initial: Camera) -> EditorState {
     return EditorState {
         gizmo: gizmo_state(),
+        history: editor_history(),
         saved_cam: initial,
         saved_poses: [],
         saved_clock: timeline(),
@@ -160,11 +163,32 @@ priv fn draw_editor_ui(
         x += 78.0
         let r_load = Rect { x, y: 6.0, w: 88.0, h: 28.0 }
         if ui_button(mut canvas, r_load, "RELOAD", mx, my, false, teal) && clicked {
-            if load_layout(mut w, layout_path) {
+            let before = export_layout(w)
+            if load_full_layout(mut w, kit, layout_path) {
+                push_undo(mut ed.history, before)
+                ed.selected_group = 0
                 changed = true
                 ed.status = "RELOADED LAYOUT"
             } else {
                 ed.status = "NO SAVED LAYOUT"
+            }
+        }
+        x += 94.0
+        let r_undo = Rect { x, y: 6.0, w: 68.0, h: 28.0 }
+        if ui_button(mut canvas, r_undo, "UNDO", mx, my, can_undo(ed.history), amber) && clicked {
+            if undo_layout(mut ed.history, mut w, kit) {
+                ed.selected_group = 0
+                changed = true
+                ed.status = "UNDID EDIT"
+            }
+        }
+        x += 74.0
+        let r_redo = Rect { x, y: 6.0, w: 68.0, h: 28.0 }
+        if ui_button(mut canvas, r_redo, "REDO", mx, my, can_redo(ed.history), amber) && clicked {
+            if redo_layout(mut ed.history, mut w, kit) {
+                ed.selected_group = 0
+                changed = true
+                ed.status = "REDID EDIT"
             }
         }
     }
@@ -272,7 +296,9 @@ priv fn draw_editor_ui(
         let bx = p.x + p.w - 76.0
         ui_text(mut canvas, p.x + 10.0, iy + 6.0, 1.5, ink, "X: ${format_fixed(ganchor.x)}")
         if ui_button(mut canvas, Rect { x: bx, y: iy, w: 30.0, h: 24.0 }, "-", mx, my, false, teal) && clicked {
+            let before = export_layout(w)
             if translate_group(mut w, gnum, vec(-0.25, 0.0, 0.0)) {
+                push_undo(mut ed.history, before)
                 changed = true
                 ed.status = "MOVED X -0.25"
             } else {
@@ -280,7 +306,9 @@ priv fn draw_editor_ui(
             }
         }
         if ui_button(mut canvas, Rect { x: bx + 36.0, y: iy, w: 30.0, h: 24.0 }, "+", mx, my, false, teal) && clicked {
+            let before = export_layout(w)
             if translate_group(mut w, gnum, vec(0.25, 0.0, 0.0)) {
+                push_undo(mut ed.history, before)
                 changed = true
                 ed.status = "MOVED X +0.25"
             } else {
@@ -292,7 +320,9 @@ priv fn draw_editor_ui(
         // Position Z stepper
         ui_text(mut canvas, p.x + 10.0, iy + 6.0, 1.5, ink, "Z: ${format_fixed(ganchor.z)}")
         if ui_button(mut canvas, Rect { x: bx, y: iy, w: 30.0, h: 24.0 }, "-", mx, my, false, teal) && clicked {
+            let before = export_layout(w)
             if translate_group(mut w, gnum, vec(0.0, 0.0, -0.25)) {
+                push_undo(mut ed.history, before)
                 changed = true
                 ed.status = "MOVED Z -0.25"
             } else {
@@ -300,7 +330,9 @@ priv fn draw_editor_ui(
             }
         }
         if ui_button(mut canvas, Rect { x: bx + 36.0, y: iy, w: 30.0, h: 24.0 }, "+", mx, my, false, teal) && clicked {
+            let before = export_layout(w)
             if translate_group(mut w, gnum, vec(0.0, 0.0, 0.25)) {
+                push_undo(mut ed.history, before)
                 changed = true
                 ed.status = "MOVED Z +0.25"
             } else {
@@ -313,7 +345,9 @@ priv fn draw_editor_ui(
         ui_text(mut canvas, p.x + 10.0, iy + 6.0, 1.5, ink, "YAW: ${format_deg(gyaw)}")
         let rx = p.x + p.w - 92.0
         if ui_button(mut canvas, Rect { x: rx, y: iy, w: 38.0, h: 24.0 }, "-90", mx, my, false, teal) && clicked {
+            let before = export_layout(w)
             if rotate_group(mut w, gnum, -1.5707963267948966) {
+                push_undo(mut ed.history, before)
                 changed = true
                 ed.status = "ROTATED -90"
             } else {
@@ -321,7 +355,9 @@ priv fn draw_editor_ui(
             }
         }
         if ui_button(mut canvas, Rect { x: rx + 44.0, y: iy, w: 38.0, h: 24.0 }, "+90", mx, my, false, teal) && clicked {
+            let before = export_layout(w)
             if rotate_group(mut w, gnum, 1.5707963267948966) {
+                push_undo(mut ed.history, before)
                 changed = true
                 ed.status = "ROTATED +90"
             } else {
@@ -334,7 +370,9 @@ priv fn draw_editor_ui(
         if !gkind.is_empty() {
             ui_text(mut canvas, p.x + 10.0, iy + 6.0, 1.5, ink, "SCL: ${format_fixed(gscale)}")
             if ui_button(mut canvas, Rect { x: bx, y: iy, w: 30.0, h: 24.0 }, "-", mx, my, false, teal) && clicked {
+                let before = export_layout(w)
                 if scale_group(mut w, gnum, 1.0 / 1.1) {
+                    push_undo(mut ed.history, before)
                     changed = true
                     ed.status = "SCALED DOWN"
                 } else {
@@ -342,7 +380,9 @@ priv fn draw_editor_ui(
                 }
             }
             if ui_button(mut canvas, Rect { x: bx + 36.0, y: iy, w: 30.0, h: 24.0 }, "+", mx, my, false, teal) && clicked {
+                let before = export_layout(w)
                 if scale_group(mut w, gnum, 1.1) {
+                    push_undo(mut ed.history, before)
                     changed = true
                     ed.status = "SCALED UP"
                 } else {
@@ -362,7 +402,9 @@ priv fn draw_editor_ui(
         if !gkind.is_empty() {
             let del_r = Rect { x: p.x + 10.0, y: iy, w: p.w - 20.0, h: 26.0 }
             if ui_button(mut canvas, del_r, "DELETE ASSET", mx, my, false, crimson) && clicked {
+                let before = export_layout(w)
                 if remove_group(mut w, gnum) {
+                    push_undo(mut ed.history, before)
                     ed.selected_group = 0
                     changed = true
                     ed.status = "DELETED ASSET"
@@ -401,7 +443,9 @@ priv fn draw_editor_ui(
     let spawn_idx = if ed.armed_asset >= 0 { ed.armed_asset.to_u64() } else { 0 }
     if ui_button(mut canvas, spawn_btn, "+ SPAWN", mx, my, ed.armed_asset >= 0, teal) && clicked {
         let def = catalog[spawn_idx]
+        let before = export_layout(w)
         if spawn_asset_near(mut w, kit, def.kind, cam.focus, ed.next_serial) is .Some(gnum) {
+            push_undo(mut ed.history, before)
             ed.next_serial += 1
             ed.selected_group = gnum
             ed.armed_asset = -1
@@ -479,13 +523,30 @@ pub fn run_editor() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
     let initial = apartment(mut items, mut g)
     let kit = Kit { ball: sphere(mut g, 20, 12), drum: cylinder(mut g, 24) }
     let rig_ball = sphere(mut g, 16, 10)
+    // Register core meshes, materials and optional runtime OBJ asset in AssetRegistry.
+    let reg = asset_registry()
+    register_mesh(mut reg, "cube", Mesh { first: 3, count: 36, shape: .Box })
+    register_mesh(mut reg, "sphere", kit.ball)
+    register_mesh(mut reg, "cylinder", kit.drum)
+    register_material(mut reg, "oak", Material { color: rgb(0xc38e5d), mode: 9 })
+    register_material(mut reg, "ceramic", Material { color: rgb(0xe6dcc8), mode: 8 })
+    if std.sys.Env.var("KAIRO_OBJ") is .Some(obj_path) && !obj_path.is_empty() {
+        let loaded: Option<str> = try { .Some(std.sys.Fs.read_text(obj_path)?) } catch { std.sys.IoError { .. } => .None, std.Malformed { .. } => .None }
+        if loaded is .Some(obj_text) {
+            if parse_obj_mesh(mut g, obj_text, .Box) is .Some(custom_mesh) {
+                register_mesh(mut reg, "custom_obj", custom_mesh)
+            }
+        }
+    }
+    let _ = find_mesh(reg, "cube")
+    let _ = find_material(reg, "oak")
     let layout_path = match std.sys.Env.var("KAIRO_LAYOUT") {
         .Some(p) => if p.is_empty() { "build/apartment-layout.json" } else { p },
         .None => "build/apartment-layout.json",
     }
     if std.sys.Env.var("KAIRO_LAYOUT") is .Some(p) && !p.is_empty() {
         let exists = try { std.sys.Fs.exists(p)? } catch { std.sys.IoError { .. } => false }
-        if exists && !load_layout(mut items, p) {
+        if exists && !load_full_layout(mut items, kit, p) {
             return 2
         }
     }
@@ -563,14 +624,23 @@ pub fn run_editor() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
             if Native.key(58) != 0 {
                 ed.status = if save_layout(items, layout_path) { "SAVED LAYOUT" } else { "SAVE FAILED" }
             }
-            if Native.key(59) != 0 && load_layout(mut items, layout_path) {
-                rebake(items)
-                ed.status = "RELOADED LAYOUT"
+            if Native.key(59) != 0 {
+                let before = export_layout(items)
+                if load_full_layout(mut items, kit, layout_path) {
+                    push_undo(mut ed.history, before)
+                    ed.selected_group = 0
+                    rebake(items)
+                    ed.status = "RELOADED LAYOUT"
+                }
             }
-            if Native.key(52) != 0 && ed.selected_group != 0 && remove_group(mut items, ed.selected_group) {
-                ed.selected_group = 0
-                rebake(items)
-                ed.status = "DELETED ASSET"
+            if Native.key(52) != 0 && ed.selected_group != 0 {
+                let before = export_layout(items)
+                if remove_group(mut items, ed.selected_group) {
+                    push_undo(mut ed.history, before)
+                    ed.selected_group = 0
+                    rebake(items)
+                    ed.status = "DELETED ASSET"
+                }
             }
             if Native.key(51) != 0 {
                 normals = !normals
@@ -628,6 +698,7 @@ pub fn run_editor() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
             let in_vp = rect_hit(vp_rect, mx, my)
             if !held_lmb {
                 ed.gizmo.active = .None
+                ed.drag_snapshot = .None
             }
             if in_vp {
                 let nx = 2.0 * (mx - vp_rect.x) / vp_rect.w - 1.0
@@ -635,6 +706,10 @@ pub fn run_editor() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
                 let ray = screen_ray(vp_mat, nx, ny)
                 if ed.gizmo.active != .None && held_lmb {
                     if update_gizmo_drag(mut ed.gizmo, mut items, ed.selected_group, ray) {
+                        if ed.drag_snapshot is .Some(snap) {
+                            push_undo(mut ed.history, snap.clone())
+                            ed.drag_snapshot = .None
+                        }
                         rebake(items)
                         ed.status = "TRANSFORMED"
                     }
@@ -652,7 +727,9 @@ pub fn run_editor() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
                             if t >= 0.0 {
                                 let hit = add(ray.origin, scale(ray.direction, t))
                                 let def = catalog[ed.armed_asset.to_u64()]
+                                let before = export_layout(items)
                                 if spawn_asset_at(mut items, kit, def.kind, hit.x, hit.z, ed.next_serial) is .Some(gnum) {
+                                    push_undo(mut ed.history, before)
                                     ed.next_serial += 1
                                     ed.selected_group = gnum
                                     ed.armed_asset = -1
@@ -664,7 +741,10 @@ pub fn run_editor() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
                             }
                         } else if ed.gizmo.hovered != .None && ed.selected_group != 0 {
                             if gizmo_origin(items, ed.selected_group) is .Some(origin) {
-                                let _ = begin_gizmo_drag(mut ed.gizmo, ed.gizmo.hovered, origin, ray)
+                                let snap = export_layout(items)
+                                if begin_gizmo_drag(mut ed.gizmo, ed.gizmo.hovered, origin, ray) {
+                                    ed.drag_snapshot = .Some(snap)
+                                }
                             }
                         } else {
                             let picked = pick(items, ray, render_time(clock))
@@ -678,7 +758,9 @@ pub fn run_editor() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
                         }
                     } else if Native.key(53) != 0 && ed.selected_group != 0 {
                         let sel_ent = group_entity(items, ed.selected_group)
+                        let before = export_layout(items)
                         if relocate(mut items, sel_ent, ray) {
+                            push_undo(mut ed.history, before)
                             rebake(items)
                             ed.status = "MOVED GROUP"
                         } else {

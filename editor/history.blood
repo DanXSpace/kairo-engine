@@ -1,0 +1,58 @@
+namespace kairo
+
+pub struct EditorHistory {
+    pub undo_stack: Vec<SceneLayout>,
+    pub redo_stack: Vec<SceneLayout>,
+}
+
+pub fn editor_history() -> EditorHistory {
+    return EditorHistory { undo_stack: [], redo_stack: [] }
+}
+
+pub fn push_undo(mut h: EditorHistory, move snapshot: SceneLayout) {
+    h.undo_stack.push(move snapshot)
+    h.redo_stack.clear()
+    if h.undo_stack.len() > 64 {
+        let trimmed: Vec<SceneLayout> = []
+        for i in 1..h.undo_stack.len() {
+            trimmed.push(h.undo_stack[i].clone())
+        }
+        h.undo_stack = trimmed
+    }
+}
+
+pub fn can_undo(h: EditorHistory) -> bool {
+    return !h.undo_stack.is_empty()
+}
+
+pub fn can_redo(h: EditorHistory) -> bool {
+    return !h.redo_stack.is_empty()
+}
+
+pub fn undo_layout(mut h: EditorHistory, mut w: World, kit: Kit) -> bool {
+    if h.undo_stack.is_empty() {
+        return false
+    }
+    let current = export_layout(w)
+    let target = try { h.undo_stack.pop()? } catch { std.NotFound { .. } => return false }
+    if !apply_full_layout(mut w, kit, target) {
+        h.undo_stack.push(move target)
+        return false
+    }
+    h.redo_stack.push(move current)
+    return true
+}
+
+pub fn redo_layout(mut h: EditorHistory, mut w: World, kit: Kit) -> bool {
+    if h.redo_stack.is_empty() {
+        return false
+    }
+    let current = export_layout(w)
+    let target = try { h.redo_stack.pop()? } catch { std.NotFound { .. } => return false }
+    if !apply_full_layout(mut w, kit, target) {
+        h.redo_stack.push(move target)
+        return false
+    }
+    h.undo_stack.push(move current)
+    return true
+}

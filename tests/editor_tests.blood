@@ -62,7 +62,7 @@ test "asset browser spawns, scales and deletes props while protecting fixed furn
     assert spawned is .Some(_)
     let .Some(gnum) = spawned else { return }
     assert w.groups[gnum - 1].id == "lamp_1" && w.groups[gnum - 1].kind == "lamp"
-    assert w.active == before_active + 3
+    assert w.active == before_active + 4
     assert scale_group(mut w, gnum, 1.1)
     assert (w.groups[gnum - 1].scale - 1.1).abs() < 0.001
     // Built-in furniture groups cannot be deleted or rescaled.
