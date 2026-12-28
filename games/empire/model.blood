@@ -72,6 +72,7 @@ pub struct NpcResident {
     pub present_in_district: bool,
     pub mood: f64,
     pub relationship: i32,
+    pub last_chat_total: i64 = -1000,
 }
 
 @derive(std.Json)
@@ -90,7 +91,13 @@ pub struct EmpireState {
     pub city: Vec<CityHousehold>,
     pub npcs: Vec<NpcResident> = [],
     pub total_earned: i64,
+    pub last_espresso_total: i64 = -1000,
+    pub last_relax_total: i64 = -1000,
     pub last_event: str,
+}
+
+pub fn total_minutes(s: EmpireState) -> i64 {
+    return (s.day - 1).to_i64() * 1440 + s.minute_of_day.to_i64()
 }
 
 pub fn lot_name(lot: LotKind) -> str {

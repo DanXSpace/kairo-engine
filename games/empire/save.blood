@@ -4,6 +4,18 @@ priv fn valid_need(v: f64) -> bool {
     return !v.is_nan() && v >= 0.0 && v <= 100.0
 }
 
+priv fn known_household(s: EmpireState, hh_id: str) -> bool {
+    if hh_id == s.household_id {
+        return true
+    }
+    for hh in s.city {
+        if hh.id == hh_id {
+            return true
+        }
+    }
+    return false
+}
+
 pub fn validate_empire(s: EmpireState) -> bool {
     if s.version != 1 || s.household_id.is_empty() || s.resident.id.is_empty() || s.resident.name.is_empty() {
         return false
@@ -14,26 +26,55 @@ pub fn validate_empire(s: EmpireState) -> bool {
     if s.weekly_rent < 0 || s.home_value <= 0 || s.business.level < 0 || s.business.level > 3 || s.business.daily_income < 0 {
         return false
     }
-    if s.total_earned < 0 || (s.business.level == 0 && s.business.daily_income != 0) {
+    if s.owns_home && s.weekly_rent != 0 {
+        return false
+    }
+    if s.total_earned < 0 || s.business.daily_income != business_income_for_level(s.business.level) {
         return false
     }
     if s.resident.skills.coding < 0 || s.resident.skills.cooking < 0 || s.resident.skills.business < 0 || s.resident.activity_minutes < 0 {
         return false
+    }
+    match s.resident.activity {
+        .Cooking => {
+            if s.active_lot != .HomeStudio || s.resident.activity_minutes <= 0 || s.resident.activity_minutes > 120 {
+                return false
+            }
+        },
+        .Studying => {
+            if (s.active_lot != .HomeStudio && s.active_lot != .KurodaLabs) || s.resident.activity_minutes <= 0 || s.resident.activity_minutes > 240 {
+                return false
+            }
+        },
+        .Working => {
+            if s.resident.activity_minutes <= 0 || s.resident.activity_minutes > 720 {
+                return false
+            }
+        },
+        .Idle | .Resting | .Sleeping => {
+            if s.resident.activity_minutes != 0 {
+                return false
+            }
+        },
     }
     for hh in s.city {
         if hh.id.is_empty() || hh.name.is_empty() || hh.properties < 0 || hh.daily_net < 0 {
             return false
         }
     }
+    let wake = morning_start()
     for i in 0..s.npcs.len() {
         let npc = s.npcs[i]
-        if npc.id.is_empty() || npc.name.is_empty() || npc.household_id.is_empty() {
+        if npc.id.is_empty() || npc.name.is_empty() || npc.role.is_empty() || !known_household(s, npc.household_id) {
+            return false
+        }
+        if npc.shirt_color > 0xffffff || npc.pants_color > 0xffffff || npc.hair_color > 0xffffff || npc.skin_color > 0xffffff {
             return false
         }
         if !valid_need(npc.mood) || npc.relationship < 0 || npc.relationship > 100 {
             return false
         }
-        if npc.work_start < 0 || npc.work_start >= 1440 || npc.work_end < 0 || npc.work_end > 1440 || npc.evening_end < 0 || npc.evening_end > 1440 {
+        if npc.work_start < wake || npc.work_start >= 1440 || npc.work_end < wake || npc.work_end > 1440 || npc.evening_end < wake || npc.evening_end > 1440 {
             return false
         }
         if npc.work_start > npc.work_end || npc.work_end > npc.evening_end {

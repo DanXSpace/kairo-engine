@@ -145,6 +145,7 @@ priv fn glyph_bits(ch: u32, row: i32) -> i32 {
         62 => match row { 1 => 16, 2 => 8, 3 => 4, 4 => 8, 5 => 16, _ => 0 },             // >
         44 => match row { 5 => 4, 6 => 8, _ => 0 },                                       // ,
         36 => match row { 0 => 4, 1 => 15, 2 => 20, 3 => 14, 4 => 5, 5 => 30, _ => 4 },   // $
+        37 => match row { 0 => 25, 1 => 26, 2 => 4, 3 => 4, 4 => 11, 5 => 19, _ => 0 },   // %
         124 => match row { _ => 4 },                                                     // |
         _ => 0,
     }
@@ -159,8 +160,15 @@ pub fn ui_text_width(label: str, scale: f64) -> f64 {
 }
 
 pub fn ui_text(mut u: UiCanvas, x: f64, y: f64, scale: f64, c: UiColor, label: str) {
+    ui_text_fit(mut u, x, y, scale, 1.0e9, c, label)
+}
+
+pub fn ui_text_fit(mut u: UiCanvas, x: f64, y: f64, scale: f64, max_w: f64, c: UiColor, label: str) {
     let cursor = x
     for ch in label.chars() {
+        if cursor + 5.0 * scale > x + max_w {
+            break
+        }
         for row in 0..7 {
             let bits = glyph_bits(ch, row.to_i32())
             if bits != 0 {

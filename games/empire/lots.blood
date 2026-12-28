@@ -104,8 +104,8 @@ priv fn build_roastery_cafe(mut w: kairo.World, kit: kairo.Kit) -> LotScene {
     let bench = put_box(mut w, 4.75, 0.25, 1.4, 0.72, 0.50, 2.1, 0x3b6e5c, 8, 0)
     let _ = put_box(mut w, 5.05, 0.68, 1.4, 0.14, 0.55, 2.1, 0x3b6e5c, 8, 0)
     kairo.add_rest_point(mut w, bench, kairo.RestPoint {
-        approach: kairo.vec(-0.85, 0.0, 0.0),
-        hip: kairo.vec(-0.08, 0.50, 0.0),
+        approach: kairo.vec(-0.85, -0.25, 0.0),
+        hip: kairo.vec(-0.08, 0.335, 0.0),
         yaw: 1.5707963267948966,
         posture: .Sitting,
     })
@@ -193,8 +193,8 @@ priv fn build_kuroda_labs(mut w: kairo.World, kit: kairo.Kit) -> LotScene {
     let sofa = put_box(mut w, 3.2, 0.24, 3.1, 2.2, 0.48, 0.82, 0x45607d, 8, 0)
     let _ = put_box(mut w, 3.2, 0.66, 3.45, 2.2, 0.52, 0.16, 0x45607d, 8, 0)
     kairo.add_rest_point(mut w, sofa, kairo.RestPoint {
-        approach: kairo.vec(0.0, 0.0, -0.92),
-        hip: kairo.vec(0.0, 0.48, -0.06),
+        approach: kairo.vec(0.0, -0.24, -0.92),
+        hip: kairo.vec(0.0, 0.325, -0.06),
         yaw: 0.0,
         posture: .Sitting,
     })
@@ -221,7 +221,7 @@ priv fn build_kuroda_labs(mut w: kairo.World, kit: kairo.Kit) -> LotScene {
             kairo.vec(4.6, 0.0, -1.0),
             kairo.vec(1.0, 0.0, 1.8),
         ],
-        poi_pos: kairo.vec(-1.2, 0.0, 0.4),
+        poi_pos: kairo.vec(-1.2, 0.0, 0.55),
         poi_label: "NEAR DEV WORKSTATIONS - PRESS F TO PAIR CODE (+50% XP)",
     }
 }
@@ -241,8 +241,9 @@ priv fn build_sakura_plaza(mut w: kairo.World, kit: kairo.Kit) -> LotScene {
     let _ = put_piece(mut w, kit.drum, kairo.transform(kairo.vec(0.0, 1.12, 0.0), kairo.vec(0.32, 0.85, 0.32), 0.0), 0xaab0b5, 8, 0)
     let _ = put_piece(mut w, kit.ball, kairo.transform(kairo.vec(0.0, 1.65, 0.0), kairo.vec(0.46, 0.46, 0.46), 0.0), 0x73d0ea, 15, 0)
 
-    // Perimeter low stone borders (no full enclosing walls -> sunlit open plaza!)
+    // Perimeter low stone borders on all 4 sides (open sky, no walking off the deck!)
     let _ = put_box(mut w, 0.0, 0.28, -4.95, 13.0, 0.56, 0.22, 0x8a8377, 8, 0)
+    let _ = put_box(mut w, 0.0, 0.28, 4.95, 13.0, 0.56, 0.22, 0x8a8377, 8, 0)
     let _ = put_box(mut w, -6.45, 0.28, 0.0, 0.22, 0.56, 10.0, 0x8a8377, 8, 0)
     let _ = put_box(mut w, 6.45, 0.28, 0.0, 0.22, 0.56, 10.0, 0x8a8377, 8, 0)
 
@@ -262,16 +263,16 @@ priv fn build_sakura_plaza(mut w: kairo.World, kit: kairo.Kit) -> LotScene {
     let b1 = put_box(mut w, -4.4, 0.24, 0.0, 0.64, 0.48, 1.9, 0xa87043, 9, 0)
     let _ = put_box(mut w, -4.70, 0.64, 0.0, 0.10, 0.46, 1.9, 0xa87043, 9, 0)
     kairo.add_rest_point(mut w, b1, kairo.RestPoint {
-        approach: kairo.vec(0.82, 0.0, 0.0),
-        hip: kairo.vec(0.06, 0.48, 0.0),
+        approach: kairo.vec(0.82, -0.24, 0.0),
+        hip: kairo.vec(0.06, 0.325, 0.0),
         yaw: -1.5707963267948966,
         posture: .Sitting,
     })
     let b2 = put_box(mut w, 4.4, 0.24, 0.0, 0.64, 0.48, 1.9, 0xa87043, 9, 0)
     let _ = put_box(mut w, 4.70, 0.64, 0.0, 0.10, 0.46, 1.9, 0xa87043, 9, 0)
     kairo.add_rest_point(mut w, b2, kairo.RestPoint {
-        approach: kairo.vec(-0.82, 0.0, 0.0),
-        hip: kairo.vec(-0.06, 0.48, 0.0),
+        approach: kairo.vec(-0.82, -0.24, 0.0),
+        hip: kairo.vec(-0.06, 0.325, 0.0),
         yaw: 1.5707963267948966,
         posture: .Sitting,
     })
@@ -319,8 +320,8 @@ pub fn build_lot_scene(lot: LotKind, mut w: kairo.World, kit: kairo.Kit) -> LotS
                 sky: kairo.vec(0.11, 0.15, 0.20),
                 spawn_pos: kairo.vec(0.0, 0.0, 0.0),
                 npc_spots: [
-                    kairo.vec(-1.2, 0.0, 0.4),
-                    kairo.vec(0.6, 0.0, -0.6),
+                    kairo.vec(-0.3, 0.0, 0.8),
+                    kairo.vec(0.6, 0.0, 0.1),
                     kairo.vec(-2.4, 0.0, -1.6),
                 ],
                 poi_pos: kairo.vec(-2.6, 0.0, -2.0),
@@ -333,16 +334,18 @@ pub fn build_lot_scene(lot: LotKind, mut w: kairo.World, kit: kairo.Kit) -> LotS
     }
 }
 
-// Build a visitable lot and optionally apply a custom Studio layout JSON file.
+// Build a visitable lot atomically into a temporary World and optionally apply a custom Studio layout JSON file.
 pub fn build_lot(lot: LotKind, mut w: kairo.World, kit: kairo.Kit, layout_path: Option<str>) -> Result<LotScene, str> needs { std.sys.Fs } {
-    let scene = build_lot_scene(lot, mut w, kit)
+    let next_w = kairo.world()
+    let scene = build_lot_scene(lot, mut next_w, kit)
     if lot == .HomeStudio {
         if layout_path is .Some(lp) && !lp.is_empty() {
             let exists = try { std.sys.Fs.exists(lp)? } catch { std.sys.IoError { .. } => false }
-            if exists && !kairo.load_full_layout(mut w, kit, lp) {
+            if exists && !kairo.load_full_layout(mut next_w, kit, lp) {
                 return .Err("invalid layout")
             }
         }
     }
+    w = next_w
     return .Ok(scene)
 }

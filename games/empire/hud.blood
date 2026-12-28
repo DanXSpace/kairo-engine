@@ -64,12 +64,14 @@ pub fn draw_empire_hud(
     kairo.ui_text(mut canvas, 118.0, 15.0, 1.6, kairo.ui_rgba(amber, 1.0), format_clock(state.day, state.minute_of_day))
     let cash_color = if state.cash < 0 { kairo.ui_rgba(crimson, 1.0) } else { kairo.ui_rgba(teal, 1.0) }
     let rx = width - 356.0
-    kairo.ui_text(mut canvas, 276.0, 15.0, 1.6, cash_color, "CASH $$${state.cash}")
+    if 276.0 + 130.0 < rx {
+        kairo.ui_text_fit(mut canvas, 276.0, 15.0, 1.6, rx - 284.0, cash_color, "CASH $$${state.cash}")
+    }
     if 418.0 + 130.0 < rx {
-        kairo.ui_text(mut canvas, 418.0, 15.0, 1.6, ink, "NET $$${net_worth(state)}")
+        kairo.ui_text_fit(mut canvas, 418.0, 15.0, 1.6, rx - 426.0, ink, "NET $$${net_worth(state)}")
     }
     if 560.0 + 145.0 < rx {
-        kairo.ui_text(mut canvas, 560.0, 15.0, 1.6, muted, "JOB: ${job_title(state.resident.job)}")
+        kairo.ui_text_fit(mut canvas, 560.0, 15.0, 1.6, rx - 568.0, muted, "JOB: ${job_title(state.resident.job)}")
     }
 
     // Speed & save controls on right of top bar
@@ -95,25 +97,25 @@ pub fn draw_empire_hud(
         state.last_event = if load_empire(mut state, save_path) { "LOADED EMPIRE" } else { "NO SAVE FILE" }
     }
 
-    // Left compact household & resident status card
+    // Left compact household & resident status card (268 px wide so even Lv 10 skills fit cleanly)
     let card_h = if state.resident.activity_minutes > 0 { 334.0 } else { 318.0 }
-    let card = kairo.Rect { x: 12.0, y: 54.0, w: 252.0, h: card_h }
+    let card = kairo.Rect { x: 12.0, y: 54.0, w: 268.0, h: card_h }
     if kairo.rect_hit(card, mx, my) {
         hit_ui = true
     }
     kairo.ui_panel(mut canvas, card, bg, edge)
     kairo.ui_rect(mut canvas, kairo.Rect { x: card.x + 1.0, y: card.y + 1.0, w: card.w - 2.0, h: 28.0 }, header_bg)
-    kairo.ui_text(mut canvas, card.x + 10.0, card.y + 9.0, 1.5, ink, state.resident.name)
+    kairo.ui_text_fit(mut canvas, card.x + 10.0, card.y + 9.0, 1.5, card.w - 20.0, ink, state.resident.name)
 
     let cy = card.y + 38.0
-    kairo.ui_text(mut canvas, card.x + 10.0, cy, 1.4, kairo.ui_rgba(amber, 1.0), lot_name(state.active_lot))
+    kairo.ui_text_fit(mut canvas, card.x + 10.0, cy, 1.4, card.w - 20.0, kairo.ui_rgba(amber, 1.0), lot_name(state.active_lot))
     cy += 18.0
     let at_home = resident_at_home(state)
     let act_color = if at_home { kairo.ui_rgba(teal, 1.0) } else { kairo.ui_rgba(amber, 1.0) }
-    kairo.ui_text(mut canvas, card.x + 10.0, cy, 1.4, act_color, activity_label(state.resident.activity))
+    kairo.ui_text_fit(mut canvas, card.x + 10.0, cy, 1.4, card.w - 20.0, act_color, activity_label(state.resident.activity))
     cy += 18.0
     if state.resident.activity_minutes > 0 {
-        kairo.ui_text(mut canvas, card.x + 10.0, cy, 1.3, muted, "REMAINING: ${state.resident.activity_minutes} MIN")
+        kairo.ui_text_fit(mut canvas, card.x + 10.0, cy, 1.3, card.w - 20.0, muted, "REMAINING: ${state.resident.activity_minutes} MIN")
         cy += 16.0
     }
 
@@ -132,53 +134,55 @@ pub fn draw_empire_hud(
     let c_lv = skill_level(state.resident.skills.coding)
     let k_lv = skill_level(state.resident.skills.cooking)
     let b_lv = skill_level(state.resident.skills.business)
-    kairo.ui_text(mut canvas, card.x + 10.0, cy, 1.4, ink, "SKILLS  CODE:$c_lv COOK:$k_lv BIZ:$b_lv")
+    kairo.ui_text_fit(mut canvas, card.x + 10.0, cy, 1.4, bar_w, ink, "CODE:$c_lv  COOK:$k_lv  BIZ:$b_lv")
     cy += 20.0
     let home_str = if state.owns_home { "HOME: OWNED STUDIO" } else { "RENT: $$${state.weekly_rent}/WK" }
-    kairo.ui_text(mut canvas, card.x + 10.0, cy, 1.4, muted, home_str)
+    kairo.ui_text_fit(mut canvas, card.x + 10.0, cy, 1.4, bar_w, muted, home_str)
     cy += 18.0
     let biz_str = if state.business.level == 0 {
         "CAFE: NOT STARTED"
     } else {
         "CAFE LV ${state.business.level} +$$${state.business.daily_income}/D"
     }
-    kairo.ui_text(mut canvas, card.x + 10.0, cy, 1.4, muted, biz_str)
+    kairo.ui_text_fit(mut canvas, card.x + 10.0, cy, 1.4, bar_w, muted, biz_str)
     cy += 20.0
     kairo.ui_rect(mut canvas, kairo.Rect { x: card.x + 10.0, y: cy, w: bar_w, h: 1.0 }, edge)
     cy += 10.0
     let city_n = state.city.len()
-    kairo.ui_text(mut canvas, card.x + 10.0, cy, 1.3, muted, "CITY: $city_n HHS  ON LOT: $streamed_count")
+    kairo.ui_text_fit(mut canvas, card.x + 10.0, cy, 1.3, bar_w, muted, "CITY: $city_n HHS  ON LOT: $streamed_count")
     cy += 16.0
-    kairo.ui_text(mut canvas, card.x + 10.0, cy, 1.3, kairo.ui_rgba(amber, 1.0), "CITY WEALTH $$${city_wealth(state)}")
+    kairo.ui_text_fit(mut canvas, card.x + 10.0, cy, 1.3, bar_w, kairo.ui_rgba(amber, 1.0), "CITY WEALTH $$${city_wealth(state)}")
 
     // Right compact Neighborhood Travel card (4 visitable lots + live scheduled resident counts)
-    let nav_card = kairo.Rect { x: width - 210.0, y: 54.0, w: 198.0, h: 174.0 }
-    if kairo.rect_hit(nav_card, mx, my) {
-        hit_ui = true
-    }
-    kairo.ui_panel(mut canvas, nav_card, bg, edge)
-    kairo.ui_rect(mut canvas, kairo.Rect { x: nav_card.x + 1.0, y: nav_card.y + 1.0, w: nav_card.w - 2.0, h: 26.0 }, header_bg)
-    kairo.ui_text(mut canvas, nav_card.x + 10.0, nav_card.y + 8.0, 1.4, ink, "NEIGHBORHOOD")
-    let lots: Vec<LotKind> = [.HomeStudio, .RoasteryCafe, .KurodaLabs, .SakuraPlaza]
-    let ly = nav_card.y + 34.0
-    for i in 0..lots.len() {
-        let lot = lots[i]
-        let cnt = npc_count_at_lot(state, lot)
-        let label = "${lot_short_name(lot)} ($cnt)"
-        let btn_r = kairo.Rect { x: nav_card.x + 8.0, y: ly, w: nav_card.w - 16.0, h: 28.0 }
-        if kairo.ui_button(mut canvas, btn_r, label, mx, my, state.active_lot == lot, teal) && clicked {
-            let _ = travel_to_lot(mut state, lot)
+    if width >= 510.0 {
+        let nav_card = kairo.Rect { x: width - 210.0, y: 54.0, w: 198.0, h: 174.0 }
+        if kairo.rect_hit(nav_card, mx, my) {
+            hit_ui = true
         }
-        ly += 33.0
+        kairo.ui_panel(mut canvas, nav_card, bg, edge)
+        kairo.ui_rect(mut canvas, kairo.Rect { x: nav_card.x + 1.0, y: nav_card.y + 1.0, w: nav_card.w - 2.0, h: 26.0 }, header_bg)
+        kairo.ui_text_fit(mut canvas, nav_card.x + 10.0, nav_card.y + 8.0, 1.4, nav_card.w - 20.0, ink, "NEIGHBORHOOD")
+        let lots: Vec<LotKind> = [.HomeStudio, .RoasteryCafe, .KurodaLabs, .SakuraPlaza]
+        let ly = nav_card.y + 34.0
+        for i in 0..lots.len() {
+            let lot = lots[i]
+            let cnt = npc_count_at_lot(state, lot)
+            let label = "${lot_short_name(lot)} ($cnt)"
+            let btn_r = kairo.Rect { x: nav_card.x + 8.0, y: ly, w: nav_card.w - 16.0, h: 28.0 }
+            if kairo.ui_button(mut canvas, btn_r, label, mx, my, state.active_lot == lot, teal) && clicked {
+                let _ = travel_to_lot(mut state, lot)
+            }
+            ly += 33.0
+        }
     }
 
-    // Contextual event & proximity banner above bottom dock
+    // Contextual event & proximity banner above bottom dock (clamped and clipped to banner width)
     let banner_y = height - 96.0
     let banner_text = if !prompt.is_empty() { "${state.last_event}  |  $prompt" } else { state.last_event.clone() }
-    let bw = kairo.limit(kairo.ui_text_width(banner_text, 1.5) + 24.0, 220.0, width - 24.0)
+    let bw = kairo.limit(kairo.ui_text_width(banner_text, 1.5) + 24.0, 220.0, std.num.max(220.0, width - 24.0))
     let banner = kairo.Rect { x: (width - bw) * 0.5, y: banner_y, w: bw, h: 26.0 }
     kairo.ui_panel(mut canvas, banner, bg, edge)
-    kairo.ui_text(mut canvas, banner.x + 12.0, banner.y + 8.0, 1.5, kairo.ui_rgba(amber, 1.0), banner_text)
+    kairo.ui_text_fit(mut canvas, banner.x + 12.0, banner.y + 8.0, 1.5, bw - 24.0, kairo.ui_rgba(amber, 1.0), banner_text)
 
     // Bottom action dock
     let dock = kairo.Rect { x: 12.0, y: height - 62.0, w: width - 24.0, h: 50.0 }
@@ -225,7 +229,7 @@ pub fn draw_empire_hud(
         if kairo.ui_button(mut canvas, kairo.Rect { x: bx, y: by, w: btn_w, h: bh }, "CHAT", mx, my, true, teal) && clicked {
             let _ = chat_with_npc(mut state, nearby_npc_id)
         }
-    } else if state.active_lot == .HomeStudio || state.active_lot == .KurodaLabs {
+    } else if state.active_lot == .HomeStudio {
         if kairo.ui_button(mut canvas, kairo.Rect { x: bx, y: by, w: btn_w, h: bh }, "STUDY", mx, my, state.resident.activity == .Studying, teal) && clicked {
             let _ = start_study(mut state)
         }

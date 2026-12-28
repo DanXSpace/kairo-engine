@@ -139,6 +139,9 @@ pub fn set_fixed(mut w: World, id: Entity, fixed: bool) {
 pub fn set_wall_side(mut w: World, id: Entity, side: i32) {
     if valid(w, id) {
         w.slots[id.index].wall = side
+        if side == 0 {
+            w.slots[id.index].hidden = false
+        }
     }
 }
 

@@ -140,29 +140,36 @@ test "multi-lot neighborhood travel, city schedules, streamed NPCs and social in
     let cafe_scene = build_lot_scene(.RoasteryCafe, mut w, kit)
     let nav = kairo.build_nav_grid(w, 0.25)
     let crowd: Vec<StreamedNpc> = []
-    sync_crowd(mut crowd, s, cafe_scene, w, rig_ball)
+    let _ = sync_crowd(mut crowd, s, cafe_scene, w, cafe_scene.spawn_pos, true)
     assert crowd.len() == 3
-    tick_crowd(mut crowd, cafe_scene, nav, 90, rig_ball)
+    tick_crowd(mut crowd, cafe_scene, nav, 90)
+    let cw = kairo.world()
+    build_crowd_world(crowd, mut cw, rig_ball)
+    assert cw.active == 3 * 18
 
     // Advance 4 hours to 11:30 (minute 690): Hana, Mei and Taro are at Kuroda Labs; Kenji stays at Cafe.
     tick_empire(mut s, 240)
     assert npc_count_at_lot(s, .KurodaLabs) == 3
     assert npc_count_at_lot(s, .RoasteryCafe) == 1
-    sync_crowd(mut crowd, s, cafe_scene, w, rig_ball)
+    let _ = sync_crowd(mut crowd, s, cafe_scene, w, cafe_scene.spawn_pos, true)
     assert crowd.len() == 1
 
     // Travel to Kuroda Labs -> boosted study (+50% coding XP) and 3 streamed tech-hub residents.
     assert travel_to_lot(mut s, .KurodaLabs)
     let labs_scene = build_lot_scene(.KurodaLabs, mut w, kit)
     crowd.clear()
-    sync_crowd(mut crowd, s, labs_scene, w, rig_ball)
+    let _ = sync_crowd(mut crowd, s, labs_scene, w, labs_scene.spawn_pos, true)
     assert crowd.len() == 3
     let code_before = s.resident.skills.coding
     assert start_study(mut s)
+    // Cannot travel or start work while actively studying.
+    assert !travel_to_lot(mut s, .SakuraPlaza)
+    assert !start_work(mut s)
     tick_empire(mut s, 60)
     assert s.resident.skills.coding >= code_before + 90
 
-    // Travel to Sakura Plaza -> stepped terrace lot builds cleanly and relax restores mood/comfort.
+    // Travel to Sakura Plaza -> stepped terrace lot builds cleanly, south border blocks void walk-off,
+    // and relax restores mood/comfort with cooldown enforcement.
     assert travel_to_lot(mut s, .SakuraPlaza)
     let plaza_scene = build_lot_scene(.SakuraPlaza, mut w, kit)
     assert plaza_scene.npc_spots.len() >= 5
@@ -172,7 +179,11 @@ test "multi-lot neighborhood travel, city schedules, streamed NPCs and social in
     // Walk north onto the 2-tier stepped stone terrace (y=0.20 then y=0.38).
     kairo.walk(mut wk, kairo.vec(0.0, 0.0, -1.0), 85, false)
     assert wk.feet.y >= 0.19
+    // Walk south toward the +Z perimeter -> south stone border must keep walker on the deck.
+    kairo.walk(mut wk, kairo.vec(0.0, 0.0, 1.0), 260, false)
+    assert wk.feet.z <= 4.75
     assert relax_plaza(mut s)
+    assert !relax_plaza(mut s)
 
     // Save/load preserves active_lot and NPC relationship progression, and rejects duplicate NPC IDs.
     let saved = encode_empire(s)
@@ -182,4 +193,73 @@ test "multi-lot neighborhood travel, city schedules, streamed NPCs and social in
     }
     assert reloaded.active_lot == .SakuraPlaza && reloaded.npcs[0].relationship == 38
     assert decode_empire(saved.replace("\"npc_kenji\"", "\"npc_hana\"")) is .None
+}
+
+test "milestone 8 guards: cooldowns, debt owner espresso, work travel, night schedules, lot clearance and save invariants" {
+    let s = new_empire()
+    // Travel to Cafe: chat & espresso enforce cooldowns (no 0-minute spam).
+    assert travel_to_lot(mut s, .RoasteryCafe)
+    assert !travel_to_lot(mut s, .RoasteryCafe)
+    assert chat_with_npc(mut s, "npc_hana")
+    assert !chat_with_npc(mut s, "npc_hana")
+    assert buy_espresso(mut s)
+    assert !buy_espresso(mut s)
+    // Cafe owner in negative cash can still drink free $0 owner espresso once cooldown expires.
+    s.business.level = 1
+    s.business.daily_income = 180
+    s.cash = -50
+    tick_empire(mut s, 60)
+    assert buy_espresso(mut s) && s.cash == -50
+
+    // Working blocks traveling, chatting, espresso, studying, cooking and relaxing.
+    assert start_work(mut s)
+    assert !travel_to_lot(mut s, .HomeStudio)
+    assert !buy_espresso(mut s) && s.last_event == "FINISH WORK SHIFT FIRST"
+    assert !start_study(mut s) && s.last_event == "FINISH WORK SHIFT FIRST"
+    assert !chat_with_npc(mut s, "npc_hana")
+    tick_empire(mut s, 360)
+    assert resident_at_home(s)
+
+    // Night schedule unloads off_lot_night NPCs and keeps !off_lot_night NPCs on evening_lot.
+    s.npcs[0].off_lot_night = false
+    s.minute_of_day = 1350
+    sync_npc_schedules(mut s)
+    assert s.npcs[0].present_in_district && s.npcs[0].current_lot == s.npcs[0].evening_lot
+    assert !s.npcs[1].present_in_district
+
+    // Every spawn_pos, npc_spot and poi_pos across all 4 lots must be walkable without fallback to origin.
+    let g = kairo.geometry()
+    kairo.triangle(mut g)
+    kairo.cube(mut g)
+    kairo.plane(mut g)
+    let kit = kairo.apartment_kit(mut g)
+    let lots: Vec<LotKind> = [.HomeStudio, .RoasteryCafe, .KurodaLabs, .SakuraPlaza]
+    for lot in lots {
+        let w = kairo.world()
+        let sc = build_lot_scene(lot, mut w, kit)
+        let wk = kairo.walker()
+        wk.feet = sc.spawn_pos
+        assert kairo.enter_walk(mut wk, w)
+        assert kairo.distance(kairo.vec(wk.feet.x, 0.0, wk.feet.z), kairo.vec(sc.spawn_pos.x, 0.0, sc.spawn_pos.z)) < 0.001
+        for sp in sc.npc_spots {
+            let nw = kairo.walker()
+            nw.feet = sp
+            assert kairo.enter_walk(mut nw, w)
+            assert kairo.distance(kairo.vec(nw.feet.x, 0.0, nw.feet.z), kairo.vec(sp.x, 0.0, sp.z)) < 0.001
+        }
+        let pw = kairo.walker()
+        pw.feet = sc.poi_pos
+        assert kairo.enter_walk(mut pw, w)
+        assert kairo.distance(kairo.vec(pw.feet.x, 0.0, pw.feet.z), kairo.vec(sc.poi_pos.x, 0.0, sc.poi_pos.z)) < 0.001
+    }
+
+    // Save validation rejects cross-field tampering (bad income, lot/activity mismatch, work_start < 390, bad color).
+    let base = new_empire()
+    let raw = encode_empire(base)
+    assert decode_empire(raw.replace("\"daily_income\": 0", "\"daily_income\": 999")) is .None
+    assert decode_empire(raw.replace("\"work_start\": 600", "\"work_start\": 120")) is .None
+    assert decode_empire(raw.replace("\"activity\": \"Idle\"", "\"activity\": \"Cooking\"")) is .None
+    assert decode_empire(raw.replace("\"activity_minutes\": 0", "\"activity_minutes\": 15")) is .None
+    assert decode_empire(raw.replace("\"owns_home\": false", "\"owns_home\": true")) is .None
+    assert decode_empire(raw.replace("\"shirt_color\": 14248786", "\"shirt_color\": 99999999")) is .None
 }
