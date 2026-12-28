@@ -849,19 +849,23 @@ void kairo_texture(const uint8_t *pixels,size_t length) {
     }
 }
 
-void kairo_skyline(const double *data,size_t n) {
-    if (n>12*8 || n%8 || (n && !data)) return;
-    float packed[12*8];
+// Count records for the shader, but upload all vec4s in each record.
+static void upload_records(GLint values, GLint count, const double *data, size_t n,
+                           size_t capacity, size_t vectors_per_record) {
+    float packed[24*4]; // largest uniform array is cityBlocks[24]
+    size_t stride=4*vectors_per_record;
+    if ((n && !data) || n>sizeof packed/sizeof packed[0] || n%stride || n/stride>capacity) return;
     for (size_t i=0;i<n;i++) packed[i]=(float)data[i];
-    glUniform1i(city_count,(GLint)(n/8));
-    if (n) glUniform4fv(city_blocks,(GLsizei)(n/4),packed);
+    glUniform1i(count,(GLint)(n/stride));
+    if (n) glUniform4fv(values,(GLsizei)(n/4),packed);
+}
+
+void kairo_skyline(const double *data,size_t n) {
+    upload_records(city_blocks,city_count,data,n,12,2);
 }
 
 void kairo_lights(const double *data,size_t n) {
-    if (n>32 || n%4) return;
-    float packed[32];
-    for (size_t i=0;i<n;i++) packed[i]=(float)data[i];
-    glUniform1i(light_count,(GLint)(n/4));
-    if (n) glUniform4fv(lights,(GLsizei)(n/4),packed);
+    upload_records(lights,light_count,data,n,8,1);
 }
+
 int32_t kairo_scene_maps(void) { return 1; }
