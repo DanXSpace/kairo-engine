@@ -74,6 +74,7 @@ priv fn render_empire_scene(
     draw_crowd: bool,
     vp_mat: kairo.Mat4,
     focus: kairo.Vec3,
+    eye_pos: kairo.Vec3,
     time: f64,
     mut scratch: Vec<f64>,
     normals: bool,
@@ -102,7 +103,8 @@ priv fn render_empire_scene(
             return false
         }
     }
-    kairo.Native.begin(1, sky.x, sky.y, sky.z)
+    kairo.Native.begin(if normals { 2 } else { 1 }, sky.x, sky.y, sky.z)
+    kairo.submit_camera(eye_pos, time, mut scratch)
     kairo.submit_matrix(0, vp_mat, mut scratch)
     kairo.select_lights(items, focus, time, mut scratch)
     kairo.Native.lights(scratch)
@@ -116,6 +118,9 @@ priv fn render_empire_scene(
     }
     if draw_crowd && !kairo.draw_objects(crowd_world, time, mut scratch, normals, none, mut stats) {
         return false
+    }
+    if !normals {
+        kairo.Native.post(1)
     }
     return true
 }
@@ -161,7 +166,7 @@ priv fn apply_lot_swap(
         a.feet = scene.spawn_pos
         visual_loaded = false
         if resident_at_home(state) && kairo.enter_walk(mut a, items) {
-            kairo.resident(mut a, rig_ball)
+            kairo.resident_rig(mut a, rig_ball, kit.pill)
             visual_loaded = true
         }
         let _ = sync_crowd(mut crowd, state, scene, items, a.feet, visual_loaded)
@@ -243,6 +248,7 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
         kairo.Native.close()
         return 4
     }
+    let _ = kairo.upload_pbr_textures(kairo.generate_pbr_marble(128))
 
     let ctrl = HudControl {}
     let cam = overview
@@ -255,13 +261,13 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
     let auto_stall: i32 = 0
     let visual_loaded = false
     if resident_at_home(state) && kairo.enter_walk(mut a, items) {
-        kairo.resident(mut a, rig_ball)
+        kairo.resident_rig(mut a, rig_ball, kit.pill)
         visual_loaded = true
     }
     let crowd: Vec<StreamedNpc> = []
     let crowd_world = kairo.world()
     let _ = sync_crowd(mut crowd, state, scene, items, a.feet, visual_loaded)
-    build_crowd_world(crowd, mut crowd_world, rig_ball)
+    build_crowd_world(crowd, mut crowd_world, rig_ball, kit.pill)
 
     let clock = kairo.timeline()
     let sim_accum: f64 = 0.0
@@ -400,7 +406,7 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
             hud_dirty = true
         }
         tick_crowd(mut crowd, scene, nav, steps)
-        build_crowd_world(crowd, mut crowd_world, rig_ball)
+        build_crowd_world(crowd, mut crowd_world, rig_ball, kit.pill)
 
         // Refresh nearby NPC after lot swap / crowd update so F never uses stale previous-lot NPCs.
         nearby_id = ""
@@ -443,7 +449,7 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
         if at_home && !visual_loaded {
             a.feet = scene.spawn_pos
             if kairo.enter_walk(mut a, items) {
-                kairo.resident(mut a, rig_ball)
+                kairo.resident_rig(mut a, rig_ball, kit.pill)
                 visual_loaded = true
             }
         } else if !at_home && visual_loaded {
@@ -534,7 +540,7 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
                 kairo.move_camera(mut overview, initial_overview, dt)
                 cam = overview
             }
-            kairo.resident(mut a, rig_ball)
+            kairo.resident_rig(mut a, rig_ball, kit.pill)
         } else {
             kairo.move_camera(mut overview, initial_overview, dt)
             cam = overview
@@ -559,7 +565,7 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
         let aspect = win_w / std.num.max(1.0, win_h)
         let vp_mat = kairo.camera_matrix(cam, aspect)
         if !render_empire_scene(
-            items, a.body, visual_loaded, crowd_world, !crowd.is_empty(), vp_mat, cam.focus,
+            items, a.body, visual_loaded, crowd_world, !crowd.is_empty(), vp_mat, cam.focus, kairo.eye(cam),
             kairo.render_time(clock), mut scratch, normals, scene.sky, mut stats,
         ) {
             status = 5

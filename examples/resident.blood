@@ -1,7 +1,7 @@
 namespace kairo
 
 // Local +Y follows the spine. Rotate the whole frame onto the bed for sleep.
-priv struct Rig { priv hip: Vec3, priv turn: Quaternion, priv tilt: f64, priv ball: Mesh, priv index: u64 = 0 }
+priv struct Rig { priv hip: Vec3, priv turn: Quaternion, priv tilt: f64, priv ball: Mesh, priv limb: Mesh, priv index: u64 = 0 }
 
 priv fn bend(p: Vec3, angle: f64) -> Vec3 {
     return rotate(axis_angle(vec(1.0, 0.0, 0.0), angle), p)
@@ -15,7 +15,7 @@ priv fn part(mut w: World, mut r: Rig, center: Vec3, size: Vec3, angle: f64, col
     let rotation = Quaternion { v: add(v, scale(r.turn.v, q.w)), w: r.turn.w * q.w }
     let pose = Transform { position: p, size, rotation }
     if r.index == w.slots.len() {
-        let mesh = if round { r.ball } else { Mesh { first: 3, count: 36 } }
+        let mesh = if round { r.ball } else { r.limb }
         piece(mut w, mesh, pose, color, 8)
     } else {
         w.poses[r.index] = pose.clone()
@@ -24,6 +24,10 @@ priv fn part(mut w: World, mut r: Rig, center: Vec3, size: Vec3, angle: f64, col
 }
 
 pub fn resident(mut a: Walker, ball: Mesh) {
+    resident_rig(mut a, ball, Mesh { first: 3, count: 36 })
+}
+
+pub fn resident_rig(mut a: Walker, ball: Mesh, limb: Mesh) {
     let s = smoothstep(a.blend)
     let sitting = if a.pose_posture == .Sitting { s } else { 0.0 }
     let sleeping = if a.pose_posture == .Sleeping { s } else { 0.0 }
@@ -33,7 +37,7 @@ pub fn resident(mut a: Walker, ball: Mesh) {
     let hip = lerp(stand_hip, a.hip, s)
     let yaw = if s > 0.0 { angle_lerp(a.stand_yaw, a.rest_yaw, s) } else { a.yaw }
     let tilt = sleeping * 1.570796
-    let r = Rig { hip, turn: axis_angle(vec(0.0, 1.0, 0.0), yaw), tilt, ball }
+    let r = Rig { hip, turn: axis_angle(vec(0.0, 1.0, 0.0), yaw), tilt, ball, limb }
     let teal: u32 = 0x267775
     let navy: u32 = 0x27334a
     let skin: u32 = 0xd9966e
@@ -66,11 +70,11 @@ pub fn resident(mut a: Walker, ball: Mesh) {
         }
         let arm = (-side*swing*0.38) * (1.0 - s)
         let forearm = (arm + 0.14) * (1.0 - s) + 1.20 * sitting + 0.14 * sleeping
-        let shoulder = vec(0.245*side, 0.468, 0.0)
-        let elbow = add(shoulder, bend(vec(0.0, -0.30, 0.0), arm))
+        let shoulder = vec(0.220*side, 0.448, 0.0)
+        let elbow = add(shoulder, bend(vec(0.0, -0.29, 0.0), arm))
         let wrist = add(elbow, bend(vec(0.0, -0.25, 0.0), forearm))
-        part(mut a.body, mut r, lerp(shoulder, elbow, 0.5), vec(0.14, 0.35, 0.20), arm, teal, false)
-        part(mut a.body, mut r, lerp(elbow, wrist, 0.5), vec(0.12, 0.27, 0.15), forearm, teal, false)
+        part(mut a.body, mut r, lerp(shoulder, elbow, 0.5), vec(0.132, 0.32, 0.17), arm, teal, false)
+        part(mut a.body, mut r, lerp(elbow, wrist, 0.5), vec(0.116, 0.27, 0.145), forearm, teal, false)
         part(mut a.body, mut r, wrist, vec(0.116, 0.175, 0.13), forearm, skin, true)
     }
     // Move the entire rig by the minimum amount that keeps both soles clear.

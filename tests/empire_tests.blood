@@ -144,7 +144,7 @@ test "multi-lot neighborhood travel, city schedules, streamed NPCs and social in
     assert crowd.len() == 3
     tick_crowd(mut crowd, cafe_scene, nav, 90)
     let cw = kairo.world()
-    build_crowd_world(crowd, mut cw, rig_ball)
+    build_crowd_world(crowd, mut cw, rig_ball, kit.pill)
     assert cw.active == 3 * 18
 
     // Advance 4 hours to 11:30 (minute 690): Hana, Mei and Taro are at Kuroda Labs; Kenji stays at Cafe.

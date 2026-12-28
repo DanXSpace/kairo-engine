@@ -139,3 +139,156 @@ pub fn sphere(mut g: Geometry, segments: u32, rings: u32) -> Mesh {
     let count = g.indices.len() - first
     return Mesh { first: first.to_u32(), count: count.to_u32(), shape: .Sphere }
 }
+
+// Minkowski-sum rounded/beveled unit cube in [-0.5, 0.5]^3 with exact analytical corner/edge normals.
+pub fn beveled_box(mut g: Geometry, bevel: f64) -> Mesh {
+    let b = limit(bevel, 0.02, 0.22)
+    let s = 0.5 - b
+    let first = g.indices.len()
+    let coords: Vec<f64> = [-0.5, -s, s, 0.5]
+    let face_centers: Vec<Vec3> = [
+        vec(0.0, 0.0, 0.5), vec(0.0, 0.0, -0.5),
+        vec(0.5, 0.0, 0.0), vec(-0.5, 0.0, 0.0),
+        vec(0.0, 0.5, 0.0), vec(0.0, -0.5, 0.0),
+    ]
+    let face_u: Vec<Vec3> = [
+        vec(1.0, 0.0, 0.0), vec(0.0, 1.0, 0.0),
+        vec(0.0, 1.0, 0.0), vec(0.0, 0.0, 1.0),
+        vec(0.0, 0.0, 1.0), vec(1.0, 0.0, 0.0),
+    ]
+    let face_v: Vec<Vec3> = [
+        vec(0.0, 1.0, 0.0), vec(1.0, 0.0, 0.0),
+        vec(0.0, 0.0, 1.0), vec(0.0, 1.0, 0.0),
+        vec(1.0, 0.0, 0.0), vec(0.0, 0.0, 1.0),
+    ]
+    for f in 0..6 {
+        let base = (g.vertices.len() / 9).to_u32()
+        let fc = face_centers[f]
+        let fu = face_u[f]
+        let fv = face_v[f]
+        for iv in 0..4 {
+            for iu in 0..4 {
+                let raw = add(fc, add(scale(fu, coords[iu]), scale(fv, coords[iv])))
+                let inner = vec(limit(raw.x, -s, s), limit(raw.y, -s, s), limit(raw.z, -s, s))
+                let n = unit(sub(raw, inner))
+                let pos = add(inner, scale(n, b))
+                corner(mut g, pos, n)
+            }
+        }
+        for iv in 0..3 {
+            for iu in 0..3 {
+                let i0 = base + (iv * 4 + iu).to_u32()
+                let i1 = i0 + 1
+                let i2 = i0 + 5
+                let i3 = i0 + 4
+                g.indices.push(i0)
+                g.indices.push(i1)
+                g.indices.push(i2)
+                g.indices.push(i0)
+                g.indices.push(i2)
+                g.indices.push(i3)
+            }
+        }
+    }
+    let count = g.indices.len() - first
+    return Mesh { first: first.to_u32(), count: count.to_u32(), shape: .Box }
+}
+
+// Smooth capsule/pill primitive in [-0.5, 0.5]^3 for rounded character limbs, torsos and cushions.
+pub fn capsule(mut g: Geometry, segments: u32, half_rings: u32) -> Mesh {
+    assert segments >= 4 && segments <= 128 && half_rings >= 2 && half_rings <= 32
+    let first = g.indices.len()
+    let base = (g.vertices.len() / 9).to_u32()
+    let cap_h = 0.24
+    let waist = 0.5 - cap_h
+    let total_rows = half_rings * 2 + 1
+    let row: u32 = 0
+    while row <= total_rows {
+        let y_off: f64 = 0.0
+        let lat: f64 = 0.0
+        if row <= half_rings {
+            y_off = -waist
+            lat = -1.5707963267948966 + 1.5707963267948966 * (row.to_f64() / half_rings.to_f64())
+        } else {
+            y_off = waist
+            lat = 1.5707963267948966 * ((row - half_rings - 1).to_f64() / half_rings.to_f64())
+        }
+        let cos_l = lat.cos()
+        let sin_l = lat.sin()
+        let seg: u32 = 0
+        while seg < segments {
+            let rad = radial(seg, segments)
+            let n = vec(rad.x * cos_l, sin_l, rad.z * cos_l)
+            let pos = vec(rad.x * cos_l * 0.5, y_off + sin_l * cap_h, rad.z * cos_l * 0.5)
+            corner(mut g, pos, unit(n))
+            seg += 1
+        }
+        row += 1
+    }
+    let r: u32 = 0
+    while r < total_rows {
+        let seg: u32 = 0
+        while seg < segments {
+            let next_s = (seg + 1) % segments
+            let a = base + r * segments + seg
+            let b = base + (r + 1) * segments + seg
+            let c = base + (r + 1) * segments + next_s
+            let d = base + r * segments + next_s
+            g.indices.push(a)
+            g.indices.push(b)
+            g.indices.push(c)
+            g.indices.push(a)
+            g.indices.push(c)
+            g.indices.push(d)
+            seg += 1
+        }
+        r += 1
+    }
+    let count = g.indices.len() - first
+    return Mesh { first: first.to_u32(), count: count.to_u32(), shape: .Cylinder }
+}
+
+// Revolved lathe mesh from a 2D (radius, y) profile in radius=[0..0.5], y=[-0.5..0.5].
+pub fn lathe(mut g: Geometry, profile: Vec<Vec2>, segments: u32, shape: Shape) -> Mesh {
+    assert profile.len() >= 2 && segments >= 4 && segments <= 128
+    let first = g.indices.len()
+    let base = (g.vertices.len() / 9).to_u32()
+    let rows = profile.len()
+    for r in 0..rows {
+        let p = profile[r]
+        let prev = if r > 0 { profile[r - 1] } else { p }
+        let next = if r + 1 < rows { profile[r + 1] } else { p }
+        let dr = next.x - prev.x
+        let dy = next.y - prev.y
+        let seg: u32 = 0
+        while seg < segments {
+            let rad = radial(seg, segments)
+            let pos = vec(rad.x * p.x, p.y, rad.z * p.x)
+            let n = unit(vec(rad.x * dy, -dr, rad.z * dy))
+            if magnitude(n) < 0.0001 {
+                n = vec(0.0, 1.0, 0.0)
+            }
+            corner(mut g, pos, n)
+            seg += 1
+        }
+    }
+    for r in 0..(rows - 1) {
+        let seg: u32 = 0
+        while seg < segments {
+            let next_s = (seg + 1) % segments
+            let a = base + r.to_u32() * segments + seg
+            let b = base + (r + 1).to_u32() * segments + seg
+            let c = base + (r + 1).to_u32() * segments + next_s
+            let d = base + r.to_u32() * segments + next_s
+            g.indices.push(a)
+            g.indices.push(b)
+            g.indices.push(c)
+            g.indices.push(a)
+            g.indices.push(c)
+            g.indices.push(d)
+            seg += 1
+        }
+    }
+    let count = g.indices.len() - first
+    return Mesh { first: first.to_u32(), count: count.to_u32(), shape }
+}

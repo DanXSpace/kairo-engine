@@ -46,10 +46,9 @@ priv fn emit_part(
 }
 
 // Emit all streamed NPC rigs into a single shared World with sole-center floor grounding
-// so the entire neighborhood crowd renders in just 2 instanced draws (cube + sphere).
-pub fn build_crowd_world(crowd: Vec<StreamedNpc>, mut w: kairo.World, ball: kairo.Mesh) {
+// and smooth capsule limbs so the entire neighborhood crowd renders in 2 instanced draws.
+pub fn build_crowd_world(crowd: Vec<StreamedNpc>, mut w: kairo.World, ball: kairo.Mesh, limb: kairo.Mesh) {
     w = kairo.world()
-    let cube = kairo.Mesh { first: 3, count: 36 }
     for npc in crowd {
         let feet = npc.walker.feet
         let yaw = npc.walker.yaw
@@ -75,9 +74,9 @@ pub fn build_crowd_world(crowd: Vec<StreamedNpc>, mut w: kairo.World, ball: kair
         }
         let hip = kairo.add(base_hip, kairo.vec(0.0, lift, 0.0))
 
-        emit_part(mut w, hip, turn, kairo.vec(0.0, 0.02, 0.0), kairo.vec(0.35, 0.21, 0.24), 0.0, npc.pants_color, cube)
-        emit_part(mut w, hip, turn, kairo.vec(0.0, 0.30, 0.0), kairo.vec(0.37, 0.50, 0.25), 0.0, npc.shirt_color, cube)
-        emit_part(mut w, hip, turn, kairo.vec(0.0, 0.52, 0.0), kairo.vec(0.30, 0.11, 0.29), 0.0, 0xf0e6d2, cube)
+        emit_part(mut w, hip, turn, kairo.vec(0.0, 0.02, 0.0), kairo.vec(0.35, 0.21, 0.24), 0.0, npc.pants_color, limb)
+        emit_part(mut w, hip, turn, kairo.vec(0.0, 0.30, 0.0), kairo.vec(0.37, 0.50, 0.25), 0.0, npc.shirt_color, limb)
+        emit_part(mut w, hip, turn, kairo.vec(0.0, 0.52, 0.0), kairo.vec(0.30, 0.11, 0.29), 0.0, 0xf0e6d2, limb)
         emit_part(mut w, hip, turn, kairo.vec(0.0, 0.69, -0.02), kairo.vec(0.32, 0.36, 0.32), 0.0, npc.skin_color, ball)
         emit_part(mut w, hip, turn, kairo.vec(0.0, 0.77, 0.01), kairo.vec(0.35, 0.25, 0.36), 0.0, npc.hair_color, ball)
         emit_part(mut w, hip, turn, kairo.vec(0.0, 0.67, 0.08), kairo.vec(0.33, 0.27, 0.23), 0.0, npc.hair_color, ball)
@@ -88,16 +87,16 @@ pub fn build_crowd_world(crowd: Vec<StreamedNpc>, mut w: kairo.World, ball: kair
             let joint = kairo.vec(0.097 * side, 0.0, 0.0)
             let knee = kairo.add(joint, bend_x(kairo.vec(0.0, -0.42, 0.0), thigh))
             let ankle = kairo.add(knee, bend_x(kairo.vec(0.0, -0.40, 0.0), shin))
-            emit_part(mut w, hip, turn, kairo.lerp(joint, knee, 0.5), kairo.vec(0.167, 0.45, 0.20), thigh, npc.pants_color, cube)
-            emit_part(mut w, hip, turn, kairo.lerp(knee, ankle, 0.5), kairo.vec(0.146, 0.43, 0.16), shin, npc.pants_color, cube)
-            emit_part(mut w, hip, turn, kairo.add(ankle, kairo.vec(0.0, -0.026, -0.052)), kairo.vec(0.16, 0.126, 0.285), 0.0, 0xf2e7d3, cube)
+            emit_part(mut w, hip, turn, kairo.lerp(joint, knee, 0.5), kairo.vec(0.167, 0.45, 0.20), thigh, npc.pants_color, limb)
+            emit_part(mut w, hip, turn, kairo.lerp(knee, ankle, 0.5), kairo.vec(0.146, 0.43, 0.16), shin, npc.pants_color, limb)
+            emit_part(mut w, hip, turn, kairo.add(ankle, kairo.vec(0.0, -0.026, -0.052)), kairo.vec(0.16, 0.126, 0.285), 0.0, 0xf2e7d3, limb)
             let arm = -side * swing * 0.38
             let forearm = arm + 0.14
-            let shoulder = kairo.vec(0.245 * side, 0.468, 0.0)
-            let elbow = kairo.add(shoulder, bend_x(kairo.vec(0.0, -0.30, 0.0), arm))
+            let shoulder = kairo.vec(0.220 * side, 0.448, 0.0)
+            let elbow = kairo.add(shoulder, bend_x(kairo.vec(0.0, -0.29, 0.0), arm))
             let wrist = kairo.add(elbow, bend_x(kairo.vec(0.0, -0.25, 0.0), forearm))
-            emit_part(mut w, hip, turn, kairo.lerp(shoulder, elbow, 0.5), kairo.vec(0.14, 0.35, 0.20), arm, npc.shirt_color, cube)
-            emit_part(mut w, hip, turn, kairo.lerp(elbow, wrist, 0.5), kairo.vec(0.12, 0.27, 0.15), forearm, npc.shirt_color, cube)
+            emit_part(mut w, hip, turn, kairo.lerp(shoulder, elbow, 0.5), kairo.vec(0.132, 0.32, 0.17), arm, npc.shirt_color, limb)
+            emit_part(mut w, hip, turn, kairo.lerp(elbow, wrist, 0.5), kairo.vec(0.116, 0.27, 0.145), forearm, npc.shirt_color, limb)
             emit_part(mut w, hip, turn, wrist, kairo.vec(0.116, 0.175, 0.13), forearm, npc.skin_color, ball)
         }
     }
