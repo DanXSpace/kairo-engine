@@ -39,7 +39,15 @@ priv struct GltfAccessor {
     priv byteOffset: u64 = 0,
     priv componentType: u64 = 0,
     priv count: u64 = 0,
+    priv sparse: Option<GltfSparse> = .None,
 }
+
+// Recognized only so that files relying on it can be refused.
+@derive(Copy, std.Json)
+priv struct GltfSparse { priv count: u64 = 0 }
+
+@derive(std.Json)
+priv struct GltfAssetInfo { priv version: str = "", priv minVersion: str = "2.0" }
 
 @derive(Copy, std.Json)
 priv struct GltfAttributes {
@@ -109,6 +117,8 @@ priv struct GltfImage { priv bufferView: i64 = -1, priv uri: str = "" }
 
 @derive(std.Json)
 priv struct GltfDoc {
+    priv asset: GltfAssetInfo = GltfAssetInfo {},
+    priv extensionsRequired: Vec<str> = [],
     priv scene: u64 = 0,
     priv scenes: Vec<GltfScene> = [],
     priv nodes: Vec<GltfNode> = [],
@@ -533,8 +543,21 @@ priv fn visit_node(mut stage: Geometry, doc: GltfDoc, bin: Vec<u8>, id: u64, par
     return true
 }
 
+// A file that needs a feature this loader lacks would draw wrongly. Optional
+// extensions (extensionsUsed alone) have a core fallback and stay acceptable.
+priv fn supported(doc: GltfDoc) -> bool {
+    if !doc.asset.version.starts_with("2.") || doc.asset.minVersion != "2.0" || !doc.extensionsRequired.is_empty() {
+        return false
+    }
+    for accessor in doc.accessors {
+        if accessor.sparse is .Some(_) { return false }
+    }
+    return true
+}
+
 pub fn parse_gltf_mesh(mut g: Geometry, json_text: str, bin_bytes: Vec<u8>, shape: Shape) -> Option<GltfAsset> {
     let doc = try { std.json.decode<GltfDoc>(json_text)? } catch { std.json.Bad { .. } => return .None }
+    if !supported(doc) { return .None }
     if doc.buffers.len() != 1 || doc.meshes.is_empty() || g.images.len()+doc.images.len() > 64 { return .None }
     if bin_bytes.len() > 134217728 { return .None }
     let bin = bin_bytes.clone()
