@@ -1387,6 +1387,9 @@ void kairo_begin(int32_t depth, double r, double g, double b) {
     cur_vp = (SDL_GPUViewport){ 0.0f, 0.0f, (float)width, (float)height, 0.0f, 1.0f };
 }
 
+// The SDL3 probe uses the simple sky and has no environment maps.
+void kairo_skyline(const double *data, size_t n) { (void)data; (void)n; }
+
 void kairo_lights(const double *data, size_t n) {
     if ((n > 0 && !data) || n > 32 || n % 4) return;
     frag_ubo.light_count = (int32_t)(n / 4);

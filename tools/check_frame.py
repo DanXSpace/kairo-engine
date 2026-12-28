@@ -68,10 +68,15 @@ elif scene == "room":
     assert marble.mean[2] > 150 and marble.stddev[0] > 12
     # No cutaway backdrop should show through the top of this interior view.
     assert im.getpixel((10, 10)) != (31, 41, 51)
-    # The near facade has vertical mullions, with brighter city lights beyond it.
-    near = ImageStat.Stat(im.crop((757, 50, 884, 202)))
+    # A lit pair of panes straddles a dark vertical divider. The old flat
+    # skyline also had high contrast, but lacked this foreground structure.
+    def pane(x0, x1):
+        return ImageStat.Stat(im.crop((x0, 162, x1, 192))).mean[0]
+
+    lit = min(pane(772, 780), pane(785, 793))
+    assert lit > max(pane(781, 784), pane(799, 810)) + 20, "missing near facade"
     far = ImageStat.Stat(im.crop((1100, 72, 1510, 293)))
-    assert near.stddev[0] > 8 and far.stddev[2] > 25
+    assert far.stddev[2] > 25
 elif scene == "kitchen":
     oven = ImageStat.Stat(im.crop((442, 546, 615, 769)))
     sink = ImageStat.Stat(im.crop((1130, 506, 1304, 568)))

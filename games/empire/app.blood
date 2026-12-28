@@ -107,8 +107,7 @@ priv fn render_empire_scene(
     kairo.Native.begin(if normals { 2 } else { 1 }, sky.x, sky.y, sky.z)
     kairo.submit_camera(eye_pos, time, mut scratch)
     kairo.submit_matrix(0, vp_mat, mut scratch)
-    kairo.select_lights(items, focus, time, mut scratch)
-    kairo.Native.lights(scratch)
+    kairo.submit_environment(items, focus, time, mut scratch)
     stats.draws = 0
     stats.triangles = 0
     if !kairo.draw_objects_culled(items, parts, vp_mat, time, mut scratch, normals, none, mut stats) {

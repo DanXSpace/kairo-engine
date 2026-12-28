@@ -18,7 +18,14 @@ priv struct Slot { priv generation: u64, priv alive: bool, priv next: u64, priv 
 pub struct Skin { pub mesh: Mesh, pub pose: Transform, pub bounds: Bounds, pub palette: Vec<f64> }
 
 // The free-list stores index + 1 so that zero always means empty.
-pub struct World { priv skins: Vec<Skin> = [], priv slots: Vec<Slot>, priv groups: Vec<SceneGroup>, priv rests: Vec<RestPoint>, priv poses: Vec<Transform>, priv velocity: Vec<Vec3>, priv visuals: Vec<MeshRenderer>, priv free_head: u64, pub active: i32, pub half_width: f64 = 75.0, pub half_depth: f64 = 75.0 }
+pub struct World { priv skyline: Vec<f64> = [], priv skins: Vec<Skin> = [], priv slots: Vec<Slot>, priv groups: Vec<SceneGroup>, priv rests: Vec<RestPoint>, priv poses: Vec<Transform>, priv velocity: Vec<Vec3>, priv visuals: Vec<MeshRenderer>, priv free_head: u64, pub active: i32, pub half_width: f64 = 75.0, pub half_depth: f64 = 75.0 }
+
+// Two vec4s per distant volume, matching cityBlocks in the forward shader.
+pub fn add_city_block(mut w: World, center: Vec3, half_size: Vec3, seed: f64) {
+    assert w.skyline.len() < 12*8
+    column(mut w.skyline,homogeneous(center,seed))
+    column(mut w.skyline,homogeneous(half_size,0.0))
+}
 
 pub fn posed_skins(w: World) -> [Skin] {
     return w.skins.view_of()

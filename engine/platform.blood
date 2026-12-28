@@ -27,6 +27,7 @@ pub extern service Native {
     fn viewport(x: i32, y: i32, w: i32, h: i32) = "kairo_viewport"
     fn clear_depth() = "kairo_clear_depth"
     fn ui(verts: [f64]) -> i32 = "kairo_ui"
+    fn skyline(values: [f64]) = "kairo_skyline"
     fn lights(values: [f64]) = "kairo_lights"
     fn matrix(slot: i32, values: [f64]) = "kairo_matrix"
     fn draw(first: u32, count: u32, kind: i32, r: f64, g: f64, b: f64) -> i32 = "kairo_draw"

@@ -17,6 +17,7 @@ static GLuint ssao_fbo, ssao_tex;
 static GLuint bloom_fbo[2], bloom_tex[2];
 static int hdr_w, hdr_h, hdr_ready, in_hdr_pass, has_mat_tex;
 
+static GLint city_blocks, city_count;
 static GLint model, vp, light_vp_loc, color, mode, lights, light_count, instanced_loc, shadow_enabled_loc;
 static GLint cam_time_loc, has_mat_tex_loc;
 static GLint shadow_light_vp_loc, shadow_model_loc, shadow_instanced_loc, ui_screen;
@@ -388,6 +389,8 @@ int32_t kairo_upload(const double *v,size_t nv,const uint32_t *ix,size_t ni,cons
 
     vp=glGetUniformLocation(program,"vp");
     light_vp_loc=glGetUniformLocation(program,"lightVp");
+    city_blocks=glGetUniformLocation(program,"cityBlocks[0]");
+    city_count=glGetUniformLocation(program,"cityCount");
     lights=glGetUniformLocation(program,"lights[0]");
     light_count=glGetUniformLocation(program,"lightCount");
     model=glGetUniformLocation(program,"model");
@@ -844,6 +847,14 @@ void kairo_texture(const uint8_t *pixels,size_t length) {
         glBindTexture(GL_TEXTURE_2D,texture);
         glTexSubImage2D(GL_TEXTURE_2D,0,0,0,256,256,GL_RED,GL_UNSIGNED_BYTE,pixels);
     }
+}
+
+void kairo_skyline(const double *data,size_t n) {
+    if (n>12*8 || n%8 || (n && !data)) return;
+    float packed[12*8];
+    for (size_t i=0;i<n;i++) packed[i]=(float)data[i];
+    glUniform1i(city_count,(GLint)(n/8));
+    if (n) glUniform4fv(city_blocks,(GLsizei)(n/4),packed);
 }
 
 void kairo_lights(const double *data,size_t n) {

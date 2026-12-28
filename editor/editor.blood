@@ -923,8 +923,7 @@ pub fn run_editor() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
         }
         submit_camera(eye(cam), render_time(clock), mut scratch)
         submit_matrix(0, vp_mat, mut scratch)
-        select_lights(items, cam.focus, render_time(clock), mut scratch)
-        Native.lights(scratch)
+        submit_environment(items, cam.focus, render_time(clock), mut scratch)
         stats.draws = 0
         stats.triangles = 0
         if !draw_objects_culled(items, g.parts, vp_mat, render_time(clock), mut scratch, normals, selection, mut stats) {

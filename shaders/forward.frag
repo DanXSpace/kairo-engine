@@ -10,6 +10,8 @@ uniform sampler2D texNormal;
 uniform sampler2D texOrm;
 uniform highp int lightCount, shadowEnabled, hasMaterialTex;
 uniform vec4 lights[8];
+uniform highp int cityCount;
+uniform vec4 cityBlocks[24];
 uniform vec4 camTime; // xyz = camera world eye, w = elapsed time
 in vec4 frameT;
 uniform sampler2D baseMap, normalMap, mrMap, aoMap, woodColor, woodNormal, woodOrm, cityMap;
@@ -256,6 +258,15 @@ void cityBlock(vec3 p, vec3 ray, vec3 center, vec3 halfSize, float seed,
     city = mix(wall,vec3(0.28,0.28,0.46),1.0-exp(-0.0034*t));
 }
 
+vec3 traceCity(vec3 p, vec3 ray, vec3 city) {
+    float t = 1e4;
+    for (int i=0; i<cityCount; ++i) {
+        vec4 block = cityBlocks[2*i];
+        cityBlock(p,ray,block.xyz,cityBlocks[2*i+1].xyz,block.w,t,city);
+    }
+    return city;
+}
+
 vec3 windowView(vec3 V, vec3 N) {
     vec3 ray = -V;
     // A cutaway has parallel rays. Frame the distant view across the glass.
@@ -271,14 +282,7 @@ vec3 windowView(vec3 V, vec3 N) {
     st.y -= water*1.81;
     st.x += min(water*0.4,0.008)*(valueNoise(st*vec2(285.0,2300.0))-0.5);
     vec3 city = toLinear(textureLod(cityMap,st,0.0).rgb)*exp(-water*13.0);
-    float t = 1e4;
-    cityBlock(p,ray,vec3(-35,-18,39),vec3(13,24,11),0.19,t,city);
-    cityBlock(p,ray,vec3(-33,7,41),vec3(7,1,6),0.27,t,city);
-    cityBlock(p,ray,vec3(62,-18,48),vec3(12,25,13),0.63,t,city);
-    cityBlock(p,ray,vec3(63,8,47),vec3(8,1,8),0.45,t,city);
-    cityBlock(p,ray,vec3(3,-23,28),vec3(9,14,8),0.78,t,city);
-    cityBlock(p,ray,vec3(7,-8,30),vec3(3,1,3),0.39,t,city);
-    cityBlock(p,ray,vec3(-16,-24,19),vec3(8,14,6),0.43,t,city);
+    city = traceCity(p,ray,city);
     float fres = 0.035+0.58*pow(1.0-clamp(dot(V,N),0.0,1.0),5.0);
     vec3 reflection = min(textureLod(envSpec,reflect(-V,N),1.6).rgb,vec3(3.0));
     return mix(city*vec3(0.88,0.94,1.0),reflection,fres);
@@ -288,16 +292,7 @@ vec3 finishPBR(vec3 nIn, vec3 V) {
     if (v_mode == 20) {
         vec3 sky = physicalSky(-V,camTime.w);
         if (!hasEnvironment) return sky;
-        // Plaza sightlines continue past the low perimeter wall.
-        vec3 city = sky;
-        float t = 1e4;
-        for (int i=0; i<12; ++i) {
-            float a = float(i)*PI/6.0;
-            float seed = hash(vec2(float(i),1.7));
-            vec3 center = vec3(cos(a)*49.0,-14.0,sin(a)*49.0);
-            cityBlock(camTime.xyz,-V,center,vec3(10.0,19.0+seed*22.0,10.0),seed,t,city);
-        }
-        return mix(city,sky,0.34);
+        return mix(traceCity(camTime.xyz,-V,sky),sky,0.34);
     }
     if (v_mode == 11) {
         if (hasEnvironment) return windowView(V,nIn);

@@ -207,7 +207,7 @@ priv fn skin_visible(skin: Skin, view: Option<Frustum>) -> bool {
 // Each animated mesh has its own joint palette. Both passes use the same pose
 // and split the mesh at the same material and alpha-mask boundaries.
 priv fn draw_skins(w: World, parts: Vec<DrawPart>, view: Option<Frustum>, normals: bool, mut stats: FrameStats) -> bool needs { Native } {
-    for skin in w.skins {
+    for skin in posed_skins(w) {
         if !skin_visible(skin,view) { continue }
         if skin.palette.len() != 208 { return false }
         Native.matrix(3,skin.palette)
@@ -251,6 +251,12 @@ pub fn draw_shadow_casters(w: World, parts: Vec<DrawPart>, time: f64) -> bool ne
     return draw_skins(w,parts,.None,false,mut ignored)
 }
 
+pub fn submit_environment(w: World, focus: Vec3, time: f64, mut scratch: Vec<f64>) needs { Native } {
+    select_lights(w, focus, time, mut scratch)
+    Native.lights(scratch)
+    Native.skyline(w.skyline)
+}
+
 pub fn submit_camera(eye_pos: Vec3, time: f64, mut buffer: Vec<f64>) needs { Native } {
     buffer.clear()
     buffer.push(eye_pos.x)
@@ -269,8 +275,7 @@ pub fn render(w: World, parts: Vec<DrawPart>, vp: Mat4, focus: Vec3, eye_pos: Ve
     Native.begin(if normals { 2 } else { 1 }, sky.x, sky.y, sky.z)
     submit_camera(eye_pos, time, mut scratch)
     submit_matrix(0, vp, mut scratch)
-    select_lights(w, focus, time, mut scratch)
-    Native.lights(scratch)
+    submit_environment(w, focus, time, mut scratch)
     stats.draws = 0
     stats.triangles = 0
     let ok = draw_objects_culled(w, parts, vp, time, mut scratch, normals, selection, mut stats)
@@ -289,8 +294,7 @@ pub fn render_with_body(w: World, parts: Vec<DrawPart>, body: World, vp: Mat4, f
     Native.begin(if flags.normals { 2 } else { 1 }, sky.x, sky.y, sky.z)
     submit_camera(eye_pos, time, mut scratch)
     submit_matrix(0, vp, mut scratch)
-    select_lights(w, focus, time, mut scratch)
-    Native.lights(scratch)
+    submit_environment(w, focus, time, mut scratch)
     stats.draws = 0
     stats.triangles = 0
     if !draw_objects_culled(w, parts, vp, time, mut scratch, flags.normals, selection, mut stats) {

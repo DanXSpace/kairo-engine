@@ -286,7 +286,19 @@ priv fn dining(mut w: World, kit: Kit) {
     panel(mut w, center.x, 2.49, center.z, 0.025, 0.44, 0.025, 0x3b3830, 17)
 }
 
+// Neighbouring towers and rooftop volumes in window-facing coordinates.
+pub fn window_skyline(mut w: World) {
+    add_city_block(mut w,vec(-35.0,-18.0,39.0),vec(13.0,24.0,11.0),0.19)
+    add_city_block(mut w,vec(-33.0,7.0,41.0),vec(7.0,1.0,6.0),0.27)
+    add_city_block(mut w,vec(62.0,-18.0,48.0),vec(12.0,25.0,13.0),0.63)
+    add_city_block(mut w,vec(63.0,8.0,47.0),vec(8.0,1.0,8.0),0.45)
+    add_city_block(mut w,vec(3.0,-23.0,28.0),vec(9.0,14.0,8.0),0.78)
+    add_city_block(mut w,vec(7.0,-8.0,30.0),vec(3.0,1.0,3.0),0.39)
+    add_city_block(mut w,vec(-16.0,-24.0,19.0),vec(8.0,14.0,6.0),0.43)
+}
+
 pub fn apartment_with_kit(mut w: World, kit: Kit) -> Camera {
+    window_skyline(mut w)
     w.half_width = 5.8
     w.half_depth = 3.6
     shell(mut w)

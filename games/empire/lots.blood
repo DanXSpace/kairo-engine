@@ -74,6 +74,7 @@ priv fn put_cafe_table(mut w: kairo.World, kit: kairo.Kit, x: f64, z: f64) {
 }
 
 priv fn build_roastery_cafe(mut w: kairo.World, kit: kairo.Kit) -> LotScene {
+    kairo.window_skyline(mut w)
     w.half_width = 5.4
     w.half_depth = 3.9
     // Warm timber floor + front stone patio strip
@@ -161,6 +162,7 @@ priv fn put_workstation(mut w: kairo.World, kit: kairo.Kit, x: f64, z: f64) {
 }
 
 priv fn build_kuroda_labs(mut w: kairo.World, kit: kairo.Kit) -> LotScene {
+    kairo.window_skyline(mut w)
     w.half_width = 5.8
     w.half_depth = 3.9
     // Cool slate tile floor + warm oak conference island rug
@@ -233,6 +235,14 @@ priv fn build_kuroda_labs(mut w: kairo.World, kit: kairo.Kit) -> LotScene {
 priv fn build_sakura_plaza(mut w: kairo.World, kit: kairo.Kit) -> LotScene {
     w.half_width = 6.3
     w.half_depth = 4.8
+    // Buildings beyond the plaza perimeter, clockwise from the east.
+    let seeds: [f64; 12] = [0.14164,0.499878,0.31897,0.240479,0.911133,0.982666,
+                 0.111328,0.957031,0.186523,0.470703,0.567383,0.004242]
+    for i in 0..seeds.len() {
+        let angle = i.to_f64()*3.14159265359/6.0
+        let center = kairo.vec(angle.cos()*49.0,-14.0,angle.sin()*49.0)
+        kairo.add_city_block(mut w,center,kairo.vec(10.0,19.0+seeds[i]*22.0,10.0),seeds[i])
+    }
     // Physical sky dome (mode 20, inverted X scale so interior faces render front-facing).
     let _ = put_piece(mut w, kit.ball, kairo.transform(kairo.vec(0.0, 0.0, 0.0), kairo.vec(-90.0, 90.0, 90.0), 0.0), 0xffffff, 20, 0)
     // Broad stone plaza deck
