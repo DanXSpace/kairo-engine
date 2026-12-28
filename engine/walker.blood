@@ -419,20 +419,19 @@ priv fn overhangs(a: Walker, feet: Vec3) -> bool {
 
 // Someone who stops with a shoe over an edge shuffles to a place where both
 // shoes stand flat, along eight directions and within 60 cm. It finishes the
-// step along the facing direction whenever flat ground is in reach, only
-// backing away if forward is blocked. The plan moves exactly as the walker
-// will, so each tick is one closer and this always ends. Returns this tick's
-// movement.
+// step along a direction within 60 degrees of facing unless backing away is
+// less than an eighth as far. The plan moves exactly as the walker will, so
+// each tick is one closer and this always ends. Returns this tick's movement.
 priv fn shuffle(a: Walker) -> Vec3 {
     let best = vec(0.0,0.0,0.0)
     if !near_step(a) || !overhangs(a,a.feet) { return best }
     let front = vec(-a.yaw.sin(),0.0,-a.yaw.cos())
-    let least = 6.0*SHUFFLE_STEPS.to_f64()+1.0
+    let least = 8.0*SHUFFLE_STEPS.to_f64()+1.0
     for x in [0.0f64,1.0,-1.0] {
         for z in [0.0f64,1.0,-1.0] {
             if x == 0.0 && z == 0.0 { continue }
             let step = scale(unit(vec(x,0.0,z)),0.01)
-            let cost = if dot(step,front) > 0.005 { 1.0 } else { 6.0 }
+            let cost = if dot(step,front) >= 0.0049 { 1.0 } else { 8.0 }
             let at = a.feet
             for i in 1..SHUFFLE_STEPS+1 {
                 if i.to_f64()*cost >= least { break }

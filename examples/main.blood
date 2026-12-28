@@ -66,6 +66,7 @@ priv fn run_demo() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
     let g = geometry()
     let rig: Option<WalkerRig> = .None
     let layout_path: Option<str> = .None
+    let layout_kit: Option<Kit> = .None
     let pixels: Vec<u8> = []
     if headless != 0 {
         let i: i32 = 0
@@ -105,6 +106,7 @@ priv fn run_demo() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
                 initial = room_view(mut items,kit,view,initial)
             }
             layout_path = .Some(chosen)
+            layout_kit = .Some(kit)
         } else {
             if demo == 4 {
                 initial = benchmark_grid(mut items)
@@ -118,7 +120,7 @@ priv fn run_demo() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
         bake_contacts(items, mut pixels)
     }
 
-    let config = Config { width: width, height: height, frames: frames, offscreen: offscreen, headless: headless, fixed: fixed, capture: capture, triangle_only: demo == 1, normals: normals, auto_pick: auto_pick, initial, sky, rig, layout_path }
+    let config = Config { width: width, height: height, frames: frames, offscreen: offscreen, headless: headless, fixed: fixed, capture: capture, triangle_only: demo == 1, normals: normals, auto_pick: auto_pick, initial, sky, rig, layout_path, layout_kit }
     let clock = timeline()
     let status = run(config, mut items, g, pixels, mut clock)
     if population > 0 {

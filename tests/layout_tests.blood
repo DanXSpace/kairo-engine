@@ -245,4 +245,13 @@ test "group-only layout decode refuses layouts with spawned props and leaves the
     let bad = "{\"version\":1,\"groups\":[{\"id\":\"plant_lounge\",\"x\":-4.53,\"y\":0.2352,\"z\":2.93}],\"spawned\":[{\"id\":\"crate_1\",\"kind\":\"crate\",\"x\":-4.53,\"y\":0.26,\"z\":2.93,\"yaw\":0.0,\"scale\":1.0}]}"
     assert !decode_layout(mut w,bad)
     for i in 0..w.groups.len() { assert distance(w.groups[i].anchor,before.groups[i].anchor) == 0.0 }
+    // Full layout reload accepts valid spawned props and removes them when reloaded without spawns.
+    let valid = "{\"version\":1,\"groups\":[],\"spawned\":[{\"id\":\"crate_1\",\"kind\":\"crate\",\"x\":-1.0,\"y\":0.26,\"z\":-0.5,\"yaw\":0.0,\"scale\":1.0}]}"
+    assert decode_full_layout(mut w,kit,valid)
+    assert find_group_by_id(w,"crate_1") is .Some(_)
+    let saved = encode_layout(w)
+    assert decode_full_layout(mut w,kit,saved)
+    assert find_group_by_id(w,"crate_1") is .Some(_)
+    assert decode_full_layout(mut w,kit,"{\"version\":1,\"groups\":[],\"spawned\":[]}")
+    assert find_group_by_id(w,"crate_1") is .None
 }

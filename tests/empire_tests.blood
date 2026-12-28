@@ -712,12 +712,12 @@ test "owed waiting distance stays bounded on multi-step climbs" {
 
 test "repeated short and diagonal key taps climb the plaza terrace" {
     let (_, w) = plaza()
-    // Straight 3-tick taps from the terrace front (Codex repro) and 3-tick /
-    // 8-tick 45-degree diagonal taps (Opus repros) must all climb.
+    // Straight 3-tick taps and 45-degree / 60-degree diagonal taps must all climb.
     for (x, z, dx, dz, on, off) in [
         (1.4f64, 2.6f64, 0.0f64, -1.0f64, 3i32, 30i32),
         (-2.4, 2.5, 0.0, -1.0, 3, 20),
         (-2.4, 2.5, 1.0, -1.0, 8, 30),
+        (-2.2, 2.48, 0.8660254, -0.5, 5, 30),
     ] {
         let a = walker_at(w,x,0.0,z)
         let climbed = false
