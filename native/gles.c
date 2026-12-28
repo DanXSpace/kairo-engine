@@ -152,17 +152,33 @@ int32_t kairo_environment(const uint8_t *data,size_t len,int32_t floor_id) {
     return glGetError()==GL_NO_ERROR;
 }
 
-static GLuint shader(GLenum type, const char *path) {
+static int read_shader(const char *path, char *source, size_t capacity) {
     FILE *file=fopen(path,"rb");
     if (!file) { perror(path); return 0; }
-    char source[32768], log[2048];
-    size_t n=fread(source,1,sizeof source,file);
-    int ok=feof(file) && !ferror(file);
+    size_t n=fread(source,1,capacity,file);
+    int ok=n<capacity && feof(file) && !ferror(file);
     fclose(file);
     if (!ok) { fprintf(stderr,"Shader unreadable or too large: %s\n",path); return 0; }
+    source[n]='\0';
+    return 1;
+}
+
+static GLuint shader(GLenum type, const char *path) {
+    char source[32768], skinning[4096], log[2048];
+    if (!read_shader(path,source,sizeof source)) return 0;
+    // GLES accepts multiple source strings but has no standard #include.
+    static const char marker[]="#include \"skinning.glsl\"";
+    const char *parts[]={source,NULL,NULL};
+    char *include=strstr(source,marker);
+    if (include) {
+        if (!read_shader("shaders/skinning.glsl",skinning,sizeof skinning)) return 0;
+        *include='\0';
+        parts[1]=skinning;
+        parts[2]=include+sizeof marker-1;
+    }
     GLuint s=glCreateShader(type);
-    const char *p=source;
-    glShaderSource(s,1,&p,(GLint[]){(GLint)n});
+    glShaderSource(s,include?3:1,parts,NULL);
+    GLint ok;
     glCompileShader(s);
     glGetShaderiv(s,GL_COMPILE_STATUS,&ok);
     if (ok) return s;
