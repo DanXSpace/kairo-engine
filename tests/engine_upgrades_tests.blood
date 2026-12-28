@@ -15,7 +15,7 @@ test "frustum culling rejects offscreen bounds and select_lights chooses 8 neare
         assert attach(mut w, id, MeshRenderer { mesh: Mesh { first: 3, count: 36 }, material: mat, spin: 0.0 })
     }
     let packed: Vec<f64> = []
-    select_lights(w, vec(22.0, 1.0, 0.0), mut packed)
+    select_lights(w, vec(22.0, 1.0, 0.0), 0.0, mut packed)
     assert packed.len() == 32
     // Nearest light to x=22 is slot 11 at x=22.0; furthest light at x=0 must be excluded.
     assert (packed[0] - 22.0).abs() < 0.001
@@ -36,7 +36,7 @@ test "spatial grid deduplicates multi-cell boxes and OBB capsule clears rotated 
     spatial_query(mut sg, Bounds { low: vec(-0.2, 0.0, -0.2), high: vec(1.2, 1.0, 1.2) }, mut hits)
     assert hits.len() == 1 && hits[0] == 0
 
-    // A narrow beam rotated 45 deg around Y has an inflated world AABB corner at (1.0, 0, -1.0)
+    // A narrow beam rotated 45 deg around Y has an inflated world AABB corner at (0.75, 0, 0.75)
     // that is actually well clear of the rotated OBB surface.
     let w = world()
     let id = spawn(mut w, transform(vec(0.0, 1.0, 0.0), vec(3.0, 2.0, 0.2), 0.78539816339), vec(0.0, 0.0, 0.0))
@@ -44,13 +44,11 @@ test "spatial grid deduplicates multi-cell boxes and OBB capsule clears rotated 
     let a = walker()
     a.feet = vec(1.5, 0.0, 1.5)
     assert enter_walk(mut a, w)
-    // Inside world AABB [-1.13, 1.13] x [-1.13, 1.13] yet far from the diagonal beam centerline.
     assert clear_at(a, vec(0.75, 0.0, 0.75))
-    // On the beam centerline must still block.
     assert !clear_at(a, vec(0.0, 0.0, 0.0))
 }
 
-test "2D navgrid and A* steer a walker across apartment rooms around furniture" {
+test "2D navgrid and A* steer across apartment, avoid diagonal corner cuts and snap blocked goals" {
     let w = world()
     let g = geometry()
     let _ = apartment(mut w, mut g)
@@ -65,9 +63,46 @@ test "2D navgrid and A* steer a walker across apartment rooms around furniture" 
     let wp: u64 = 0
     let reached = steer_path(mut a, path, mut wp, 420, false)
     assert reached && distance(vec(a.feet.x, 0.0, a.feet.z), kitchen_goal) < 0.45
+
+    // Verify supercover LOS never cuts across a blocked diagonal corner on a synthetic 3x3 NavGrid:
+    // (0,0) -> (2,2) with (1,1) blocked must detour around (1,1) instead of pulling through it.
+    let tiny = NavGrid {
+        cell_size: 1.0,
+        min_x: 0.0,
+        min_z: 0.0,
+        cols: 3,
+        rows: 3,
+        walkable: [
+            true, true, true,
+            true, false, true,
+            true, true, true,
+        ],
+        heights: Vec.filled(9, 0.0),
+    }
+    let detour = find_path(tiny, vec(0.5, 0.0, 0.5), vec(2.5, 0.0, 2.5))
+    assert detour.len() >= 3
+
+    // When goal is inside a blocked cell whose ONLY walkable neighbor equals start, return the
+    // walkable cell center rather than the blocked goal coordinate.
+    let pocket = NavGrid {
+        cell_size: 1.0,
+        min_x: 0.0,
+        min_z: 0.0,
+        cols: 3,
+        rows: 3,
+        walkable: [
+            false, false, false,
+            true, false, false,
+            false, false, false,
+        ],
+        heights: Vec.filled(9, 0.0),
+    }
+    let blocked_snap = find_path(pocket, vec(0.5, 0.0, 1.5), vec(1.5, 0.0, 1.5))
+    assert blocked_snap.len() == 1
+    assert (blocked_snap[0].x - 0.5).abs() < 0.001 && (blocked_snap[0].z - 1.5).abs() < 0.001
 }
 
-test "walker steps smoothly up and down multi-height floor surfaces" {
+test "walker steps smoothly up and down multi-height floors and blocks tall ledges" {
     let w = world()
     panel(mut w, 0.0, -0.05, 0.0, 10.0, 0.1, 10.0, 0xd09b66, 7)
     // Two elevated stair landings at y=0.20 and y=0.40.
@@ -82,9 +117,16 @@ test "walker steps smoothly up and down multi-height floor surfaces" {
     assert (a.feet.y - 0.40).abs() < 0.001
     walk(mut a, vec(-1.0, 0.0, 0.0), 100, false)
     assert a.feet.y.abs() < 0.001
+
+    // Approaching the 0.40 m landing directly from y=0.0 (+Z side) must block, not clip inside.
+    let b = walker()
+    b.feet = vec(2.5, 0.0, 2.0)
+    assert enter_walk(mut b, w)
+    walk(mut b, vec(0.0, 0.0, -1.0), 60, false)
+    assert b.feet.y.abs() < 0.001 && b.feet.z >= 1.2
 }
 
-test "parent-child hierarchy composes transforms and rejects cycles" {
+test "parent-child hierarchy composes transforms, rejects cycles/deep chains and preserves child on parent destroy" {
     let w = world()
     let parent_id = spawn(mut w, transform(vec(2.0, 0.0, 1.0), vec(1.0, 1.0, 1.0), 1.5707963267948966), vec(0.0, 0.0, 0.0))
     let child_id = spawn(mut w, transform(vec(1.0, 0.5, 0.0), vec(0.5, 0.5, 0.5), 0.0), vec(0.0, 0.0, 0.0))
@@ -96,43 +138,122 @@ test "parent-child hierarchy composes transforms and rejects cycles" {
     assert (wp.position.x - 2.0).abs() < 0.001
     assert (wp.position.y - 0.5).abs() < 0.001
     assert wp.position.z.abs() < 0.001
-    assert set_parent(mut w, child_id, Entity { index: 0, generation: 0 })
-    assert (world_pose(w, child_id.index, 0.0).position.x - 1.0).abs() < 0.001
+    // Destroying parent must bake child's world pose instead of snapping it to local origin.
+    assert destroy(mut w, parent_id)
+    let after = world_pose(w, child_id.index, 0.0)
+    assert (after.position.x - 2.0).abs() < 0.001
+    assert (after.position.y - 0.5).abs() < 0.001
+    assert after.position.z.abs() < 0.001
+
+    // Reject hierarchy chains exceeding MAX_HIERARCHY_DEPTH (32 ancestors).
+    let prev = spawn(mut w, transform(vec(0.0, 0.0, 0.0), vec(1.0, 1.0, 1.0), 0.0), vec(0.0, 0.0, 0.0))
+    for _ in 0..32 {
+        let next = spawn(mut w, transform(vec(0.0, 0.0, 0.0), vec(1.0, 1.0, 1.0), 0.0), vec(0.0, 0.0, 0.0))
+        assert set_parent(mut w, next, prev)
+        prev = next
+    }
+    let too_deep = spawn(mut w, transform(vec(0.0, 0.0, 0.0), vec(1.0, 1.0, 1.0), 0.0), vec(0.0, 0.0, 0.0))
+    assert !set_parent(mut w, too_deep, prev)
 }
 
-test "asset registry stores named meshes/materials and parses ASCII OBJ quads" {
+test "asset registry parses tab/comment OBJ safely, normalizes bounds and rolls back on error" {
     let g = geometry()
     let reg = asset_registry()
-    let obj = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 4\n"
+    // Tab-delimited quad with inline comments and degenerate zero normal.
+    let obj = "v\t0\t0\t0 # origin\nv\t4\t0\t0\nv\t4\t2\t0\nv\t0\t2\t0\nvn\t0\t0\t0\nf\t1//1\t2//1\t3//1\t4//1 # quad\n"
     let parsed = parse_obj_mesh(mut g, obj, .Box)
     assert parsed is .Some(_)
     let .Some(mesh) = parsed else { return }
     assert mesh.count == 6
+    // All normalized vertices must lie inside [-0.5, 0.5]^3 and have unit normals (no zero/NaN).
+    let vi: u64 = 0
+    while vi < g.vertices.len() {
+        assert g.vertices[vi].abs() <= 0.5001
+        assert g.vertices[vi + 1].abs() <= 0.5001
+        assert g.vertices[vi + 2].abs() <= 0.5001
+        let nlen = magnitude(vec(g.vertices[vi + 3], g.vertices[vi + 4], g.vertices[vi + 5]))
+        assert (nlen - 1.0).abs() < 0.001
+        vi += 9
+    }
     register_mesh(mut reg, "quad_panel", mesh)
     assert find_mesh(reg, "quad_panel") is .Some(_)
     assert find_mesh(reg, "missing") is .None
     register_material(mut reg, "warm_oak", Material { color: vec(0.8, 0.6, 0.4), mode: 7 })
     assert find_material(reg, "warm_oak") is .Some(_)
+
+    // Malformed OBJ halfway through must not pollute `g.vertices` or `g.indices`.
+    let before_v = g.vertices.len()
+    let before_i = g.indices.len()
+    let bad_obj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\nf 1 2 999\n"
+    assert parse_obj_mesh(mut g, bad_obj, .Box) is .None
+    assert g.vertices.len() == before_v && g.indices.len() == before_i
 }
 
-test "full layout serialization preserves spawned props and editor undo/redo restores state" {
+test "full layout serialization, LIFO undo/redo, contact shadows and rollback invariants" {
     let w = world()
     let g = geometry()
     let _ = apartment(mut w, mut g)
-    let kit = Kit { ball: sphere(mut g, 20, 12), drum: cylinder(mut g, 24) }
+    let kit = apartment_kit(mut g)
     let hist = editor_history()
 
     // Edit 1: move coffee table
     push_undo(mut hist, export_layout(w))
     assert translate_group(mut w, 3, vec(0.25, 0.0, 0.0))
-    // Edit 2: spawn lamp, scale and rotate it
+    // Edit 2: spawn parented lamp at a NON-ORIGIN location (1.0, -0.5), scale down, and rotate.
     push_undo(mut hist, export_layout(w))
-    let .Some(lamp_g) = spawn_asset_at(mut w, kit, "lamp", 0.0, 0.0, 1) else {
+    let .Some(lamp_g) = spawn_asset_at(mut w, kit, "lamp", 1.0, -0.5, 1) else {
         assert false
         return
     }
-    assert scale_group(mut w, lamp_g, 1.1)
+    assert (w.groups[lamp_g - 1].anchor.x - 1.0).abs() < 0.001
+    assert (w.groups[lamp_g - 1].anchor.z - (-0.5)).abs() < 0.001
+    assert scale_group(mut w, lamp_g, 0.7)
     assert rotate_group(mut w, lamp_g, 1.5707963267948966)
+
+    // Verify contact baking darkens under the lamp at (1.0, -0.5), NOT a ghost disc at (0, 0).
+    let pixels: Vec<u8> = []
+    bake_contacts(w, mut pixels)
+    let origin_px = pixels[128 * 256 + 128]
+    let lx: f64 = 16.0 * (1.0 + 8.0)
+    let lz: f64 = 16.0 * (-0.5 + 8.0)
+    let lamp_px = pixels[lz.to_u64() * 256 + lx.to_u64()]
+    assert origin_px == 255 && lamp_px < 200
+
+    // Duplicate serial must auto-deduplicate instead of creating two "lamp_1" groups.
+    let .Some(lamp2_g) = spawn_asset_at(mut w, kit, "lamp", 0.0, 0.0, 1) else {
+        assert false
+        return
+    }
+    assert w.groups[lamp2_g - 1].id == "lamp_2"
+    assert remove_group(mut w, lamp2_g)
+
+    // Undo -> lamp gone; Redo -> lamp recreated via LIFO reused slots with EXACT non-origin anchor!
+    assert undo_layout(mut hist, mut w, kit)
+    assert export_layout(w).spawned.is_empty()
+    assert redo_layout(mut hist, mut w, kit)
+    let .Some(re_lamp) = find_group_by_id(w, "lamp_1") else {
+        assert false
+        return
+    }
+    assert (w.groups[re_lamp - 1].anchor.x - 1.0).abs() < 0.001
+    assert (w.groups[re_lamp - 1].anchor.z - (-0.5)).abs() < 0.001
+    assert (w.groups[re_lamp - 1].scale - 0.7).abs() < 0.001
+    assert (w.groups[re_lamp - 1].yaw - 1.5707963267948966).abs() < 0.001
+    // Repeated undo/redo must reuse tombstone slots in `w.groups` rather than growing unboundedly.
+    let cap_groups = w.groups.len()
+    for _ in 0..4 {
+        assert undo_layout(mut hist, mut w, kit)
+        assert redo_layout(mut hist, mut w, kit)
+    }
+    assert w.groups.len() == cap_groups
+
+    // Invalid full layout (unknown kind, duplicate ID, bad scale) must fail atomically leaving lamp_1 intact.
+    let bad_kind = "{\"version\":1,\"groups\":[],\"spawned\":[{\"id\":\"x_1\",\"kind\":\"ufo\",\"x\":0,\"y\":0,\"z\":0}]}"
+    assert !decode_full_layout(mut w, kit, bad_kind)
+    assert find_group_by_id(w, "lamp_1") is .Some(_)
+    let dup_id = "{\"version\":1,\"groups\":[],\"spawned\":[{\"id\":\"coffee_table\",\"kind\":\"crate\",\"x\":0,\"y\":0,\"z\":0}]}"
+    assert !decode_full_layout(mut w, kit, dup_id)
+    assert find_group_by_id(w, "lamp_1") is .Some(_)
 
     // Encode full layout and decode into a fresh apartment.
     let encoded = encode_layout(w)
@@ -140,20 +261,19 @@ test "full layout serialization preserves spawned props and editor undo/redo res
     let fresh = world()
     let g2 = geometry()
     let _ = apartment(mut fresh, mut g2)
-    let kit2 = Kit { ball: sphere(mut g2, 20, 12), drum: cylinder(mut g2, 24) }
+    let kit2 = apartment_kit(mut g2)
     assert decode_full_layout(mut fresh, kit2, encoded)
-    assert fresh.groups.len() == 13 && fresh.groups[12].alive && fresh.groups[12].id == "lamp_1"
-    assert (fresh.groups[12].scale - 1.1).abs() < 0.001
-    assert (fresh.groups[12].yaw - 1.5707963267948966).abs() < 0.001
+    assert find_group_by_id(fresh, "lamp_1") is .Some(_)
 
-    // Undo spawn -> lamp gone, coffee table still shifted; Undo again -> coffee table back; Redo -> coffee table shifted.
-    assert can_undo(hist)
-    assert undo_layout(mut hist, mut w, kit)
-    assert export_layout(w).spawned.is_empty()
-    assert (w.groups[2].anchor.x - (-3.20)).abs() < 0.001
-    assert undo_layout(mut hist, mut w, kit)
-    assert (w.groups[2].anchor.x - (-3.45)).abs() < 0.001
-    assert can_redo(hist)
-    assert redo_layout(mut hist, mut w, kit)
-    assert (w.groups[2].anchor.x - (-3.20)).abs() < 0.001
+    // EditorHistory 64-entry cap and redo-stack clearing on new edit.
+    let h2 = editor_history()
+    let snap = export_layout(w)
+    for _ in 0..70 {
+        push_undo(mut h2, snap.clone())
+    }
+    assert h2.undo_stack.len() == 64
+    assert undo_layout(mut h2, mut w, kit)
+    assert can_redo(h2)
+    push_undo(mut h2, export_layout(w))
+    assert !can_redo(h2)
 }

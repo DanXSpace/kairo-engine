@@ -3,6 +3,9 @@ namespace kairo
 @derive(Copy)
 pub struct FrameStats { pub draws: i32, pub triangles: i32 }
 
+@derive(Copy)
+pub struct RenderFlags { pub normals: bool, pub draw_body: bool }
+
 pub struct Frustum {
     pub left: Vec4,
     pub right: Vec4,
@@ -70,14 +73,14 @@ pub fn submit_matrix(slot: i32, m: Mat4, mut buffer: Vec<f64>) needs { Native } 
     Native.matrix(slot, buffer)
 }
 
-// Select up to 8 closest visible local lights around `focus`.
-pub fn select_lights(w: World, focus: Vec3, mut out: Vec<f64>) {
+// Select up to 8 closest visible local lights around `focus` at render `time`.
+pub fn select_lights(w: World, focus: Vec3, time: f64, mut out: Vec<f64>) {
     out.clear()
     let indices: Vec<u64> = []
     let dists: Vec<f64> = []
     for i in 0..w.slots.len() {
         if visible(w, i) && w.visuals[i].material.power > 0.0 {
-            let p = world_pose(w, i, 0.0).position
+            let p = world_pose(w, i, time).position
             let d = distance(p, focus)
             indices.push(i)
             dists.push(d)
@@ -101,7 +104,7 @@ pub fn select_lights(w: World, focus: Vec3, mut out: Vec<f64>) {
         }
         chosen[best_k] = true
         let slot = indices[best_k]
-        let p = world_pose(w, slot, 0.0).position
+        let p = world_pose(w, slot, time).position
         column(mut out, homogeneous(p, w.visuals[slot].material.power))
     }
 }
@@ -148,6 +151,22 @@ pub fn render_shadow_pass(w: World, focus: Vec3, time: f64, mut scratch: Vec<f64
     return ok
 }
 
+pub fn render_shadow_pass_with_body(w: World, body: World, has_body: bool, focus: Vec3, time: f64, mut scratch: Vec<f64>) -> bool needs { Native } {
+    let lvp = shadow_matrix(focus, 18.0)
+    scratch.clear()
+    column(mut scratch, lvp.a)
+    column(mut scratch, lvp.b)
+    column(mut scratch, lvp.c)
+    column(mut scratch, lvp.d)
+    Native.shadow_begin(scratch)
+    let ok = draw_shadow_casters(w, time)
+    if ok && has_body {
+        ok = draw_shadow_casters(body, time)
+    }
+    Native.shadow_end()
+    return ok
+}
+
 pub fn draw_shadow_casters(w: World, time: f64) -> bool needs { Native } {
     let batches: Vec<MeshBatch> = []
     for i in 0..w.slots.len() {
@@ -176,8 +195,7 @@ pub fn draw_shadow_casters(w: World, time: f64) -> bool needs { Native } {
     return true
 }
 
-pub fn render(w: World, vp: Mat4, time: f64, mut scratch: Vec<f64>, normals: bool, selection: Entity, sky: Vec3, mut stats: FrameStats) -> bool needs { Native } {
-    let focus = vec(0.0, 0.0, 0.0)
+pub fn render(w: World, vp: Mat4, focus: Vec3, time: f64, mut scratch: Vec<f64>, normals: bool, selection: Entity, sky: Vec3, mut stats: FrameStats) -> bool needs { Native } {
     if !normals {
         if !render_shadow_pass(w, focus, time, mut scratch) {
             return false
@@ -185,11 +203,32 @@ pub fn render(w: World, vp: Mat4, time: f64, mut scratch: Vec<f64>, normals: boo
     }
     Native.begin(1, sky.x, sky.y, sky.z)
     submit_matrix(0, vp, mut scratch)
-    select_lights(w, focus, mut scratch)
+    select_lights(w, focus, time, mut scratch)
     Native.lights(scratch)
     stats.draws = 0
     stats.triangles = 0
     return draw_objects_culled(w, vp, time, mut scratch, normals, selection, mut stats)
+}
+
+pub fn render_with_body(w: World, body: World, vp: Mat4, focus: Vec3, time: f64, mut scratch: Vec<f64>, flags: RenderFlags, selection: Entity, sky: Vec3, mut stats: FrameStats) -> bool needs { Native } {
+    if !flags.normals {
+        if !render_shadow_pass_with_body(w, body, flags.draw_body, focus, time, mut scratch) {
+            return false
+        }
+    }
+    Native.begin(1, sky.x, sky.y, sky.z)
+    submit_matrix(0, vp, mut scratch)
+    select_lights(w, focus, time, mut scratch)
+    Native.lights(scratch)
+    stats.draws = 0
+    stats.triangles = 0
+    if !draw_objects_culled(w, vp, time, mut scratch, flags.normals, selection, mut stats) {
+        return false
+    }
+    if flags.draw_body && !draw_objects(body, time, mut scratch, flags.normals, selection, mut stats) {
+        return false
+    }
+    return true
 }
 
 pub fn draw_objects(w: World, time: f64, mut scratch: Vec<f64>, normals: bool, selection: Entity, mut stats: FrameStats) -> bool needs { Native } {

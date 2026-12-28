@@ -99,6 +99,13 @@ pub fn destroy(mut w: World, id: Entity) -> bool {
     if !valid(w, id) {
         return false
     }
+    // Preserve world transforms of any surviving direct children before removing the parent.
+    for c in 0..w.slots.len() {
+        if w.slots[c].alive && w.slots[c].parent.generation != 0 && w.slots[c].parent.index == id.index && w.slots[c].parent.generation == id.generation {
+            w.poses[c] = world_pose(w, c, 0.0)
+            w.slots[c].parent = Entity { index: 0, generation: 0 }
+        }
+    }
     w.slots[id.index].alive = false
     w.slots[id.index].generation += 1
     w.slots[id.index].next = w.free_head
@@ -146,17 +153,22 @@ pub fn set_parent(mut w: World, child: Entity, parent: Entity) -> bool {
     if !valid(w, parent) || child.index == parent.index {
         return false
     }
-    // Reject cycles by walking ancestors of `parent`.
+    // Reject cycles and chains deeper than MAX_HIERARCHY_DEPTH (32) by walking ancestors of `parent`.
     let cur = parent
-    for _ in 0..64 {
+    let reached_root = for _ in 0..32 {
         let p = w.slots[cur.index].parent
         if p.generation == 0 || !valid(w, p) {
-            break
+            break true
         }
         if p.index == child.index {
             return false
         }
         cur = p
+    } else {
+        false
+    }
+    if !reached_root {
+        return false
     }
     w.slots[child.index].parent = parent
     return true

@@ -36,7 +36,7 @@ void main() {
     v_shadow = ubo.lightVp * vec4(world, 1.0);
     surface = vec3(0.0, 1.0, 0.0);
     if (m == 0) {
-        gl_Position = vec4(position, 1.0);
+        gl_Position = vec4(position.xy, position.z * 0.5 + 0.5, 1.0);
     } else {
         surface = transpose(inverse(mat3(M))) * normal;
         vec4 clip = ubo.vp * vec4(world, 1.0);

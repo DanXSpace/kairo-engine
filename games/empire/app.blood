@@ -1,6 +1,30 @@
 namespace kairo.empire
 
-priv fn proximity_prompt(state: EmpireState, a: kairo.Walker) -> str {
+priv fn desk_center(w: kairo.World) -> kairo.Vec3 {
+    if kairo.find_group_by_id(w, "desk_set") is .Some(gnum) {
+        if kairo.group_bounds(w, gnum) is .Some(b) {
+            return kairo.vec((b.low.x + b.high.x) * 0.5, 0.0, (b.low.z + b.high.z) * 0.5)
+        }
+    }
+    return kairo.vec(2.0, 0.0, 2.35)
+}
+
+priv fn desk_study_target(w: kairo.World) -> kairo.Vec3 {
+    if kairo.find_group_by_id(w, "desk_set") is .Some(gnum) {
+        if kairo.group_bounds(w, gnum) is .Some(b) {
+            // Stand comfortably clear in front of the desk on its room-facing side.
+            return kairo.vec(b.low.x - 0.55, 0.0, (b.low.z + b.high.z) * 0.5)
+        }
+    }
+    return kairo.vec(1.15, 0.0, 2.2)
+}
+
+priv fn near_desk(w: kairo.World, p: kairo.Vec3) -> bool {
+    let dc = desk_center(w)
+    return kairo.distance(kairo.vec(p.x, 0.0, p.z), dc) < 1.55
+}
+
+priv fn proximity_prompt(state: EmpireState, w: kairo.World, a: kairo.Walker) -> str {
     if !resident_at_home(state) {
         return "AT WORK - CLICK +2H OR WAIT TO RETURN"
     }
@@ -11,7 +35,7 @@ priv fn proximity_prompt(state: EmpireState, a: kairo.Walker) -> str {
     if p.x < -1.2 && p.z < -1.5 {
         return "NEAR KITCHEN - PRESS F TO COOK"
     }
-    if p.x > 1.0 && p.x < 3.5 && p.z > 1.45 {
+    if near_desk(w, p) {
         return "NEAR DESK - PRESS F TO STUDY"
     }
     return "WASD WALK / F INTERACT / V CAMERA"
@@ -44,13 +68,14 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
     kairo.cube(mut g)
     kairo.plane(mut g)
     let initial_overview = kairo.apartment(mut items, mut g)
+    let kit = kairo.apartment_kit(mut g)
     let overview = initial_overview
     let rig_ball = kairo.sphere(mut g, 16, 10)
 
-    // Optionally apply an apartment furniture layout edited in kairo-editor.
+    // Optionally apply a full apartment lot layout edited in kairo-editor (including spawned props).
     if std.sys.Env.var("KAIRO_LAYOUT") is .Some(lp) && !lp.is_empty() {
         let exists = try { std.sys.Fs.exists(lp)? } catch { std.sys.IoError { .. } => false }
-        if exists && !kairo.load_layout(mut items, lp) {
+        if exists && !kairo.load_full_layout(mut items, kit, lp) {
             return 2
         }
     }
@@ -87,6 +112,7 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
     let nav = kairo.build_nav_grid(items, 0.25)
     let auto_path: Vec<kairo.Vec3> = []
     let auto_wp: u64 = 0
+    let auto_stall: i32 = 0
     let visual_loaded = false
     if resident_at_home(state) && kairo.enter_walk(mut a, items) {
         kairo.resident(mut a, rig_ball)
@@ -158,20 +184,27 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
         // Draw HUD and handle button actions before syncing visual resident presence.
         let prev_act = state.resident.activity
         canvas.verts.clear()
-        let prompt = proximity_prompt(state, a)
+        let prompt = proximity_prompt(state, items, a)
         let hit_ui = draw_empire_hud(mut state, mut ctrl, save_path, prompt, win_w, win_h, mx, my, clicked, mut canvas)
 
-        // When player clicks COOK or STUDY from the HUD, autonomously pathfind to the kitchen or desk via A*.
-        if prev_act != state.resident.activity && visual_loaded && a.posture == .Standing {
-            if state.resident.activity == .Cooking {
-                auto_path = kairo.find_path(nav, a.feet, kairo.vec(-2.6, 0.0, -2.0))
+        // When player clicks COOK or STUDY from the HUD, stand up if resting and autonomously pathfind via A*.
+        if prev_act != state.resident.activity && visual_loaded {
+            if state.resident.activity == .Cooking || state.resident.activity == .Studying {
+                if a.posture != .Standing {
+                    kairo.interact(mut a)
+                }
+                let goal = if state.resident.activity == .Cooking {
+                    kairo.vec(-2.6, 0.0, -2.0)
+                } else {
+                    desk_study_target(items)
+                }
+                auto_path = kairo.find_path(nav, a.feet, goal)
                 auto_wp = 0
-            } else if state.resident.activity == .Studying {
-                auto_path = kairo.find_path(nav, a.feet, kairo.vec(2.4, 0.0, 2.0))
-                auto_wp = 0
+                auto_stall = 0
             } else {
                 auto_path.clear()
                 auto_wp = 0
+                auto_stall = 0
             }
         }
 
@@ -190,6 +223,9 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
         } else if !at_home && visual_loaded {
             a.active = false
             a.body = kairo.world()
+            auto_path.clear()
+            auto_wp = 0
+            auto_stall = 0
             visual_loaded = false
         }
 
@@ -198,28 +234,53 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
             if kairo.Native.key(1) != 0 || kairo.Native.key(2) != 0 || kairo.Native.key(3) != 0 || kairo.Native.key(4) != 0 {
                 auto_path.clear()
                 auto_wp = 0
+                auto_stall = 0
             }
+            let steered = false
             if !auto_path.is_empty() && a.posture == .Standing {
+                steered = true
+                let prev_feet = a.feet
                 if kairo.steer_path(mut a, auto_path, mut auto_wp, steps, false) {
                     auto_path.clear()
                     auto_wp = 0
+                    auto_stall = 0
+                } else if steps > 0 && a.blend <= 0.0 {
+                    if kairo.distance(prev_feet, a.feet) < 0.002 {
+                        auto_stall += steps
+                        if auto_stall > 24 {
+                            auto_path.clear()
+                            auto_wp = 0
+                            auto_stall = 0
+                        }
+                    } else {
+                        auto_stall = 0
+                    }
                 }
             }
             if ctrl.follow_cam {
                 let prev_posture = a.posture
-                let follow_view = kairo.control_walker(mut a, mut desired, dt, steps, false)
+                let follow_view = if steered {
+                    if kairo.Native.key(57) != 0 {
+                        kairo.interact(mut a)
+                    }
+                    kairo.follow_walker_camera(mut a, mut desired, dt)
+                } else {
+                    kairo.control_walker(mut a, mut desired, dt, steps, false)
+                }
                 // Only fire kitchen/desk F triggers when furniture interact did not claim the press.
                 if kairo.Native.key(57) != 0 && prev_posture == .Standing && a.posture == .Standing {
                     if a.feet.x < -1.2 && a.feet.z < -1.5 {
                         let _ = start_cook(mut state)
-                    } else if a.feet.x > 1.0 && a.feet.x < 3.5 && a.feet.z > 1.45 {
+                    } else if near_desk(items, a.feet) {
                         let _ = start_study(mut state)
                     }
                 }
                 sync_posture_activity(mut state, a.posture)
                 cam = follow_view
             } else {
-                kairo.walk(mut a, kairo.vec(0.0, 0.0, 0.0), steps, false)
+                if !steered {
+                    kairo.walk(mut a, kairo.vec(0.0, 0.0, 0.0), steps, false)
+                }
                 kairo.move_camera(mut overview, initial_overview, dt)
                 cam = overview
             }
@@ -230,7 +291,7 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
         }
         if clicked && hit_ui {
             canvas.verts.clear()
-            let _ = draw_empire_hud(mut state, mut ctrl, save_path, proximity_prompt(state, a), win_w, win_h, mx, my, false, mut canvas)
+            let _ = draw_empire_hud(mut state, mut ctrl, save_path, proximity_prompt(state, items, a), win_w, win_h, mx, my, false, mut canvas)
         }
         kairo.cutaway(mut items, kairo.backward(cam))
 
@@ -238,11 +299,7 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
 
         let aspect = win_w / std.num.max(1.0, win_h)
         let vp_mat = kairo.camera_matrix(cam, aspect)
-        if !kairo.render(items, vp_mat, kairo.render_time(clock), mut scratch, normals, kairo.Entity { index: 0, generation: 0 }, sky, mut stats) {
-            status = 5
-            break
-        }
-        if visual_loaded && !kairo.draw_objects(a.body, kairo.render_time(clock), mut scratch, normals, kairo.Entity { index: 0, generation: 0 }, mut stats) {
+        if !kairo.render_with_body(items, a.body, vp_mat, cam.focus, kairo.render_time(clock), mut scratch, kairo.RenderFlags { normals, draw_body: visual_loaded }, kairo.Entity { index: 0, generation: 0 }, sky, mut stats) {
             status = 5
             break
         }

@@ -40,7 +40,7 @@ float shadowFactor(vec3 n, vec3 sunDir) {
     if (shadowEnabled == 0) return 1.0;
     vec3 proj = v_shadow.xyz / v_shadow.w * 0.5 + 0.5;
     if (proj.x < 0.01 || proj.x > 0.99 || proj.y < 0.01 || proj.y > 0.99 || proj.z > 0.998) return 1.0;
-    float bias = max(0.003 * (1.0 - max(dot(n, sunDir), 0.0)), 0.0012);
+    float bias = max(0.0008 * (1.0 - max(dot(n, sunDir), 0.0)), 0.00025);
     float lit = 0.0;
     vec2 texel = vec2(1.0 / 2048.0);
     for (int dx = -1; dx <= 1; dx++) {

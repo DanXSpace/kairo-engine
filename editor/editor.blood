@@ -61,6 +61,40 @@ pub fn exit_play_mode(mut ed: EditorState, mut w: World, mut a: Walker, mut cloc
     return ed.saved_cam
 }
 
+priv fn selected_group_id(w: World, group: u64) -> str {
+    if group != 0 && group <= w.groups.len() && w.groups[group - 1].alive {
+        return w.groups[group - 1].id.clone()
+    }
+    return ""
+}
+
+priv fn remap_selection(w: World, prev_id: str) -> u64 {
+    if prev_id.is_empty() {
+        return 0
+    }
+    return match find_group_by_id(w, prev_id) {
+        .Some(g) => g,
+        .None => 0,
+    }
+}
+
+priv fn sync_next_serial(mut ed: EditorState, w: World) {
+    let highest = ed.next_serial
+    for g in w.groups {
+        if g.alive && !g.kind.is_empty() {
+            let parts = g.id.split("_")
+            if parts.len() >= 2 {
+                let tail = parts[parts.len() - 1]
+                let n: i64 = try { std.num.parse_i64(tail)? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+                if n > 0 && n.to_u64() >= highest {
+                    highest = n.to_u64() + 1
+                }
+            }
+        }
+    }
+    ed.next_serial = highest
+}
+
 priv fn rebake(w: World) needs { Native } {
     let map: Vec<u8> = []
     bake_contacts(w, mut map)
@@ -137,18 +171,24 @@ priv fn draw_editor_ui(
         let r_move = Rect { x, y: 6.0, w: 84.0, h: 28.0 }
         if ui_button(mut canvas, r_move, "MOVE", mx, my, ed.gizmo.mode == .Translate, teal) && clicked {
             ed.gizmo.mode = .Translate
+            ed.gizmo.active = .None
+            ed.drag_snapshot = .None
             ed.status = "GIZMO: MOVE"
         }
         x += 90.0
         let r_rot = Rect { x, y: 6.0, w: 92.0, h: 28.0 }
         if ui_button(mut canvas, r_rot, "ROTATE", mx, my, ed.gizmo.mode == .Rotate, teal) && clicked {
             ed.gizmo.mode = .Rotate
+            ed.gizmo.active = .None
+            ed.drag_snapshot = .None
             ed.status = "GIZMO: ROTATE"
         }
         x += 98.0
         let r_scl = Rect { x, y: 6.0, w: 86.0, h: 28.0 }
         if ui_button(mut canvas, r_scl, "SCALE", mx, my, ed.gizmo.mode == .Scale, teal) && clicked {
             ed.gizmo.mode = .Scale
+            ed.gizmo.active = .None
+            ed.drag_snapshot = .None
             ed.status = "GIZMO: SCALE"
         }
         x += 102.0
@@ -163,32 +203,52 @@ priv fn draw_editor_ui(
         x += 78.0
         let r_load = Rect { x, y: 6.0, w: 88.0, h: 28.0 }
         if ui_button(mut canvas, r_load, "RELOAD", mx, my, false, teal) && clicked {
+            let sel_id = selected_group_id(w, ed.selected_group)
             let before = export_layout(w)
-            if load_full_layout(mut w, kit, layout_path) {
+            let exists = try { std.sys.Fs.exists(layout_path)? } catch { std.sys.IoError { .. } => false }
+            if !exists {
+                ed.status = "NO SAVED LAYOUT"
+            } else if load_full_layout(mut w, kit, layout_path) {
                 push_undo(mut ed.history, before)
-                ed.selected_group = 0
+                sync_next_serial(mut ed, w)
+                ed.selected_group = remap_selection(w, sel_id)
                 changed = true
                 ed.status = "RELOADED LAYOUT"
             } else {
-                ed.status = "NO SAVED LAYOUT"
+                ed.selected_group = remap_selection(w, sel_id)
+                ed.status = "INVALID LAYOUT"
             }
         }
         x += 94.0
         let r_undo = Rect { x, y: 6.0, w: 68.0, h: 28.0 }
         if ui_button(mut canvas, r_undo, "UNDO", mx, my, can_undo(ed.history), amber) && clicked {
-            if undo_layout(mut ed.history, mut w, kit) {
-                ed.selected_group = 0
-                changed = true
-                ed.status = "UNDID EDIT"
+            let sel_id = selected_group_id(w, ed.selected_group)
+            if can_undo(ed.history) {
+                if undo_layout(mut ed.history, mut w, kit) {
+                    sync_next_serial(mut ed, w)
+                    ed.selected_group = remap_selection(w, sel_id)
+                    changed = true
+                    ed.status = "UNDID EDIT"
+                } else {
+                    ed.selected_group = remap_selection(w, sel_id)
+                    ed.status = "UNDO FAILED"
+                }
             }
         }
         x += 74.0
         let r_redo = Rect { x, y: 6.0, w: 68.0, h: 28.0 }
         if ui_button(mut canvas, r_redo, "REDO", mx, my, can_redo(ed.history), amber) && clicked {
-            if redo_layout(mut ed.history, mut w, kit) {
-                ed.selected_group = 0
-                changed = true
-                ed.status = "REDID EDIT"
+            let sel_id = selected_group_id(w, ed.selected_group)
+            if can_redo(ed.history) {
+                if redo_layout(mut ed.history, mut w, kit) {
+                    sync_next_serial(mut ed, w)
+                    ed.selected_group = remap_selection(w, sel_id)
+                    changed = true
+                    ed.status = "REDID EDIT"
+                } else {
+                    ed.selected_group = remap_selection(w, sel_id)
+                    ed.status = "REDO FAILED"
+                }
             }
         }
     }
@@ -521,34 +581,29 @@ pub fn run_editor() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
     cube(mut g)
     plane(mut g)
     let initial = apartment(mut items, mut g)
-    let kit = Kit { ball: sphere(mut g, 20, 12), drum: cylinder(mut g, 24) }
+    let kit = apartment_kit(mut g)
     let rig_ball = sphere(mut g, 16, 10)
-    // Register core meshes, materials and optional runtime OBJ asset in AssetRegistry.
+    let catalog = asset_catalog()
+    // Register core meshes and materials in AssetRegistry.
     let reg = asset_registry()
     register_mesh(mut reg, "cube", Mesh { first: 3, count: 36, shape: .Box })
     register_mesh(mut reg, "sphere", kit.ball)
     register_mesh(mut reg, "cylinder", kit.drum)
     register_material(mut reg, "oak", Material { color: rgb(0xc38e5d), mode: 9 })
     register_material(mut reg, "ceramic", Material { color: rgb(0xe6dcc8), mode: 8 })
-    if std.sys.Env.var("KAIRO_OBJ") is .Some(obj_path) && !obj_path.is_empty() {
-        let loaded: Option<str> = try { .Some(std.sys.Fs.read_text(obj_path)?) } catch { std.sys.IoError { .. } => .None, std.Malformed { .. } => .None }
-        if loaded is .Some(obj_text) {
-            if parse_obj_mesh(mut g, obj_text, .Box) is .Some(custom_mesh) {
-                register_mesh(mut reg, "custom_obj", custom_mesh)
-            }
-        }
-    }
     let _ = find_mesh(reg, "cube")
     let _ = find_material(reg, "oak")
+    let obj_text_opt: Option<str> = .None
+    if std.sys.Env.var("KAIRO_OBJ") is .Some(obj_path) && !obj_path.is_empty() {
+        let loaded: Option<str> = try { .Some(std.sys.Fs.read_text(obj_path)?) } catch { std.sys.IoError { .. } => .None, std.Malformed { .. } => .None }
+        let .Some(obj_text) = loaded else {
+            return 2
+        }
+        obj_text_opt = .Some(obj_text)
+    }
     let layout_path = match std.sys.Env.var("KAIRO_LAYOUT") {
         .Some(p) => if p.is_empty() { "build/apartment-layout.json" } else { p },
         .None => "build/apartment-layout.json",
-    }
-    if std.sys.Env.var("KAIRO_LAYOUT") is .Some(p) && !p.is_empty() {
-        let exists = try { std.sys.Fs.exists(p)? } catch { std.sys.IoError { .. } => false }
-        if exists && !load_full_layout(mut items, kit, p) {
-            return 2
-        }
     }
     let pixels: Vec<u8> = []
     bake_contacts(items, mut pixels)
@@ -562,14 +617,41 @@ pub fn run_editor() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
         Native.close()
         return 4
     }
+    // Stream optional KAIRO_OBJ mesh into GPU buffers at runtime via AssetRegistry + upload_geometry_update.
+    if obj_text_opt is .Some(obj_text) {
+        let .Some(custom_mesh) = parse_obj_mesh(mut g, obj_text, .Box) else {
+            Native.release()
+            Native.close()
+            return 2
+        }
+        register_mesh(mut reg, "custom", custom_mesh)
+        if !upload_geometry_update(g) {
+            Native.release()
+            Native.close()
+            return 4
+        }
+        kit.custom = custom_mesh
+        catalog.push(AssetDef { kind: "custom", title: "CUSTOM OBJ", tag: "OBJ", swatch: 0x7aa2f7 })
+    }
+    if std.sys.Env.var("KAIRO_LAYOUT") is .Some(p) && !p.is_empty() {
+        let exists = try { std.sys.Fs.exists(p)? } catch { std.sys.IoError { .. } => false }
+        if exists {
+            if !load_full_layout(mut items, kit, p) {
+                Native.release()
+                Native.close()
+                return 2
+            }
+            rebake(items)
+        }
+    }
 
     let ed = editor_state(initial)
+    sync_next_serial(mut ed, items)
     if auto_pick && items.groups.len() >= 3 {
         // Select coffee_table for deterministic offscreen inspector + gizmo captures.
         ed.selected_group = 3
         ed.status = "SELECTED coffee_table"
     }
-    let catalog = asset_catalog()
     let cam = initial
     let desired = walk_camera()
     let a = walker()
@@ -611,26 +693,40 @@ pub fn run_editor() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
         if !ed.playing {
             if Native.key(60) != 0 {
                 ed.gizmo.mode = .Translate
+                ed.gizmo.active = .None
+                ed.drag_snapshot = .None
                 ed.status = "GIZMO: MOVE"
             }
             if Native.key(61) != 0 {
                 ed.gizmo.mode = .Rotate
+                ed.gizmo.active = .None
+                ed.drag_snapshot = .None
                 ed.status = "GIZMO: ROTATE"
             }
             if Native.key(62) != 0 {
                 ed.gizmo.mode = .Scale
+                ed.gizmo.active = .None
+                ed.drag_snapshot = .None
                 ed.status = "GIZMO: SCALE"
             }
             if Native.key(58) != 0 {
                 ed.status = if save_layout(items, layout_path) { "SAVED LAYOUT" } else { "SAVE FAILED" }
             }
             if Native.key(59) != 0 {
+                let sel_id = selected_group_id(items, ed.selected_group)
                 let before = export_layout(items)
-                if load_full_layout(mut items, kit, layout_path) {
+                let exists = try { std.sys.Fs.exists(layout_path)? } catch { std.sys.IoError { .. } => false }
+                if !exists {
+                    ed.status = "NO SAVED LAYOUT"
+                } else if load_full_layout(mut items, kit, layout_path) {
                     push_undo(mut ed.history, before)
-                    ed.selected_group = 0
+                    sync_next_serial(mut ed, items)
+                    ed.selected_group = remap_selection(items, sel_id)
                     rebake(items)
                     ed.status = "RELOADED LAYOUT"
+                } else {
+                    ed.selected_group = remap_selection(items, sel_id)
+                    ed.status = "INVALID LAYOUT"
                 }
             }
             if Native.key(52) != 0 && ed.selected_group != 0 {
@@ -773,8 +869,8 @@ pub fn run_editor() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
 
         cpu += Native.now() - now
 
-        // Render directional shadow pass, then clear framebuffer and render 3D scene into editor viewport.
-        if !normals && !render_shadow_pass(items, cam.focus, render_time(clock), mut scratch) {
+        // Render directional shadow pass (including resident during Play Mode), then clear and draw 3D scene.
+        if !normals && !render_shadow_pass_with_body(items, a.body, ed.playing, cam.focus, render_time(clock), mut scratch) {
             status = 5
             break
         }
@@ -787,7 +883,7 @@ pub fn run_editor() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
             Entity { index: 0, generation: 0 }
         }
         submit_matrix(0, vp_mat, mut scratch)
-        select_lights(items, cam.focus, mut scratch)
+        select_lights(items, cam.focus, render_time(clock), mut scratch)
         Native.lights(scratch)
         stats.draws = 0
         stats.triangles = 0

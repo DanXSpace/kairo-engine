@@ -92,8 +92,7 @@ static void mat_ortho(double out[16], double height, double aspect, double near,
     out[15] = 1.0;
 }
 
-static void pack_instance(double dst[20], Vec3 pos, Vec3 size, double yaw,
-                          double r, double g, double b, int mode) {
+static void pack_model(double dst[16], Vec3 pos, Vec3 size, double yaw) {
     double c = cos(yaw), s = sin(yaw);
     /* Column 0: rotated (size.x, 0, 0) around Y */
     dst[0]  = c * size.x;  dst[1]  = 0.0;    dst[2]  = -s * size.x; dst[3]  = 0.0;
@@ -103,6 +102,11 @@ static void pack_instance(double dst[20], Vec3 pos, Vec3 size, double yaw,
     dst[8]  = s * size.z;  dst[9]  = 0.0;    dst[10] = c * size.z;  dst[11] = 0.0;
     /* Column 3: translation */
     dst[12] = pos.x;       dst[13] = pos.y;  dst[14] = pos.z;       dst[15] = 1.0;
+}
+
+static void pack_instance(double dst[20], Vec3 pos, Vec3 size, double yaw,
+                          double r, double g, double b, int mode) {
+    pack_model(dst, pos, size, yaw);
     /* Color + mode */
     dst[16] = r;           dst[17] = g;      dst[18] = b;           dst[19] = (double)mode;
 }
@@ -155,6 +159,28 @@ static void push_ui_rect(double *buf, size_t *n, double x, double y, double w, d
         buf[(*n)++] = b;
         buf[(*n)++] = a;
     }
+}
+
+static int read_ppm_pixel(const char *path, int x, int y, uint8_t rgb[3]) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    int w = 0, h = 0, maxv = 0;
+    if (fscanf(f, "P6 %d %d %d", &w, &h, &maxv) != 3 || w <= 0 || h <= 0 || maxv != 255) {
+        fclose(f);
+        return 0;
+    }
+    int c = fgetc(f);
+    if (c == EOF || x < 0 || x >= w || y < 0 || y >= h) {
+        fclose(f);
+        return 0;
+    }
+    long offset = ((long)y * (long)w + (long)x) * 3L;
+    if (fseek(f, offset, SEEK_CUR) != 0 || fread(rgb, 1, 3, f) != 3) {
+        fclose(f);
+        return 0;
+    }
+    fclose(f);
+    return 1;
 }
 
 int main(void) {
@@ -224,6 +250,15 @@ int main(void) {
         goto done;
     }
 
+    /* Defensive ABI guard checks */
+    if (!kairo_draw(0, 0, 0, 1.0, 1.0, 1.0) ||
+        kairo_draw_instanced(0, 3, NULL, 20) != 0 ||
+        kairo_ui(NULL, 18) != 0) {
+        fprintf(stderr, "ABI guard check failed\n");
+        status = 3;
+        goto done;
+    }
+
     /* -------- Pass 1: Kairo indexed triangle capture -------- */
     kairo_begin(0, 0.039, 0.055, 0.098);
     if (!kairo_draw(0, 3, 0, 1.0, 1.0, 1.0)) {
@@ -243,7 +278,7 @@ int main(void) {
         goto done;
     }
 
-    /* -------- Pass 2: Shadow pass + instanced 3D scene + UI bar -------- */
+    /* -------- Pass 2: Shadow pass + instanced 3D scene + depth-cleared gizmo + sub-viewport + UI -------- */
     double proj[16], view[16], vp[16];
     mat_perspective(proj, 0.85, 960.0 / 540.0, 0.1, 64.0);
     mat_look_at(view, v3(3.4, 2.8, 4.4), v3(0.0, 0.55, 0.0), v3(0.0, 1.0, 0.0));
@@ -293,8 +328,39 @@ int main(void) {
         goto done;
     }
 
-    /* Exercise clear_depth + UI overlay */
+    /* Depth-tested 3D draw after kairo_clear_depth() simulating a gizmo overlay inside the blue cube */
     kairo_clear_depth();
+    double gizmo_model[16];
+    pack_model(gizmo_model, v3(-0.65, 0.65, 0.15), v3(0.42, 0.42, 0.42), 0.25);
+    kairo_matrix(1, gizmo_model, 16);
+    if (!kairo_draw(cube_first, cube_count, 1, 0.15, 0.95, 0.25)) {
+        fprintf(stderr, "kairo_draw(gizmo) failed\n");
+        status = 7;
+        goto done;
+    }
+
+    /* Zero-size viewport draw must be cleanly clipped */
+    kairo_viewport(0, 0, 0, 0);
+    if (!kairo_draw(0, 3, 0, 1.0, 0.0, 0.0)) {
+        fprintf(stderr, "kairo_draw(clipped viewport) failed\n");
+        status = 7;
+        goto done;
+    }
+
+    /* Sub-viewport Y-flip check: OpenGL bottom-left (24, 36, 120, 90) -> top-left y in [414, 504) */
+    kairo_viewport(24, 36, 120, 90);
+    kairo_clear_depth();
+    double inset_model[16];
+    pack_model(inset_model, v3(0.0, 0.55, 0.0), v3(1.5, 1.5, 1.5), 0.35);
+    kairo_matrix(1, inset_model, 16);
+    if (!kairo_draw(cube_first, cube_count, 10, 0.95, 0.15, 0.85)) {
+        fprintf(stderr, "kairo_draw(sub-viewport) failed\n");
+        status = 7;
+        goto done;
+    }
+
+    /* Restore full viewport and draw UI overlay */
+    kairo_viewport(0, 0, 960, 540);
     double ui_verts[72];
     size_t ui_n = 0;
     push_ui_rect(ui_verts, &ui_n, 0.0, 0.0, 960.0, 36.0, 0.10, 0.13, 0.17, 0.96);
@@ -317,16 +383,51 @@ int main(void) {
         goto done;
     }
 
-    /* Exercise reupload + texture update */
+    /* -------- Pass 3: Post-kairo_texture + kairo_reupload draw (also exercises m == 0 Z-remap) -------- */
+    memset(contact, 128, 256u * 256u);
     kairo_texture(contact, 256u * 256u);
+    /* Recolor the indexed triangle to solid bright green and set z = -0.5 to verify [-1, 1] -> [0, 1] remap */
+    for (int i = 0; i < 3; i++) {
+        g.v[i * 9 + 2] = -0.5;
+        g.v[i * 9 + 6] = 0.15;
+        g.v[i * 9 + 7] = 0.92;
+        g.v[i * 9 + 8] = 0.28;
+    }
     if (!kairo_reupload(g.v, g.nv, g.ix, g.ni)) {
         fprintf(stderr, "kairo_reupload failed\n");
         status = 10;
         goto done;
     }
+    kairo_begin(1, 0.05, 0.05, 0.08);
+    if (!kairo_draw(0, 3, 0, 1.0, 1.0, 1.0)) {
+        fprintf(stderr, "kairo_draw(reupload) failed\n");
+        status = 10;
+        goto done;
+    }
+    setenv("KAIRO_CAPTURE", "build/sdl3_backend_reupload.ppm", 1);
+    if (!kairo_capture() || !kairo_swap()) {
+        fprintf(stderr, "kairo_capture/swap(reupload) failed\n");
+        status = 10;
+        goto done;
+    }
+
+    uint8_t bg[3] = {0}, tri[3] = {0};
+    if (!read_ppm_pixel("build/sdl3_backend_reupload.ppm", 10, 10, bg) ||
+        !read_ppm_pixel("build/sdl3_backend_reupload.ppm", 480, 270, tri)) {
+        fprintf(stderr, "Failed to read back build/sdl3_backend_reupload.ppm\n");
+        status = 11;
+        goto done;
+    }
+    if (!(bg[0] < 30 && bg[1] < 30 && bg[2] < 40) ||
+        !(tri[1] > 200 && tri[0] < 70 && tri[2] < 100)) {
+        fprintf(stderr, "Unexpected post-reupload pixels: bg=(%u,%u,%u) tri=(%u,%u,%u)\n",
+                bg[0], bg[1], bg[2], tri[0], tri[1], tri[2]);
+        status = 11;
+        goto done;
+    }
 
     double elapsed = kairo_now() - t0;
-    kairo_stats(2, elapsed > 0.0 ? elapsed : 0.001, elapsed * 0.1, 0.033, 3, 27, 3);
+    kairo_stats(3, elapsed > 0.0 ? elapsed : 0.001, elapsed * 0.1, 0.033, 7, 52, 5);
 
 done:
     kairo_release();

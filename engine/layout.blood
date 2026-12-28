@@ -34,6 +34,15 @@ priv fn finite(value: f64) -> bool {
     return !value.is_nan() && value.abs() < 1.0e9
 }
 
+pub fn find_group_by_id(w: World, id: str) -> Option<u64> {
+    for i in 0..w.groups.len() {
+        if w.groups[i].alive && w.groups[i].id == id {
+            return .Some(i + 1)
+        }
+    }
+    return .None
+}
+
 priv fn group_index(w: World, id: str) -> Option<u64> {
     for i in 0..w.groups.len() {
         if w.groups[i].alive && w.groups[i].id == id {
@@ -43,17 +52,18 @@ priv fn group_index(w: World, id: str) -> Option<u64> {
     return .None
 }
 
-priv fn moved_pose(w: World, i: u64, deltas: Vec<Vec3>, turns: Vec<f64>) -> Transform {
+priv fn moved_world_pose(w: World, i: u64, deltas: Vec<Vec3>, turns: Vec<f64>) -> Transform {
+    let wp = world_pose(w, i, 0.0)
     let g = w.slots[i].group
     if g == 0 {
-        return w.poses[i].clone()
+        return wp
     }
     let idx = g - 1
     let anchor = w.groups[idx].anchor
     let dyaw = turns[idx]
     let dq = axis_angle(vec(0.0, 1.0, 0.0), dyaw)
-    let p = add(add(anchor, rotate(dq, sub(w.poses[i].position, anchor))), deltas[idx])
-    return Transform { position: p, rotation: mul_quat(dq, w.poses[i].rotation), size: w.poses[i].size }
+    let p = add(add(anchor, rotate(dq, sub(wp.position, anchor))), deltas[idx])
+    return Transform { position: p, rotation: mul_quat(dq, wp.rotation), size: wp.size }
 }
 
 // Validate every proposed move and turn together so swapped groups succeed atomically.
@@ -85,7 +95,7 @@ pub fn apply_layout(mut w: World, layout: SceneLayout) -> bool {
     }
     for i in 0..w.slots.len() {
         let gi = w.slots[i].group
-        if !w.slots[i].alive || gi == 0 || w.visuals[i].mesh.shape is .Ground {
+        if !w.slots[i].alive || gi == 0 || w.visuals[i].mesh.count == 0 || w.visuals[i].mesh.shape is .Ground {
             continue
         }
         let di = deltas[gi - 1]
@@ -93,16 +103,16 @@ pub fn apply_layout(mut w: World, layout: SceneLayout) -> bool {
         if magnitude(di) <= 0.00001 && ti.abs() <= 0.00001 {
             continue
         }
-        let a = occupied(moved_pose(w, i, deltas, turns), false)
+        let a = occupied(moved_world_pose(w, i, deltas, turns), false)
         if a.low.x < -w.half_width || a.low.z < -w.half_depth || a.high.x > w.half_width || a.high.z > w.half_depth {
             return false
         }
         for j in 0..w.slots.len() {
             let gj = w.slots[j].group
-            if !w.slots[j].alive || gj == gi || w.visuals[j].mesh.shape is .Ground {
+            if !w.slots[j].alive || gj == gi || w.visuals[j].mesh.count == 0 || w.visuals[j].mesh.shape is .Ground {
                 continue
             }
-            let b = occupied(moved_pose(w, j, deltas, turns), false)
+            let b = occupied(moved_world_pose(w, j, deltas, turns), false)
             if intersects(a, b) {
                 return false
             }
@@ -113,10 +123,13 @@ pub fn apply_layout(mut w: World, layout: SceneLayout) -> bool {
         if w.slots[i].alive && g != 0 {
             let idx = g - 1
             let dyaw = turns[idx]
-            let next_pose = moved_pose(w, i, deltas, turns)
-            w.poses[i] = next_pose
+            let dq = axis_angle(vec(0.0, 1.0, 0.0), dyaw)
+            if !has_same_group_parent(w, i, g) {
+                let anchor = w.groups[idx].anchor
+                let p = add(add(anchor, rotate(dq, sub(w.poses[i].position, anchor))), deltas[idx])
+                w.poses[i] = Transform { position: p, rotation: mul_quat(dq, w.poses[i].rotation), size: w.poses[i].size }
+            }
             if w.slots[i].rest != 0 && dyaw.abs() > 0.00001 {
-                let dq = axis_angle(vec(0.0, 1.0, 0.0), dyaw)
                 let r = w.rests[w.slots[i].rest - 1]
                 w.rests[w.slots[i].rest - 1] = RestPoint {
                     approach: rotate(dq, r.approach),
@@ -158,71 +171,4 @@ pub fn load_layout(mut w: World, path: str) -> bool needs { std.sys.Fs } {
         std.Malformed { .. } => return false
     }
     return decode_layout(mut w, text)
-}
-
-// Atomically reload built-in groups AND recreate editor-spawned props from a SceneLayout.
-pub fn apply_full_layout(mut w: World, kit: Kit, layout: SceneLayout) -> bool {
-    if layout.version != 1 {
-        return false
-    }
-    for sp in layout.spawned {
-        if sp.id.is_empty() || sp.kind.is_empty() || !finite(sp.x) || !finite(sp.y) || !finite(sp.z) || !finite(sp.yaw) || !finite(sp.scale) {
-            return false
-        }
-        if sp.scale < 0.45 || sp.scale > 2.25 {
-            return false
-        }
-    }
-    let backup = export_layout(w)
-    // Remove currently spawned props first so relocated built-in furniture can occupy freed space.
-    for idx in 0..w.groups.len() {
-        if w.groups[idx].alive && !w.groups[idx].kind.is_empty() {
-            let _ = remove_group(mut w, idx + 1)
-        }
-    }
-    let base_only = SceneLayout { version: layout.version, groups: layout.groups.clone(), spawned: [] }
-    if !apply_layout(mut w, base_only) {
-        let _ = restore_full_layout(mut w, kit, backup)
-        return false
-    }
-    for sp in layout.spawned {
-        if !spawn_exact_prop(mut w, kit, sp) {
-            let _ = restore_full_layout(mut w, kit, backup)
-            return false
-        }
-    }
-    return true
-}
-
-priv fn restore_full_layout(mut w: World, kit: Kit, layout: SceneLayout) -> bool {
-    for idx in 0..w.groups.len() {
-        if w.groups[idx].alive && !w.groups[idx].kind.is_empty() {
-            let _ = remove_group(mut w, idx + 1)
-        }
-    }
-    let base_only = SceneLayout { version: layout.version, groups: layout.groups.clone(), spawned: [] }
-    if !apply_layout(mut w, base_only) {
-        return false
-    }
-    for sp in layout.spawned {
-        if !spawn_exact_prop(mut w, kit, sp) {
-            return false
-        }
-    }
-    return true
-}
-
-pub fn decode_full_layout(mut w: World, kit: Kit, text: str) -> bool {
-    let parsed = try { std.json.decode<SceneLayout>(text)? } catch { std.json.Bad { .. } => return false }
-    return apply_full_layout(mut w, kit, parsed)
-}
-
-pub fn load_full_layout(mut w: World, kit: Kit, path: str) -> bool needs { std.sys.Fs } {
-    let text = try {
-        std.sys.Fs.read_text(path)?
-    } catch {
-        std.sys.IoError { .. } => return false
-        std.Malformed { .. } => return false
-    }
-    return decode_full_layout(mut w, kit, text)
 }

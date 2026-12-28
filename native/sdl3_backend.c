@@ -11,6 +11,8 @@
 #define SHADOW_SIZE 2048u
 #define CONTACT_SIZE 256u
 #define MAX_DIM 8192
+#define MAX_FLOAT_COUNT ((size_t)(UINT32_MAX / sizeof(float)))
+#define MAX_U32_COUNT ((size_t)(UINT32_MAX / sizeof(uint32_t)))
 
 typedef struct {
     float model[16];
@@ -47,8 +49,46 @@ typedef struct {
     float pad1;
 } UiVertUBO;
 
+typedef enum {
+    DRAW_SHADOW = 1,
+    DRAW_MAIN = 2,
+    DRAW_UI = 3,
+    DRAW_CLEAR_DEPTH = 4,
+} DrawKind;
+
+typedef struct {
+    DrawKind kind;
+    union {
+        struct {
+            ShadowVertUBO ubo;
+            uint32_t first;
+            uint32_t count;
+            uint32_t instance_count;
+            uint32_t data_offset;
+            int instanced;
+        } shadow;
+        struct {
+            ForwardVertUBO vert_ubo;
+            ForwardFragUBO frag_ubo;
+            SDL_GPUViewport vp;
+            uint32_t first;
+            uint32_t count;
+            uint32_t instance_count;
+            uint32_t data_offset;
+            int depth_enabled;
+            int instanced;
+        } main;
+        struct {
+            uint32_t vertex_count;
+            uint32_t data_offset;
+        } ui;
+    } u;
+} QueuedDraw;
+
 /* Platform / window / input state */
 static int sdl_ready;
+static int offscreen_hint_set;
+static int window_claimed;
 static int is_offscreen;
 static SDL_Window *window;
 static SDL_GPUDevice *device;
@@ -88,18 +128,24 @@ static uint32_t vbuf_size;
 static uint32_t ibuf_size;
 static size_t index_count;
 
-/* Dynamic streaming buffers */
+/* Dynamic streaming buffers & per-pass draw queue */
 static SDL_GPUBuffer *inst_buf;
 static SDL_GPUTransferBuffer *inst_xfer;
 static uint32_t inst_gpu_cap;
 static float *inst_scratch;
+static size_t inst_scratch_len;
 static size_t inst_scratch_cap;
 
 static SDL_GPUBuffer *ui_buf;
 static SDL_GPUTransferBuffer *ui_xfer;
 static uint32_t ui_gpu_cap;
 static float *ui_scratch;
+static size_t ui_scratch_len;
 static size_t ui_scratch_cap;
+
+static QueuedDraw *draw_queue;
+static size_t draw_queue_len;
+static size_t draw_queue_cap;
 
 /* Per-frame command & pass state */
 static SDL_GPUCommandBuffer *cmd;
@@ -129,6 +175,70 @@ static void set_identity(float m[16]) {
 static void button_event(int i, int down) {
     if (down && !held[i]) pressed[i] = 1;
     held[i] = down;
+}
+
+static int scale_coord(float v, double scale) {
+    double s = (double)v * scale;
+    return (int)(s >= 0.0 ? (s + 0.5) : (s - 0.5));
+}
+
+static void window_to_pixel_coords(float wx, float wy, int *px, int *py) {
+    double sx = 1.0, sy = 1.0;
+    int lw = 0, lh = 0;
+    if (window && SDL_GetWindowSize(window, &lw, &lh) && lw > 0 && lh > 0) {
+        sx = (double)width / (double)lw;
+        sy = (double)height / (double)lh;
+    } else if (window) {
+        float density = SDL_GetWindowPixelDensity(window);
+        if (density > 0.0f) {
+            sx = (double)density;
+            sy = (double)density;
+        }
+    }
+    *px = scale_coord(wx, sx);
+    *py = scale_coord(wy, sy);
+}
+
+static void reset_pending_draws(void) {
+    draw_queue_len = 0;
+    inst_scratch_len = 0;
+    ui_scratch_len = 0;
+}
+
+static int append_floats(float **buf, size_t *len, size_t *cap,
+                         const double *src, size_t n, uint32_t *out_offset_bytes) {
+    if (n > MAX_FLOAT_COUNT || *len > MAX_FLOAT_COUNT - n) return 0;
+    size_t needed = *len + n;
+    if (needed > *cap) {
+        size_t next = *cap ? *cap : 1024u;
+        while (next < needed) {
+            if (next > SIZE_MAX / 2u) { next = needed; break; }
+            next *= 2u;
+        }
+        if (next > SIZE_MAX / sizeof(float)) return 0;
+        float *grown = realloc(*buf, next * sizeof(float));
+        if (!grown) return 0;
+        *buf = grown;
+        *cap = next;
+    }
+    *out_offset_bytes = (uint32_t)(*len * sizeof(float));
+    float *dst = *buf + *len;
+    for (size_t i = 0; i < n; i++) dst[i] = (float)src[i];
+    *len = needed;
+    return 1;
+}
+
+static int push_draw(const QueuedDraw *item) {
+    if (draw_queue_len == draw_queue_cap) {
+        size_t next = draw_queue_cap ? draw_queue_cap * 2u : 64u;
+        if (next < draw_queue_len + 1u || next > SIZE_MAX / sizeof(QueuedDraw)) return 0;
+        QueuedDraw *grown = realloc(draw_queue, next * sizeof(QueuedDraw));
+        if (!grown) return 0;
+        draw_queue = grown;
+        draw_queue_cap = next;
+    }
+    draw_queue[draw_queue_len++] = *item;
+    return 1;
 }
 
 static SDL_GPUTextureFormat pick_depth_format(SDL_GPUTextureUsageFlags usage) {
@@ -206,14 +316,15 @@ static int ensure_shadow_pass(void) {
     if (pass && pass_kind == 1) return 1;
     end_pass();
     if (!ensure_cmd() || !shadow_tex) return 0;
+    bool clear_shadow = (shadow_needs_clear != 0);
     SDL_GPUDepthStencilTargetInfo ds = {
         .texture = shadow_tex,
         .clear_depth = 1.0f,
-        .load_op = shadow_needs_clear ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD,
+        .load_op = clear_shadow ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD,
         .store_op = SDL_GPU_STOREOP_STORE,
         .stencil_load_op = SDL_GPU_LOADOP_DONT_CARE,
         .stencil_store_op = SDL_GPU_STOREOP_DONT_CARE,
-        .cycle = false,
+        .cycle = clear_shadow,
     };
     pass = SDL_BeginGPURenderPass(cmd, NULL, 0, &ds);
     if (!pass) {
@@ -229,21 +340,23 @@ static int ensure_main_pass(void) {
     if (pass && pass_kind == 2) return 1;
     end_pass();
     if (!ensure_cmd() || !color_target || !depth_target) return 0;
+    bool clear_color = (main_needs_clear != 0);
+    bool clear_depth = (main_needs_clear != 0 || depth_needs_clear != 0);
     SDL_GPUColorTargetInfo color_info = {
         .texture = color_target,
         .clear_color = { clear_r, clear_g, clear_b, 1.0f },
-        .load_op = main_needs_clear ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD,
+        .load_op = clear_color ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD,
         .store_op = SDL_GPU_STOREOP_STORE,
-        .cycle = false,
+        .cycle = clear_color,
     };
     SDL_GPUDepthStencilTargetInfo depth_info = {
         .texture = depth_target,
         .clear_depth = 1.0f,
-        .load_op = (main_needs_clear || depth_needs_clear) ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD,
+        .load_op = clear_depth ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD,
         .store_op = SDL_GPU_STOREOP_STORE,
         .stencil_load_op = SDL_GPU_LOADOP_DONT_CARE,
         .stencil_store_op = SDL_GPU_STOREOP_DONT_CARE,
-        .cycle = false,
+        .cycle = clear_depth,
     };
     pass = SDL_BeginGPURenderPass(cmd, &color_info, 1, &depth_info);
     if (!pass) {
@@ -254,33 +367,6 @@ static int ensure_main_pass(void) {
     depth_needs_clear = 0;
     pass_kind = 2;
     return 1;
-}
-
-static SDL_GPUShader *load_shader(const char *path, SDL_GPUShaderStage stage,
-                                  Uint32 num_samplers, Uint32 num_uniforms) {
-    size_t size = 0;
-    void *code = SDL_LoadFile(path, &size);
-    if (!code) {
-        fprintf(stderr, "Failed to read shader %s: %s\n", path, SDL_GetError());
-        return NULL;
-    }
-    SDL_GPUShaderCreateInfo info = {
-        .code = (const Uint8 *)code,
-        .code_size = size,
-        .entrypoint = "main",
-        .format = SDL_GPU_SHADERFORMAT_SPIRV,
-        .stage = stage,
-        .num_samplers = num_samplers,
-        .num_storage_textures = 0,
-        .num_storage_buffers = 0,
-        .num_uniform_buffers = num_uniforms,
-    };
-    SDL_GPUShader *shader = SDL_CreateGPUShader(device, &info);
-    SDL_free(code);
-    if (!shader) {
-        fprintf(stderr, "SDL_CreateGPUShader(%s) failed: %s\n", path, SDL_GetError());
-    }
-    return shader;
 }
 
 static int ensure_stream_buffers(SDL_GPUBuffer **buf, SDL_GPUTransferBuffer **xfer,
@@ -313,53 +399,223 @@ static int ensure_stream_buffers(SDL_GPUBuffer **buf, SDL_GPUTransferBuffer **xf
     return 1;
 }
 
+static int upload_pending_streams(void) {
+    uint32_t inst_bytes = (uint32_t)(inst_scratch_len * sizeof(float));
+    uint32_t ui_bytes = (uint32_t)(ui_scratch_len * sizeof(float));
+    if (inst_bytes == 0 && ui_bytes == 0) return 1;
+
+    if (inst_bytes > 0) {
+        if (!ensure_stream_buffers(&inst_buf, &inst_xfer, &inst_gpu_cap, inst_bytes)) return 0;
+        void *dst = SDL_MapGPUTransferBuffer(device, inst_xfer, true);
+        if (!dst) return 0;
+        memcpy(dst, inst_scratch, inst_bytes);
+        SDL_UnmapGPUTransferBuffer(device, inst_xfer);
+    }
+    if (ui_bytes > 0) {
+        if (!ensure_stream_buffers(&ui_buf, &ui_xfer, &ui_gpu_cap, ui_bytes)) return 0;
+        void *dst = SDL_MapGPUTransferBuffer(device, ui_xfer, true);
+        if (!dst) return 0;
+        memcpy(dst, ui_scratch, ui_bytes);
+        SDL_UnmapGPUTransferBuffer(device, ui_xfer);
+    }
+
+    end_pass();
+    if (!ensure_cmd()) return 0;
+    SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+    if (!copy) return 0;
+    if (inst_bytes > 0) {
+        SDL_UploadToGPUBuffer(copy,
+            &(SDL_GPUTransferBufferLocation){ .transfer_buffer = inst_xfer, .offset = 0 },
+            &(SDL_GPUBufferRegion){ .buffer = inst_buf, .offset = 0, .size = inst_bytes },
+            true);
+    }
+    if (ui_bytes > 0) {
+        SDL_UploadToGPUBuffer(copy,
+            &(SDL_GPUTransferBufferLocation){ .transfer_buffer = ui_xfer, .offset = 0 },
+            &(SDL_GPUBufferRegion){ .buffer = ui_buf, .offset = 0, .size = ui_bytes },
+            true);
+    }
+    SDL_EndGPUCopyPass(copy);
+    return 1;
+}
+
+static int flush_pending(int force_clear) {
+    if (!device) {
+        reset_pending_draws();
+        return 0;
+    }
+
+    int ok = 1;
+    if (in_shadow_pass) {
+        if (draw_queue_len == 0 && !(force_clear && shadow_needs_clear)) return 1;
+        if (!upload_pending_streams()) {
+            reset_pending_draws();
+            return 0;
+        }
+        if (!ensure_shadow_pass()) {
+            reset_pending_draws();
+            return 0;
+        }
+        SDL_GPUViewport svp = { 0.0f, 0.0f, (float)SHADOW_SIZE, (float)SHADOW_SIZE, 0.0f, 1.0f };
+        SDL_SetGPUViewport(pass, &svp);
+        if (draw_queue_len > 0) {
+            SDL_BindGPUGraphicsPipeline(pass, pipe_shadow);
+            SDL_GPUBufferBinding ib = { .buffer = ibuf, .offset = 0 };
+            SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+            for (size_t i = 0; i < draw_queue_len; i++) {
+                const QueuedDraw *d = &draw_queue[i];
+                if (d->kind != DRAW_SHADOW) continue;
+                SDL_GPUBufferBinding vbs[2] = {
+                    { .buffer = vbuf, .offset = 0 },
+                    {
+                        .buffer = d->u.shadow.instanced ? inst_buf : dummy_inst_buf,
+                        .offset = d->u.shadow.instanced ? d->u.shadow.data_offset : 0u,
+                    },
+                };
+                SDL_BindGPUVertexBuffers(pass, 0, vbs, 2);
+                SDL_PushGPUVertexUniformData(cmd, 0, &d->u.shadow.ubo, sizeof(d->u.shadow.ubo));
+                SDL_DrawGPUIndexedPrimitives(pass, d->u.shadow.count, d->u.shadow.instance_count,
+                                             d->u.shadow.first, 0, 0);
+            }
+        }
+        end_pass();
+        reset_pending_draws();
+        return 1;
+    }
+
+    if (draw_queue_len == 0 && !(force_clear && main_needs_clear)) return 1;
+    if (!upload_pending_streams()) {
+        reset_pending_draws();
+        return 0;
+    }
+
+    SDL_GPUTextureSamplerBinding samplers[2] = {
+        { .texture = contact_tex, .sampler = contact_sampler },
+        { .texture = shadow_tex, .sampler = shadow_sampler },
+    };
+    SDL_GPUBufferBinding ib = { .buffer = ibuf, .offset = 0 };
+
+    for (size_t i = 0; i < draw_queue_len; i++) {
+        const QueuedDraw *d = &draw_queue[i];
+        if (d->kind == DRAW_CLEAR_DEPTH) {
+            end_pass();
+            depth_needs_clear = 1;
+            continue;
+        }
+        if (d->kind == DRAW_MAIN) {
+            if (d->u.main.vp.w <= 0.0f || d->u.main.vp.h <= 0.0f) continue;
+            if (!pass && !ensure_main_pass()) { ok = 0; break; }
+            SDL_GPUGraphicsPipeline *pipe = d->u.main.depth_enabled ? pipe_forward_3d : pipe_forward_2d;
+            SDL_BindGPUGraphicsPipeline(pass, pipe);
+            SDL_SetGPUViewport(pass, &d->u.main.vp);
+            SDL_GPUBufferBinding vbs[2] = {
+                { .buffer = vbuf, .offset = 0 },
+                {
+                    .buffer = d->u.main.instanced ? inst_buf : dummy_inst_buf,
+                    .offset = d->u.main.instanced ? d->u.main.data_offset : 0u,
+                },
+            };
+            SDL_BindGPUVertexBuffers(pass, 0, vbs, 2);
+            SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+            SDL_BindGPUFragmentSamplers(pass, 0, samplers, 2);
+            SDL_PushGPUVertexUniformData(cmd, 0, &d->u.main.vert_ubo, sizeof(d->u.main.vert_ubo));
+            SDL_PushGPUFragmentUniformData(cmd, 0, &d->u.main.frag_ubo, sizeof(d->u.main.frag_ubo));
+            SDL_DrawGPUIndexedPrimitives(pass, d->u.main.count, d->u.main.instance_count,
+                                         d->u.main.first, 0, 0);
+        } else if (d->kind == DRAW_UI) {
+            if (width <= 0 || height <= 0) continue;
+            if (!pass && !ensure_main_pass()) { ok = 0; break; }
+            SDL_GPUViewport full_vp = { 0.0f, 0.0f, (float)width, (float)height, 0.0f, 1.0f };
+            SDL_SetGPUViewport(pass, &full_vp);
+            SDL_BindGPUGraphicsPipeline(pass, pipe_ui);
+            UiVertUBO ui_ubo = { (float)width, (float)height, 0.0f, 0.0f };
+            SDL_PushGPUVertexUniformData(cmd, 0, &ui_ubo, sizeof(ui_ubo));
+            SDL_BindGPUVertexBuffers(pass, 0,
+                &(SDL_GPUBufferBinding){ .buffer = ui_buf, .offset = d->u.ui.data_offset }, 1);
+            SDL_DrawGPUPrimitives(pass, d->u.ui.vertex_count, 1, 0, 0);
+        }
+    }
+
+    if (ok && force_clear && main_needs_clear) {
+        if (!ensure_main_pass()) ok = 0;
+    }
+    end_pass();
+    reset_pending_draws();
+    return ok;
+}
+
+static SDL_GPUShader *load_shader(const char *path, SDL_GPUShaderStage stage,
+                                  Uint32 num_samplers, Uint32 num_uniforms) {
+    size_t size = 0;
+    void *code = SDL_LoadFile(path, &size);
+    if (!code) {
+        fprintf(stderr, "Failed to read shader %s: %s\n", path, SDL_GetError());
+        return NULL;
+    }
+    SDL_GPUShaderCreateInfo info = {
+        .code = (const Uint8 *)code,
+        .code_size = size,
+        .entrypoint = "main",
+        .format = SDL_GPU_SHADERFORMAT_SPIRV,
+        .stage = stage,
+        .num_samplers = num_samplers,
+        .num_storage_textures = 0,
+        .num_storage_buffers = 0,
+        .num_uniform_buffers = num_uniforms,
+    };
+    SDL_GPUShader *shader = SDL_CreateGPUShader(device, &info);
+    SDL_free(code);
+    if (!shader) {
+        fprintf(stderr, "SDL_CreateGPUShader(%s) failed: %s\n", path, SDL_GetError());
+    }
+    return shader;
+}
+
 static int upload_buffer_pair(const double *v, size_t nv, const uint32_t *ix, size_t ni,
                               const uint8_t *pixels, size_t length, int init_shadow) {
+    if (nv > MAX_FLOAT_COUNT || ni > MAX_U32_COUNT) return 0;
     uint32_t vbytes = (uint32_t)(nv * sizeof(float));
     uint32_t ibytes = (uint32_t)(ni * sizeof(uint32_t));
     uint32_t dummy_bytes = init_shadow ? 80u : 0u;
     uint32_t tex_bytes = (pixels || init_shadow) ? (CONTACT_SIZE * CONTACT_SIZE) : 0u;
+    if ((uint64_t)vbytes + ibytes + dummy_bytes + tex_bytes > UINT32_MAX) return 0;
     uint32_t total = vbytes + ibytes + dummy_bytes + tex_bytes;
 
+    SDL_GPUBuffer *new_vbuf = NULL;
+    SDL_GPUBuffer *new_ibuf = NULL;
+    SDL_GPUBuffer *new_dummy = NULL;
+    SDL_GPUTransferBuffer *xfer = NULL;
+
     if (!vbuf || vbytes > vbuf_size) {
-        SDL_GPUBuffer *nb = SDL_CreateGPUBuffer(device, &(SDL_GPUBufferCreateInfo){
+        new_vbuf = SDL_CreateGPUBuffer(device, &(SDL_GPUBufferCreateInfo){
             .usage = SDL_GPU_BUFFERUSAGE_VERTEX,
             .size = vbytes,
         });
-        if (!nb) return 0;
-        if (vbuf) SDL_ReleaseGPUBuffer(device, vbuf);
-        vbuf = nb;
-        vbuf_size = vbytes;
+        if (!new_vbuf) goto fail;
     }
     if (!ibuf || ibytes > ibuf_size) {
-        SDL_GPUBuffer *nb = SDL_CreateGPUBuffer(device, &(SDL_GPUBufferCreateInfo){
+        new_ibuf = SDL_CreateGPUBuffer(device, &(SDL_GPUBufferCreateInfo){
             .usage = SDL_GPU_BUFFERUSAGE_INDEX,
             .size = ibytes,
         });
-        if (!nb) return 0;
-        if (ibuf) SDL_ReleaseGPUBuffer(device, ibuf);
-        ibuf = nb;
-        ibuf_size = ibytes;
+        if (!new_ibuf) goto fail;
     }
     if (init_shadow && !dummy_inst_buf) {
-        dummy_inst_buf = SDL_CreateGPUBuffer(device, &(SDL_GPUBufferCreateInfo){
+        new_dummy = SDL_CreateGPUBuffer(device, &(SDL_GPUBufferCreateInfo){
             .usage = SDL_GPU_BUFFERUSAGE_VERTEX,
             .size = 80u,
         });
-        if (!dummy_inst_buf) return 0;
+        if (!new_dummy) goto fail;
     }
 
-    SDL_GPUTransferBuffer *xfer = SDL_CreateGPUTransferBuffer(device, &(SDL_GPUTransferBufferCreateInfo){
+    xfer = SDL_CreateGPUTransferBuffer(device, &(SDL_GPUTransferBufferCreateInfo){
         .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
         .size = total,
     });
-    if (!xfer) return 0;
+    if (!xfer) goto fail;
 
     uint8_t *dst = SDL_MapGPUTransferBuffer(device, xfer, false);
-    if (!dst) {
-        SDL_ReleaseGPUTransferBuffer(device, xfer);
-        return 0;
-    }
+    if (!dst) goto fail;
     float *fv = (float *)dst;
     for (size_t i = 0; i < nv; i++) fv[i] = (float)v[i];
     memcpy(dst + vbytes, ix, ibytes);
@@ -374,30 +630,36 @@ static int upload_buffer_pair(const double *v, size_t nv, const uint32_t *ix, si
     }
     SDL_UnmapGPUTransferBuffer(device, xfer);
 
+    if (!init_shadow && !flush_pending(0)) goto fail;
     end_pass();
     int owned_cmd = (cmd == NULL);
-    if (!ensure_cmd()) {
-        SDL_ReleaseGPUTransferBuffer(device, xfer);
-        return 0;
-    }
+    if (!ensure_cmd()) goto fail;
 
     SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
     if (!copy) {
-        SDL_ReleaseGPUTransferBuffer(device, xfer);
-        return 0;
+        if (owned_cmd) {
+            SDL_CancelGPUCommandBuffer(cmd);
+            cmd = NULL;
+        }
+        goto fail;
     }
+
+    SDL_GPUBuffer *dst_vbuf = new_vbuf ? new_vbuf : vbuf;
+    SDL_GPUBuffer *dst_ibuf = new_ibuf ? new_ibuf : ibuf;
+    SDL_GPUBuffer *dst_dummy = new_dummy ? new_dummy : dummy_inst_buf;
+
     SDL_UploadToGPUBuffer(copy,
         &(SDL_GPUTransferBufferLocation){ .transfer_buffer = xfer, .offset = 0 },
-        &(SDL_GPUBufferRegion){ .buffer = vbuf, .offset = 0, .size = vbytes },
-        !init_shadow);
+        &(SDL_GPUBufferRegion){ .buffer = dst_vbuf, .offset = 0, .size = vbytes },
+        (new_vbuf == NULL && !init_shadow));
     SDL_UploadToGPUBuffer(copy,
         &(SDL_GPUTransferBufferLocation){ .transfer_buffer = xfer, .offset = vbytes },
-        &(SDL_GPUBufferRegion){ .buffer = ibuf, .offset = 0, .size = ibytes },
-        !init_shadow);
+        &(SDL_GPUBufferRegion){ .buffer = dst_ibuf, .offset = 0, .size = ibytes },
+        (new_ibuf == NULL && !init_shadow));
     if (dummy_bytes) {
         SDL_UploadToGPUBuffer(copy,
             &(SDL_GPUTransferBufferLocation){ .transfer_buffer = xfer, .offset = vbytes + ibytes },
-            &(SDL_GPUBufferRegion){ .buffer = dummy_inst_buf, .offset = 0, .size = dummy_bytes },
+            &(SDL_GPUBufferRegion){ .buffer = dst_dummy, .offset = 0, .size = dummy_bytes },
             false);
     }
     if (tex_bytes) {
@@ -438,9 +700,31 @@ static int upload_buffer_pair(const double *v, size_t nv, const uint32_t *ix, si
         ok = SDL_SubmitGPUCommandBuffer(cmd) ? 1 : 0;
         cmd = NULL;
     }
+    if (!ok) goto fail;
+
     SDL_ReleaseGPUTransferBuffer(device, xfer);
-    if (ok) index_count = ni;
-    return ok;
+    if (new_vbuf) {
+        if (vbuf) SDL_ReleaseGPUBuffer(device, vbuf);
+        vbuf = new_vbuf;
+        vbuf_size = vbytes;
+    }
+    if (new_ibuf) {
+        if (ibuf) SDL_ReleaseGPUBuffer(device, ibuf);
+        ibuf = new_ibuf;
+        ibuf_size = ibytes;
+    }
+    if (new_dummy) {
+        dummy_inst_buf = new_dummy;
+    }
+    index_count = ni;
+    return 1;
+
+fail:
+    if (xfer) SDL_ReleaseGPUTransferBuffer(device, xfer);
+    if (new_vbuf) SDL_ReleaseGPUBuffer(device, new_vbuf);
+    if (new_ibuf) SDL_ReleaseGPUBuffer(device, new_ibuf);
+    if (new_dummy) SDL_ReleaseGPUBuffer(device, new_dummy);
+    return 0;
 }
 
 /* ---------------- Public Kairo C ABI ---------------- */
@@ -476,6 +760,8 @@ int32_t kairo_option(int32_t i) {
 
 int32_t kairo_open(int32_t w, int32_t h, int32_t offscreen) {
     if (w <= 0 || h <= 0 || w > MAX_DIM || h > MAX_DIM) return 0;
+    if (device || window) kairo_close();
+
     width = w;
     height = h;
     is_offscreen = offscreen != 0;
@@ -483,9 +769,18 @@ int32_t kairo_open(int32_t w, int32_t h, int32_t offscreen) {
     memset(pressed, 0, sizeof(pressed));
     mx = my = dx = dy = scroll = 0;
 
+    if (is_offscreen) {
+        const char *drv1 = getenv("SDL_VIDEO_DRIVER");
+        const char *drv2 = getenv("SDL_VIDEODRIVER");
+        if ((!drv1 || !*drv1) && (!drv2 || !*drv2)) {
+            SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
+            offscreen_hint_set = 1;
+        }
+    }
+
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
-        return 0;
+        goto fail;
     }
     sdl_ready = 1;
 
@@ -507,6 +802,7 @@ int32_t kairo_open(int32_t w, int32_t h, int32_t offscreen) {
             fprintf(stderr, "SDL_ClaimWindowForGPUDevice failed: %s\n", SDL_GetError());
             goto fail;
         }
+        window_claimed = 1;
         int pw = 0, ph = 0;
         SDL_GetWindowSizeInPixels(window, &pw, &ph);
         if (pw > 0 && ph > 0 && pw <= MAX_DIM && ph <= MAX_DIM) {
@@ -558,10 +854,16 @@ void kairo_release(void) {
     }
     free(inst_scratch);
     free(ui_scratch);
+    free(draw_queue);
     inst_scratch = NULL;
     ui_scratch = NULL;
+    draw_queue = NULL;
+    inst_scratch_len = 0;
     inst_scratch_cap = 0;
+    ui_scratch_len = 0;
     ui_scratch_cap = 0;
+    draw_queue_len = 0;
+    draw_queue_cap = 0;
     inst_gpu_cap = 0;
     ui_gpu_cap = 0;
     vbuf_size = 0;
@@ -579,7 +881,10 @@ void kairo_close(void) {
     if (device) {
         destroy_render_targets();
         if (window) {
-            SDL_ReleaseWindowFromGPUDevice(device, window);
+            if (window_claimed) {
+                SDL_ReleaseWindowFromGPUDevice(device, window);
+                window_claimed = 0;
+            }
             SDL_DestroyWindow(window);
             window = NULL;
         }
@@ -589,9 +894,14 @@ void kairo_close(void) {
         SDL_DestroyWindow(window);
         window = NULL;
     }
+    window_claimed = 0;
     if (sdl_ready) {
         SDL_Quit();
         sdl_ready = 0;
+    }
+    if (offscreen_hint_set) {
+        SDL_ResetHint(SDL_HINT_VIDEO_DRIVER);
+        offscreen_hint_set = 0;
     }
     width = 0;
     height = 0;
@@ -637,8 +947,7 @@ int32_t kairo_poll(void) {
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
             case SDL_EVENT_MOUSE_BUTTON_UP: {
                 int down = (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN);
-                mx = (int)e.button.x;
-                my = (int)e.button.y;
+                window_to_pixel_coords(e.button.x, e.button.y, &mx, &my);
                 if (e.button.button == SDL_BUTTON_LEFT) button_event(22, down);
                 if (e.button.button == SDL_BUTTON_RIGHT) button_event(23, down);
                 break;
@@ -647,8 +956,8 @@ int32_t kairo_poll(void) {
                 scroll += (e.wheel.y > 0.0f) - (e.wheel.y < 0.0f);
                 break;
             case SDL_EVENT_MOUSE_MOTION: {
-                int nx = (int)e.motion.x;
-                int ny = (int)e.motion.y;
+                int nx = 0, ny = 0;
+                window_to_pixel_coords(e.motion.x, e.motion.y, &nx, &ny);
                 if (held[23]) {
                     dx += nx - mx;
                     dy += ny - my;
@@ -665,6 +974,7 @@ int32_t kairo_poll(void) {
 
     if (width != old_w || height != old_h) {
         if (width > MAX_DIM || height > MAX_DIM) return -1;
+        reset_pending_draws();
         end_pass();
         if (cmd) {
             SDL_SubmitGPUCommandBuffer(cmd);
@@ -691,6 +1001,8 @@ double kairo_axis(int32_t k) {
 int32_t kairo_upload(const double *v, size_t nv, const uint32_t *ix, size_t ni,
                      const uint8_t *pixels, size_t length) {
     if (!device) return 0;
+    kairo_release();
+
     const char *driver = SDL_GetGPUDeviceDriver(device);
     SDL_PropertiesID props = SDL_GetGPUDeviceProperties(device);
     const char *dev_name = props ? SDL_GetStringProperty(props, SDL_PROP_GPU_DEVICE_NAME_STRING, NULL) : NULL;
@@ -700,11 +1012,15 @@ int32_t kairo_upload(const double *v, size_t nv, const uint32_t *ix, size_t ni,
            dev_name ? " " : "", dev_name ? dev_name : "",
            drv_info ? ", " : "", drv_info ? drv_info : "");
 
-    if (!nv || nv % 9 || !ni || nv > 10000000 || ni > 10000000) return 0;
-    for (size_t i = 0; i < ni; i++) {
-        if (ix[i] >= nv / 9) return 0;
+    if (!v || !ix || !nv || nv % 9 || !ni ||
+        nv > 10000000 || ni > 10000000 ||
+        nv > MAX_FLOAT_COUNT || ni > MAX_U32_COUNT) {
+        goto fail;
     }
-    if (length && length != CONTACT_SIZE * CONTACT_SIZE) return 0;
+    for (size_t i = 0; i < ni; i++) {
+        if (ix[i] >= nv / 9) goto fail;
+    }
+    if (length && (!pixels || length != CONTACT_SIZE * CONTACT_SIZE)) goto fail;
 
     SDL_GPUShader *fwd_vs = load_shader("build/sdl3/forward.vert.spv", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
     SDL_GPUShader *fwd_fs = load_shader("build/sdl3/forward.frag.spv", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
@@ -719,7 +1035,7 @@ int32_t kairo_upload(const double *v, size_t nv, const uint32_t *ix, size_t ni,
         if (shd_fs) SDL_ReleaseGPUShader(device, shd_fs);
         if (ui_vs)  SDL_ReleaseGPUShader(device, ui_vs);
         if (ui_fs)  SDL_ReleaseGPUShader(device, ui_fs);
-        return 0;
+        goto fail;
     }
 
     SDL_GPUVertexBufferDescription fwd_vbs[2] = {
@@ -873,7 +1189,7 @@ int32_t kairo_upload(const double *v, size_t nv, const uint32_t *ix, size_t ni,
 
     if (!pipe_forward_3d || !pipe_forward_2d || !pipe_shadow || !pipe_ui) {
         fprintf(stderr, "SDL_CreateGPUGraphicsPipeline failed: %s\n", SDL_GetError());
-        return 0;
+        goto fail;
     }
 
     contact_sampler = SDL_CreateGPUSampler(device, &(SDL_GPUSamplerCreateInfo){
@@ -912,7 +1228,7 @@ int32_t kairo_upload(const double *v, size_t nv, const uint32_t *ix, size_t ni,
     });
     if (!contact_sampler || !shadow_sampler || !contact_tex || !shadow_tex) {
         fprintf(stderr, "Failed to create SDL3 samplers/textures: %s\n", SDL_GetError());
-        return 0;
+        goto fail;
     }
 
     memset(&vert_ubo, 0, sizeof(vert_ubo));
@@ -928,7 +1244,7 @@ int32_t kairo_upload(const double *v, size_t nv, const uint32_t *ix, size_t ni,
     set_identity(shadow_ubo.model);
     set_identity(shadow_ubo.light_vp);
 
-    if (!upload_buffer_pair(v, nv, ix, ni, pixels, length, 1)) return 0;
+    if (!upload_buffer_pair(v, nv, ix, ni, pixels, length, 1)) goto fail;
 
     in_shadow_pass = 0;
     has_shadow = 0;
@@ -936,10 +1252,18 @@ int32_t kairo_upload(const double *v, size_t nv, const uint32_t *ix, size_t ni,
     main_needs_clear = 0;
     depth_needs_clear = 0;
     return 1;
+
+fail:
+    kairo_release();
+    return 0;
 }
 
 int32_t kairo_reupload(const double *v, size_t nv, const uint32_t *ix, size_t ni) {
-    if (!device || !vbuf || !nv || nv % 9 || !ni || nv > 10000000 || ni > 10000000) return 0;
+    if (!device || !vbuf || !v || !ix || !nv || nv % 9 || !ni ||
+        nv > 10000000 || ni > 10000000 ||
+        nv > MAX_FLOAT_COUNT || ni > MAX_U32_COUNT) {
+        return 0;
+    }
     for (size_t i = 0; i < ni; i++) {
         if (ix[i] >= nv / 9) return 0;
     }
@@ -948,6 +1272,7 @@ int32_t kairo_reupload(const double *v, size_t nv, const uint32_t *ix, size_t ni
 
 void kairo_texture(const uint8_t *pixels, size_t length) {
     if (!device || !contact_tex || !pixels || length != CONTACT_SIZE * CONTACT_SIZE) return;
+    if (!flush_pending(0)) return;
     SDL_GPUTransferBuffer *xfer = SDL_CreateGPUTransferBuffer(device, &(SDL_GPUTransferBufferCreateInfo){
         .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
         .size = CONTACT_SIZE * CONTACT_SIZE,
@@ -968,23 +1293,29 @@ void kairo_texture(const uint8_t *pixels, size_t length) {
         return;
     }
     SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
-    if (copy) {
-        SDL_UploadToGPUTexture(copy,
-            &(SDL_GPUTextureTransferInfo){
-                .transfer_buffer = xfer,
-                .offset = 0,
-                .pixels_per_row = CONTACT_SIZE,
-                .rows_per_layer = CONTACT_SIZE,
-            },
-            &(SDL_GPUTextureRegion){
-                .texture = contact_tex,
-                .w = CONTACT_SIZE,
-                .h = CONTACT_SIZE,
-                .d = 1,
-            },
-            true);
-        SDL_EndGPUCopyPass(copy);
+    if (!copy) {
+        if (owned_cmd) {
+            SDL_CancelGPUCommandBuffer(cmd);
+            cmd = NULL;
+        }
+        SDL_ReleaseGPUTransferBuffer(device, xfer);
+        return;
     }
+    SDL_UploadToGPUTexture(copy,
+        &(SDL_GPUTextureTransferInfo){
+            .transfer_buffer = xfer,
+            .offset = 0,
+            .pixels_per_row = CONTACT_SIZE,
+            .rows_per_layer = CONTACT_SIZE,
+        },
+        &(SDL_GPUTextureRegion){
+            .texture = contact_tex,
+            .w = CONTACT_SIZE,
+            .h = CONTACT_SIZE,
+            .d = 1,
+        },
+        true);
+    SDL_EndGPUCopyPass(copy);
     if (owned_cmd) {
         SDL_SubmitGPUCommandBuffer(cmd);
         cmd = NULL;
@@ -1002,18 +1333,24 @@ void kairo_viewport(int32_t x, int32_t y, int32_t w, int32_t h) {
         .min_depth = 0.0f,
         .max_depth = 1.0f,
     };
-    if (pass && pass_kind == 2 && w > 0 && h > 0) {
-        SDL_SetGPUViewport(pass, &cur_vp);
-    }
 }
 
 void kairo_clear_depth(void) {
-    if (pass && pass_kind == 2) end_pass();
-    depth_needs_clear = 1;
+    if (in_shadow_pass) return;
+    if (draw_queue_len == 0) {
+        depth_needs_clear = 1;
+        return;
+    }
+    if (draw_queue[draw_queue_len - 1].kind == DRAW_CLEAR_DEPTH) return;
+    QueuedDraw d;
+    memset(&d, 0, sizeof(d));
+    d.kind = DRAW_CLEAR_DEPTH;
+    (void)push_draw(&d);
 }
 
 void kairo_shadow_begin(const double *light_vp, size_t n) {
-    if (n != 16 || !shadow_tex || !device) return;
+    if (!light_vp || n != 16 || !shadow_tex || !device) return;
+    flush_pending(0);
     end_pass();
     if (!ensure_cmd()) return;
     for (int i = 0; i < 16; i++) {
@@ -1026,11 +1363,8 @@ void kairo_shadow_begin(const double *light_vp, size_t n) {
 }
 
 void kairo_shadow_end(void) {
-    if (in_shadow_pass && shadow_needs_clear) {
-        if (ensure_shadow_pass()) end_pass();
-    } else {
-        end_pass();
-    }
+    if (!in_shadow_pass) return;
+    flush_pending(1);
     in_shadow_pass = 0;
     has_shadow = 1;
     frag_ubo.shadow_enabled = 1;
@@ -1038,6 +1372,7 @@ void kairo_shadow_end(void) {
 
 void kairo_begin(int32_t depth, double r, double g, double b) {
     if (!device) return;
+    flush_pending(0);
     end_pass();
     if (!ensure_cmd()) return;
     in_shadow_pass = 0;
@@ -1053,13 +1388,13 @@ void kairo_begin(int32_t depth, double r, double g, double b) {
 }
 
 void kairo_lights(const double *data, size_t n) {
-    if (n > 32 || n % 4) return;
+    if ((n > 0 && !data) || n > 32 || n % 4) return;
     frag_ubo.light_count = (int32_t)(n / 4);
     for (size_t i = 0; i < n; i++) frag_ubo.lights[i] = (float)data[i];
 }
 
 void kairo_matrix(int32_t slot, const double *m, size_t n) {
-    if (n != 16) return;
+    if (!m || n != 16) return;
     if (in_shadow_pass) {
         if (slot) {
             for (int i = 0; i < 16; i++) shadow_ubo.model[i] = (float)m[i];
@@ -1070,134 +1405,117 @@ void kairo_matrix(int32_t slot, const double *m, size_t n) {
     for (int i = 0; i < 16; i++) dst[i] = (float)m[i];
 }
 
-static void bind_and_draw_geometry(SDL_GPUBuffer *inst_source, uint32_t first,
-                                   uint32_t count, uint32_t num_instances, int instanced) {
-    SDL_GPUBufferBinding vbs[2] = {
-        { .buffer = vbuf, .offset = 0 },
-        { .buffer = inst_source, .offset = 0 },
-    };
-    SDL_GPUBufferBinding ib = { .buffer = ibuf, .offset = 0 };
-
-    if (in_shadow_pass) {
-        shadow_ubo.instanced = instanced;
-        SDL_BindGPUGraphicsPipeline(pass, pipe_shadow);
-        SDL_GPUViewport svp = { 0.0f, 0.0f, (float)SHADOW_SIZE, (float)SHADOW_SIZE, 0.0f, 1.0f };
-        SDL_SetGPUViewport(pass, &svp);
-        SDL_BindGPUVertexBuffers(pass, 0, vbs, 2);
-        SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-        SDL_PushGPUVertexUniformData(cmd, 0, &shadow_ubo, sizeof(shadow_ubo));
-        SDL_DrawGPUIndexedPrimitives(pass, count, num_instances, first, 0, 0);
-    } else {
-        vert_ubo.instanced = instanced;
-        SDL_BindGPUGraphicsPipeline(pass, main_depth_enabled ? pipe_forward_3d : pipe_forward_2d);
-        if (cur_vp.w > 0.0f && cur_vp.h > 0.0f) SDL_SetGPUViewport(pass, &cur_vp);
-        SDL_BindGPUVertexBuffers(pass, 0, vbs, 2);
-        SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-        SDL_GPUTextureSamplerBinding samplers[2] = {
-            { .texture = contact_tex, .sampler = contact_sampler },
-            { .texture = shadow_tex, .sampler = shadow_sampler },
-        };
-        SDL_BindGPUFragmentSamplers(pass, 0, samplers, 2);
-        SDL_PushGPUVertexUniformData(cmd, 0, &vert_ubo, sizeof(vert_ubo));
-        SDL_PushGPUFragmentUniformData(cmd, 0, &frag_ubo, sizeof(frag_ubo));
-        SDL_DrawGPUIndexedPrimitives(pass, count, num_instances, first, 0, 0);
-    }
-}
-
 int32_t kairo_draw(uint32_t first, uint32_t count, int32_t kind, double r, double g, double b) {
-    if (!device || !vbuf || !ibuf || (uint64_t)first + count > index_count) return 0;
+    if (count == 0) return 1;
+    if (!device || !vbuf || !ibuf || !dummy_inst_buf || (uint64_t)first + count > index_count) return 0;
+
+    QueuedDraw d;
+    memset(&d, 0, sizeof(d));
     if (in_shadow_pass) {
-        if (!ensure_shadow_pass()) return 0;
+        if (!pipe_shadow || !shadow_tex) return 0;
+        d.kind = DRAW_SHADOW;
+        d.u.shadow.ubo = shadow_ubo;
+        d.u.shadow.ubo.instanced = 0;
+        d.u.shadow.first = first;
+        d.u.shadow.count = count;
+        d.u.shadow.instance_count = 1u;
+        d.u.shadow.data_offset = 0u;
+        d.u.shadow.instanced = 0;
     } else {
-        if (!ensure_main_pass()) return 0;
+        SDL_GPUGraphicsPipeline *pipe = main_depth_enabled ? pipe_forward_3d : pipe_forward_2d;
+        if (!pipe || !contact_tex || !contact_sampler || !shadow_tex || !shadow_sampler) return 0;
+        if (cur_vp.w <= 0.0f || cur_vp.h <= 0.0f) return 1;
         vert_ubo.color[0] = (float)r;
         vert_ubo.color[1] = (float)g;
         vert_ubo.color[2] = (float)b;
         vert_ubo.color[3] = 1.0f;
         vert_ubo.mode = kind;
+        d.kind = DRAW_MAIN;
+        d.u.main.vert_ubo = vert_ubo;
+        d.u.main.vert_ubo.instanced = 0;
+        d.u.main.frag_ubo = frag_ubo;
+        d.u.main.vp = cur_vp;
+        d.u.main.first = first;
+        d.u.main.count = count;
+        d.u.main.instance_count = 1u;
+        d.u.main.data_offset = 0u;
+        d.u.main.depth_enabled = main_depth_enabled;
+        d.u.main.instanced = 0;
     }
-    bind_and_draw_geometry(dummy_inst_buf, first, count, 1u, 0);
-    return 1;
+    return push_draw(&d);
 }
 
 int32_t kairo_draw_instanced(uint32_t first, uint32_t count, const double *instances, size_t n) {
-    if (!n) return 1;
+    if (!n || !count) return 1;
+    if (!instances || n > MAX_FLOAT_COUNT) return 0;
     if (!device || !vbuf || !ibuf || (uint64_t)first + count > index_count || n % 20) return 0;
 
-    if (n > inst_scratch_cap) {
-        float *grown = realloc(inst_scratch, n * sizeof(float));
-        if (!grown) return 0;
-        inst_scratch = grown;
-        inst_scratch_cap = n;
-    }
-    for (size_t i = 0; i < n; i++) inst_scratch[i] = (float)instances[i];
-
-    uint32_t bytes = (uint32_t)(n * sizeof(float));
-    if (!ensure_stream_buffers(&inst_buf, &inst_xfer, &inst_gpu_cap, bytes)) return 0;
-
-    void *dst = SDL_MapGPUTransferBuffer(device, inst_xfer, true);
-    if (!dst) return 0;
-    memcpy(dst, inst_scratch, bytes);
-    SDL_UnmapGPUTransferBuffer(device, inst_xfer);
-
-    end_pass();
-    if (!ensure_cmd()) return 0;
-    SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
-    if (!copy) return 0;
-    SDL_UploadToGPUBuffer(copy,
-        &(SDL_GPUTransferBufferLocation){ .transfer_buffer = inst_xfer, .offset = 0 },
-        &(SDL_GPUBufferRegion){ .buffer = inst_buf, .offset = 0, .size = bytes },
-        true);
-    SDL_EndGPUCopyPass(copy);
-
     if (in_shadow_pass) {
-        if (!ensure_shadow_pass()) return 0;
+        if (!pipe_shadow || !shadow_tex) return 0;
     } else {
-        if (!ensure_main_pass()) return 0;
+        SDL_GPUGraphicsPipeline *pipe = main_depth_enabled ? pipe_forward_3d : pipe_forward_2d;
+        if (!pipe || !contact_tex || !contact_sampler || !shadow_tex || !shadow_sampler) return 0;
+        if (cur_vp.w <= 0.0f || cur_vp.h <= 0.0f) return 1;
     }
-    bind_and_draw_geometry(inst_buf, first, count, (uint32_t)(n / 20), 1);
+
+    uint32_t offset_bytes = 0;
+    if (!append_floats(&inst_scratch, &inst_scratch_len, &inst_scratch_cap,
+                       instances, n, &offset_bytes)) {
+        return 0;
+    }
+
+    QueuedDraw d;
+    memset(&d, 0, sizeof(d));
+    if (in_shadow_pass) {
+        d.kind = DRAW_SHADOW;
+        d.u.shadow.ubo = shadow_ubo;
+        d.u.shadow.ubo.instanced = 1;
+        d.u.shadow.first = first;
+        d.u.shadow.count = count;
+        d.u.shadow.instance_count = (uint32_t)(n / 20);
+        d.u.shadow.data_offset = offset_bytes;
+        d.u.shadow.instanced = 1;
+    } else {
+        d.kind = DRAW_MAIN;
+        d.u.main.vert_ubo = vert_ubo;
+        d.u.main.vert_ubo.instanced = 1;
+        d.u.main.frag_ubo = frag_ubo;
+        d.u.main.vp = cur_vp;
+        d.u.main.first = first;
+        d.u.main.count = count;
+        d.u.main.instance_count = (uint32_t)(n / 20);
+        d.u.main.data_offset = offset_bytes;
+        d.u.main.depth_enabled = main_depth_enabled;
+        d.u.main.instanced = 1;
+    }
+    if (!push_draw(&d)) {
+        inst_scratch_len -= n;
+        return 0;
+    }
     return 1;
 }
 
 int32_t kairo_ui(const double *verts, size_t n) {
     if (!n) return 1;
-    if (!device || !pipe_ui || n % 18) return 0;
+    if (!verts || n > MAX_FLOAT_COUNT) return 0;
+    if (!device || !pipe_ui || in_shadow_pass || n % 18) return 0;
     if (width <= 0 || height <= 0) return 1;
 
-    if (n > ui_scratch_cap) {
-        float *grown = realloc(ui_scratch, n * sizeof(float));
-        if (!grown) return 0;
-        ui_scratch = grown;
-        ui_scratch_cap = n;
+    uint32_t offset_bytes = 0;
+    if (!append_floats(&ui_scratch, &ui_scratch_len, &ui_scratch_cap,
+                       verts, n, &offset_bytes)) {
+        return 0;
     }
-    for (size_t i = 0; i < n; i++) ui_scratch[i] = (float)verts[i];
 
-    uint32_t bytes = (uint32_t)(n * sizeof(float));
-    if (!ensure_stream_buffers(&ui_buf, &ui_xfer, &ui_gpu_cap, bytes)) return 0;
-
-    void *dst = SDL_MapGPUTransferBuffer(device, ui_xfer, true);
-    if (!dst) return 0;
-    memcpy(dst, ui_scratch, bytes);
-    SDL_UnmapGPUTransferBuffer(device, ui_xfer);
-
-    end_pass();
-    if (!ensure_cmd()) return 0;
-    SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
-    if (!copy) return 0;
-    SDL_UploadToGPUBuffer(copy,
-        &(SDL_GPUTransferBufferLocation){ .transfer_buffer = ui_xfer, .offset = 0 },
-        &(SDL_GPUBufferRegion){ .buffer = ui_buf, .offset = 0, .size = bytes },
-        true);
-    SDL_EndGPUCopyPass(copy);
-
-    if (!ensure_main_pass()) return 0;
-    SDL_GPUViewport full_vp = { 0.0f, 0.0f, (float)width, (float)height, 0.0f, 1.0f };
-    SDL_SetGPUViewport(pass, &full_vp);
-    SDL_BindGPUGraphicsPipeline(pass, pipe_ui);
-    UiVertUBO ui_ubo = { (float)width, (float)height, 0.0f, 0.0f };
-    SDL_PushGPUVertexUniformData(cmd, 0, &ui_ubo, sizeof(ui_ubo));
-    SDL_BindGPUVertexBuffers(pass, 0, &(SDL_GPUBufferBinding){ .buffer = ui_buf, .offset = 0 }, 1);
-    SDL_DrawGPUPrimitives(pass, (Uint32)(n / 6), 1, 0, 0);
+    QueuedDraw d;
+    memset(&d, 0, sizeof(d));
+    d.kind = DRAW_UI;
+    d.u.ui.vertex_count = (uint32_t)(n / 6);
+    d.u.ui.data_offset = offset_bytes;
+    if (!push_draw(&d)) {
+        ui_scratch_len -= n;
+        return 0;
+    }
     return 1;
 }
 
@@ -1205,9 +1523,7 @@ int32_t kairo_capture(void) {
     const char *path = getenv("KAIRO_CAPTURE");
     if (!device || !color_target || width <= 0 || height <= 0 || !path || !*path) return 0;
 
-    if (main_needs_clear) {
-        if (!ensure_main_pass()) return 0;
-    }
+    if (!flush_pending(1)) return 0;
     end_pass();
     if (!ensure_cmd()) return 0;
 
@@ -1279,9 +1595,7 @@ int32_t kairo_capture(void) {
 
 int32_t kairo_swap(void) {
     if (!device) return 0;
-    if (main_needs_clear) {
-        if (!ensure_main_pass()) return 0;
-    }
+    if (!flush_pending(1)) return 0;
     end_pass();
 
     if (!is_offscreen && window) {

@@ -126,13 +126,14 @@ int32_t kairo_upload(const double *v,size_t nv,const uint32_t *ix,size_t ni,cons
         glEnableVertexAttribArray((GLuint)i);
         glVertexAttribPointer((GLuint)i,3,GL_FLOAT,GL_FALSE,9*sizeof(float),(void*)(i*3*sizeof(float)));
     }
-    // Instance buffer (VBO 2): 4x vec4 model columns + 1x vec4(rgb, mode) = 20 floats
+    // Instance buffer (VBO 2): 4x vec4 model columns + 1x vec4(rgb, mode) = 20 floats.
+    // Leave attributes 3..7 disabled by default so non-instanced kairo_draw never reads a 0-byte VBO.
     glBindBuffer(GL_ARRAY_BUFFER,buffers[2]);
     glBufferData(GL_ARRAY_BUFFER,0,NULL,GL_STREAM_DRAW);
     for (uintptr_t i=0;i<5;i++) {
-        glEnableVertexAttribArray((GLuint)(3+i));
         glVertexAttribPointer((GLuint)(3+i),4,GL_FLOAT,GL_FALSE,20*sizeof(float),(void*)(i*4*sizeof(float)));
         glVertexAttribDivisor((GLuint)(3+i),1);
+        glDisableVertexAttribArray((GLuint)(3+i));
     }
 
     glGenVertexArrays(1,&ui_vao);
@@ -209,8 +210,9 @@ void kairo_shadow_begin(const double *light_vp,size_t n) {
     glViewport(0,0,2048,2048);
     glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
-    glEnable(GL_CULL_FACE);
-    glCullFace(GL_FRONT);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(1.5f,2.0f);
     glClear(GL_DEPTH_BUFFER_BIT);
     glUseProgram(shadow_program);
     glUniformMatrix4fv(shadow_light_vp_loc,1,GL_FALSE,f);
@@ -219,6 +221,8 @@ void kairo_shadow_begin(const double *light_vp,size_t n) {
 }
 
 void kairo_shadow_end(void) {
+    if (!in_shadow_pass) return;
+    glDisable(GL_POLYGON_OFFSET_FILL);
     glCullFace(GL_BACK);
     glBindFramebuffer(GL_FRAMEBUFFER,0);
     glUseProgram(program);
@@ -236,6 +240,8 @@ void kairo_begin(int32_t depth,double r,double g,double b) {
     extern double kairo_axis(int32_t);
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_BLEND);
+    glDisable(GL_POLYGON_OFFSET_FILL);
+    glCullFace(GL_BACK);
     glBindFramebuffer(GL_FRAMEBUFFER,0);
     glViewport(0,0,kairo_axis(0),kairo_axis(1));
     glClearColor(r,g,b,1);
@@ -320,9 +326,11 @@ int32_t kairo_draw_instanced(uint32_t first,uint32_t count,const double *instanc
     glBindVertexArray(vao);
     glBindBuffer(GL_ARRAY_BUFFER,buffers[2]);
     glBufferData(GL_ARRAY_BUFFER,n*sizeof(float),inst_scratch,GL_STREAM_DRAW);
+    for (GLuint a=3;a<8;a++) glEnableVertexAttribArray(a);
     glUniform1i(in_shadow_pass ? shadow_instanced_loc : instanced_loc,1);
     glDrawElementsInstanced(GL_TRIANGLES,count,GL_UNSIGNED_INT,(void*)((uintptr_t)first*4),(GLsizei)(n/20));
     glUniform1i(in_shadow_pass ? shadow_instanced_loc : instanced_loc,0);
+    for (GLuint a=3;a<8;a++) glDisableVertexAttribArray(a);
     GLenum err=glGetError();
     if (err) fprintf(stderr,"GL instanced draw error 0x%x\n",err);
     return !err;

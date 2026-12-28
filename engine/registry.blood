@@ -69,31 +69,46 @@ priv fn resolve_obj_idx(raw: i64, total: u64) -> Option<u64> {
         return .None
     }
     if raw < 0 {
-        let off = (-raw).to_u64()
-        if off <= total {
-            return .Some(total - off)
+        // Guard against i64::MIN negation overflow and out-of-range negative indices.
+        if total == 0 || raw < -(total.to_i64()) {
+            return .None
         }
-        return .None
+        let off = (-raw).to_u64()
+        return .Some(total - off)
     }
     return .None
 }
 
 priv fn split_ws(line: str) -> Vec<str> {
+    let stripped = line.split("#")[0]
     let tokens: Vec<str> = []
-    for part in line.trim().split(" ") {
-        let t = part.trim()
-        if !t.is_empty() {
-            tokens.push(t)
+    for tab_part in stripped.trim().split("\t") {
+        for part in tab_part.split(" ") {
+            let t = part.trim()
+            if !t.is_empty() {
+                tokens.push(t)
+            }
         }
     }
     return tokens
 }
 
-// Parse an ASCII Wavefront OBJ mesh into Geometry with fan triangulation and auto-normals.
+priv fn safe_normal(v: Vec3) -> Vec3 {
+    let u = unit(v)
+    if magnitude(u) < 0.0001 {
+        return vec(0.0, 1.0, 0.0)
+    }
+    return u
+}
+
+// Parse an ASCII Wavefront OBJ mesh into Geometry with fan triangulation, safe auto-normals,
+// unit [-0.5, 0.5]^3 normalization (matching engine culling/picking/OBB bounds), and atomic
+// staging so malformed files never leak partial geometry into `g`.
 pub fn parse_obj_mesh(mut g: Geometry, text: str, shape: Shape) -> Option<Mesh> {
     let positions: Vec<Vec3> = []
     let normals: Vec<Vec3> = []
-    let first = g.indices.len().to_u32()
+    let staged_p: Vec<Vec3> = []
+    let staged_n: Vec<Vec3> = []
     for raw_line in text.lines() {
         let tokens = split_ws(raw_line)
         if tokens.is_empty() {
@@ -104,12 +119,18 @@ pub fn parse_obj_mesh(mut g: Geometry, text: str, shape: Shape) -> Option<Mesh> 
             let x = try { std.num.parse_f64(tokens[1])? } catch { std.Malformed { .. } => return .None }
             let y = try { std.num.parse_f64(tokens[2])? } catch { std.Malformed { .. } => return .None }
             let z = try { std.num.parse_f64(tokens[3])? } catch { std.Malformed { .. } => return .None }
+            if !finite(x) || !finite(y) || !finite(z) {
+                return .None
+            }
             positions.push(vec(x, y, z))
         } else if head == "vn" && tokens.len() >= 4 {
             let nx = try { std.num.parse_f64(tokens[1])? } catch { std.Malformed { .. } => return .None }
             let ny = try { std.num.parse_f64(tokens[2])? } catch { std.Malformed { .. } => return .None }
             let nz = try { std.num.parse_f64(tokens[3])? } catch { std.Malformed { .. } => return .None }
-            normals.push(unit(vec(nx, ny, nz)))
+            if !finite(nx) || !finite(ny) || !finite(nz) {
+                return .None
+            }
+            normals.push(safe_normal(vec(nx, ny, nz)))
         } else if head == "f" && tokens.len() >= 4 {
             let fv: Vec<u64> = []
             let fn_idx: Vec<Option<u64>> = []
@@ -125,24 +146,43 @@ pub fn parse_obj_mesh(mut g: Geometry, text: str, shape: Shape) -> Option<Mesh> 
                 let p0 = positions[fv[0]]
                 let p1 = positions[fv[k]]
                 let p2 = positions[fv[k + 1]]
-                let flat = unit(cross(sub(p1, p0), sub(p2, p0)))
+                let flat = safe_normal(cross(sub(p1, p0), sub(p2, p0)))
                 let n0 = match fn_idx[0] { .Some(ni) => normals[ni], .None => flat }
                 let n1 = match fn_idx[k] { .Some(ni) => normals[ni], .None => flat }
                 let n2 = match fn_idx[k + 1] { .Some(ni) => normals[ni], .None => flat }
-                let base = (g.vertices.len() / 9).to_u32()
-                corner(mut g, p0, n0)
-                corner(mut g, p1, n1)
-                corner(mut g, p2, n2)
-                g.indices.push(base)
-                g.indices.push(base + 1)
-                g.indices.push(base + 2)
+                staged_p.push(p0)
+                staged_p.push(p1)
+                staged_p.push(p2)
+                staged_n.push(n0)
+                staged_n.push(n1)
+                staged_n.push(n2)
             }
         }
     }
-    let count = g.indices.len().to_u32() - first
-    if count == 0 {
+    if staged_p.is_empty() {
         return .None
     }
+    // Normalize into [-0.5, 0.5]^3 preserving aspect ratio so Transform.size, frustum culling,
+    // ray picking and OBB collision stay exact for arbitrary OBJ coordinate scales.
+    let lo = staged_p[0]
+    let hi = staged_p[0]
+    for p in staged_p {
+        lo = vec(std.num.min(lo.x, p.x), std.num.min(lo.y, p.y), std.num.min(lo.z, p.z))
+        hi = vec(std.num.max(hi.x, p.x), std.num.max(hi.y, p.y), std.num.max(hi.z, p.z))
+    }
+    let center = scale(add(lo, hi), 0.5)
+    let span = std.num.max(std.num.max(hi.x - lo.x, hi.y - lo.y), hi.z - lo.z)
+    let inv = if span > 0.000001 { 1.0 / span } else { 1.0 }
+    let first = g.indices.len().to_u32()
+    g.indices.reserve(staged_p.len())
+    g.vertices.reserve(staged_p.len() * 9)
+    for i in 0..staged_p.len() {
+        let base = (g.vertices.len() / 9).to_u32()
+        let p = scale(sub(staged_p[i], center), inv)
+        corner(mut g, p, staged_n[i])
+        g.indices.push(base)
+    }
+    let count = g.indices.len().to_u32() - first
     return .Some(Mesh { first, count, shape })
 }
 

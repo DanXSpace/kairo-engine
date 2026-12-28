@@ -28,7 +28,7 @@ pub fn resident(mut a: Walker, ball: Mesh) {
     let sitting = if a.pose_posture == .Sitting { s } else { 0.0 }
     let sleeping = if a.pose_posture == .Sleeping { s } else { 0.0 }
     let swing = a.phase.sin() * a.stride
-    let base_floor = if s > 0.0 { floor_at(a, a.feet.x, a.feet.z) } else { 0.0 }
+    let base_floor = if s > 0.0 { std.num.max(0.0, floor_at(a, a.feet.x, a.feet.z) - a.feet.y) } else { 0.0 }
     let stand_hip = add(a.feet, vec(0.0, 0.909 + base_floor, 0.0))
     let hip = lerp(stand_hip, a.hip, s)
     let yaw = if s > 0.0 { angle_lerp(a.stand_yaw, a.rest_yaw, s) } else { a.yaw }

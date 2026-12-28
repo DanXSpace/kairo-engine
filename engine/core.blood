@@ -142,11 +142,7 @@ pub fn run(config: Config, mut items: World, g: Geometry, pixels: Vec<u8>, mut c
                         }
                     }
                 }
-                if !render(items, vp, render_time(clock), mut scratch, normals, selection, config.sky, mut stats) {
-                    status = 5
-                    break
-                }
-                if a.active && !draw_objects(a.body, render_time(clock), mut scratch, normals, selection, mut stats) {
+                if !render_with_body(items, a.body, vp, cam.focus, render_time(clock), mut scratch, RenderFlags { normals, draw_body: a.active }, selection, config.sky, mut stats) {
                     status = 5
                     break
                 }

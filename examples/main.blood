@@ -54,6 +54,7 @@ priv fn run_demo() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
         plane(mut g)
         if demo == 3 {
             initial = apartment(mut items, mut g)
+            let kit = apartment_kit(mut g)
             rig = .Some(WalkerRig { mesh: sphere(mut g, 16, 10), pose: resident })
             sky = vec(0.12, 0.16, 0.20)
             let chosen = match std.sys.Env.var("KAIRO_LAYOUT") {
@@ -62,7 +63,7 @@ priv fn run_demo() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
             }
             if std.sys.Env.var("KAIRO_LAYOUT") is .Some(p) && !p.is_empty() {
                 let exists = try { std.sys.Fs.exists(p)? } catch { std.sys.IoError { .. } => false }
-                if exists && !load_layout(mut items, p) {
+                if exists && !load_full_layout(mut items, kit, p) {
                     return 2
                 }
             }

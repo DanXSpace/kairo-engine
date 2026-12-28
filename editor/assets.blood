@@ -13,87 +13,121 @@ pub fn asset_catalog() -> Vec<AssetDef> {
     ]
 }
 
-priv fn build_asset_parts(mut w: World, kit: Kit, kind: str, x: f64, z: f64) -> bool {
+priv fn valid_asset_kind(kit: Kit, kind: str) -> bool {
+    if kind == "lamp" || kind == "plant" || kind == "stool" || kind == "ottoman" || kind == "crate" || kind == "table" {
+        return true
+    }
+    return kind == "custom" && kit.custom.count > 0
+}
+
+priv fn spawn_piece(mut w: World, mesh: Mesh, pose: Transform, color: u32, mode: i32) -> Entity {
+    let id = spawn(mut w, pose, vec(0.0, 0.0, 0.0))
+    w.slots[id.index].fixed = true
+    let power: f64 = match mode {
+        14 => pose.size.x * 0.91,
+        15 => 0.23,
+        _ => 0.0,
+    }
+    let mat = Material { color: rgb(color), mode, power }
+    let ok = attach(mut w, id, MeshRenderer { mesh, material: mat, spin: 0.0 })
+    assert ok
+    return id
+}
+
+// Spawn all parts for an asset kind and return the designated root Entity so anchor
+// computation is independent of LIFO free-list slot reuse order.
+priv fn build_asset_parts(mut w: World, kit: Kit, kind: str, x: f64, z: f64) -> Option<Entity> {
     if kind == "lamp" {
         let base_id = spawn(mut w, transform(vec(x, 0.04, z), vec(1.0, 1.0, 1.0), 0.0), vec(0.0, 0.0, 0.0))
-        let _ = attach(mut w, base_id, MeshRenderer { mesh: kit.drum, material: Material { color: rgb(0x4a382c), mode: 9 }, spin: 0.0 })
-        // Child pole and glowing paper lantern inherit base translation, rotation and scale via set_parent.
+        let _ = attach(mut w, base_id, MeshRenderer { mesh: Mesh { first: kit.drum.first, count: 0, shape: .Cylinder }, material: Material { color: rgb(0x4a382c), mode: 9 }, spin: 0.0 })
+        // Visual base disc, pole and glowing paper lantern inherit base translation, rotation and scale via set_parent.
+        let foot_id = spawn(mut w, transform(vec(0.0, 0.0, 0.0), vec(0.38, 0.08, 0.38), 0.0), vec(0.0, 0.0, 0.0))
+        let _ = attach(mut w, foot_id, MeshRenderer { mesh: kit.drum, material: Material { color: rgb(0x4a382c), mode: 9 }, spin: 0.0 })
         let pole_id = spawn(mut w, transform(vec(0.0, 0.68, 0.0), vec(0.06, 1.36, 0.06), 0.0), vec(0.0, 0.0, 0.0))
         let _ = attach(mut w, pole_id, MeshRenderer { mesh: kit.drum, material: Material { color: rgb(0x3b312a), mode: 8 }, spin: 0.0 })
         let shade_id = spawn(mut w, transform(vec(0.0, 1.42, 0.0), vec(0.46, 0.44, 0.46), 0.0), vec(0.0, 0.0, 0.0))
         let _ = attach(mut w, shade_id, MeshRenderer { mesh: kit.ball, material: Material { color: rgb(0xffda8c), mode: 14, power: 0.42 }, spin: 0.0 })
-        // Visual base disc as child so root carries unit scale for clean uniform child scaling.
-        w.visuals[base_id.index].mesh.count = 0
-        let foot_id = spawn(mut w, transform(vec(0.0, 0.0, 0.0), vec(0.38, 0.08, 0.38), 0.0), vec(0.0, 0.0, 0.0))
-        let _ = attach(mut w, foot_id, MeshRenderer { mesh: kit.drum, material: Material { color: rgb(0x4a382c), mode: 9 }, spin: 0.0 })
         assert set_parent(mut w, foot_id, base_id)
         assert set_parent(mut w, pole_id, base_id)
         assert set_parent(mut w, shade_id, base_id)
-        return true
+        return .Some(base_id)
     }
     if kind == "plant" {
-        piece(mut w, kit.drum, transform(vec(x, 0.19, z), vec(0.48, 0.38, 0.48), 0.0), 0xbd6e4a, 8)
+        let root = spawn_piece(mut w, kit.drum, transform(vec(x, 0.19, z), vec(0.48, 0.38, 0.48), 0.0), 0xbd6e4a, 8)
         piece(mut w, kit.drum, transform(vec(x, 0.38, z), vec(0.42, 0.02, 0.42), 0.0), 0x463224, 8)
         piece(mut w, kit.ball, transform(vec(x, 0.68, z), vec(0.56, 0.56, 0.56), 0.0), 0x4d774c, 8)
         piece(mut w, kit.ball, transform(vec(x + 0.12, 0.84, z - 0.08), vec(0.36, 0.36, 0.36), 0.0), 0x769458, 8)
-        return true
+        return .Some(root)
     }
     if kind == "stool" {
-        piece(mut w, kit.drum, transform(vec(x, 0.46, z), vec(0.46, 0.08, 0.46), 0.0), 0xb27c4f, 9)
+        let root = spawn_piece(mut w, kit.drum, transform(vec(x, 0.46, z), vec(0.46, 0.08, 0.46), 0.0), 0xb27c4f, 9)
         legs(mut w, x, z, 0.24, 0.24, 0.44, 0x6c4a32)
-        return true
+        return .Some(root)
     }
     if kind == "ottoman" {
-        panel(mut w, x, 0.22, z, 0.62, 0.40, 0.62, 0x527569, 8)
+        let root = spawn_piece(mut w, Mesh { first: 3, count: 36 }, transform(vec(x, 0.22, z), vec(0.62, 0.40, 0.62), 0.0), 0x527569, 8)
         panel(mut w, x, 0.43, z, 0.56, 0.06, 0.56, 0x6a8e81, 8)
-        return true
+        return .Some(root)
     }
     if kind == "crate" {
-        panel(mut w, x, 0.26, z, 0.56, 0.52, 0.56, 0x996748, 9)
+        let root = spawn_piece(mut w, Mesh { first: 3, count: 36 }, transform(vec(x, 0.26, z), vec(0.56, 0.52, 0.56), 0.0), 0x996748, 9)
         panel(mut w, x, 0.53, z, 0.58, 0.04, 0.58, 0x785037, 9)
-        return true
+        return .Some(root)
     }
     if kind == "table" {
-        piece(mut w, kit.drum, transform(vec(x, 0.52, z), vec(0.68, 0.07, 0.68), 0.0), 0xc38e5d, 9)
+        let root = spawn_piece(mut w, kit.drum, transform(vec(x, 0.52, z), vec(0.68, 0.07, 0.68), 0.0), 0xc38e5d, 9)
         piece(mut w, kit.drum, transform(vec(x, 0.26, z), vec(0.14, 0.50, 0.14), 0.0), 0x6d4530, 9)
         piece(mut w, kit.drum, transform(vec(x, 0.03, z), vec(0.42, 0.06, 0.42), 0.0), 0x6d4530, 9)
-        return true
+        return .Some(root)
     }
-    return false
+    if kind == "custom" && kit.custom.count > 0 {
+        let root = spawn_piece(mut w, kit.custom, transform(vec(x, 0.35, z), vec(0.70, 0.70, 0.70), 0.0), 0x7aa2f7, 8)
+        return .Some(root)
+    }
+    return .None
 }
 
 priv fn group_clear(w: World, group: u64) -> bool {
+    let sg = build_solid_grid(w, group)
+    let hits: Vec<u64> = []
     for i in 0..w.slots.len() {
         if w.slots[i].alive && w.slots[i].group == group && w.visuals[i].mesh.count > 0 {
             let a = occupied(world_pose(w, i, 0.0), false)
             if a.low.x < -w.half_width || a.low.z < -w.half_depth || a.high.x > w.half_width || a.high.z > w.half_depth {
                 return false
             }
-            for j in 0..w.slots.len() {
-                if w.slots[j].alive && w.slots[j].group != group && w.visuals[j].mesh.count > 0 && !(w.visuals[j].mesh.shape is .Ground) {
-                    if intersects(a, occupied(world_pose(w, j, 0.0), false)) {
-                        return false
-                    }
-                }
+            if collides_grid(mut sg, a, mut hits) {
+                return false
             }
         }
     }
     return true
 }
 
+priv fn unique_prop_id(w: World, kind: str, serial: u64) -> str {
+    let s = if serial == 0 { 1 } else { serial }
+    for _ in 0..10000 {
+        let candidate = "${kind}_${s}"
+        if find_group_by_id(w, candidate) is .None {
+            return candidate
+        }
+        s += 1
+    }
+    return "${kind}_${s}"
+}
+
 pub fn spawn_asset_at(mut w: World, kit: Kit, kind: str, x: f64, z: f64, serial: u64) -> Option<u64> {
     let sx = (x * 4.0).round() * 0.25
     let sz = (z * 4.0).round() * 0.25
     let before = w.slots.len()
-    let fresh: Vec<u64> = []
-    // Capture newly created or reused slots by recording alive mask before spawn.
     let was_alive: Vec<bool> = []
     for i in 0..before {
         was_alive.push(w.slots[i].alive)
     }
-    if !build_asset_parts(mut w, kit, kind, sx, sz) {
+    let .Some(root) = build_asset_parts(mut w, kit, kind, sx, sz) else {
         return .None
     }
+    let fresh: Vec<u64> = []
     for i in 0..w.slots.len() {
         if w.slots[i].alive && (i >= before || !was_alive[i]) {
             fresh.push(i)
@@ -102,35 +136,36 @@ pub fn spawn_asset_at(mut w: World, kit: Kit, kind: str, x: f64, z: f64, serial:
     if fresh.is_empty() {
         return .None
     }
-    let id = "${kind}_${serial}"
-    let number = w.groups.len() + 1
-    let anchor = w.poses[fresh[0]].position
-    w.groups.push(SceneGroup { id, anchor, kind: kind.clone() })
+    let id = unique_prop_id(w, kind, serial)
+    let anchor = world_pose(w, root.index, 0.0).position
+    let number = allocate_group(mut w, SceneGroup { id, anchor, kind: kind.clone() })
     for idx in fresh {
         w.slots[idx].fixed = false
         w.slots[idx].group = number
     }
     if !group_clear(w, number) {
         let _ = remove_group(mut w, number)
-        assert (try w.groups.pop()).is_ok()
         return .None
     }
     return .Some(number)
 }
 
-// Recreate a serialized spawned prop with its exact id, position, scale and yaw.
+// Recreate a serialized spawned prop with its exact id, position, scale and yaw,
+// applying final scale and yaw BEFORE collision validation so scaled-down or rotated
+// props fit cleanly into tight spaces.
 pub fn spawn_exact_prop(mut w: World, kit: Kit, sp: SpawnedProp) -> bool {
-    for existing in w.groups {
-        if existing.alive && existing.id == sp.id {
-            return false
-        }
+    if find_group_by_id(w, sp.id) is .Some(_) {
+        return false
+    }
+    if sp.scale < 0.45 || sp.scale > 2.25 {
+        return false
     }
     let before = w.slots.len()
     let was_alive: Vec<bool> = []
     for i in 0..before {
         was_alive.push(w.slots[i].alive)
     }
-    if !build_asset_parts(mut w, kit, sp.kind, sp.x, sp.z) {
+    let .Some(root) = build_asset_parts(mut w, kit, sp.kind, sp.x, sp.z) else {
         return false
     }
     let fresh: Vec<u64> = []
@@ -142,26 +177,39 @@ pub fn spawn_exact_prop(mut w: World, kit: Kit, sp: SpawnedProp) -> bool {
     if fresh.is_empty() {
         return false
     }
-    let number = w.groups.len() + 1
-    let anchor = w.poses[fresh[0]].position
-    w.groups.push(SceneGroup { id: sp.id.clone(), anchor, kind: sp.kind.clone() })
+    let anchor = world_pose(w, root.index, 0.0).position
+    let number = allocate_group(mut w, SceneGroup { id: sp.id.clone(), anchor, kind: sp.kind.clone() })
     for idx in fresh {
         w.slots[idx].fixed = false
         w.slots[idx].group = number
     }
+    // Apply serialized scale around floor base before checking overlap.
+    if (sp.scale - 1.0).abs() > 0.0001 {
+        let base = vec(anchor.x, 0.0, anchor.z)
+        for idx in fresh {
+            if !has_same_group_parent(w, idx, number) {
+                let p = add(base, scale(sub(w.poses[idx].position, base), sp.scale))
+                w.poses[idx] = Transform { position: p, rotation: w.poses[idx].rotation, size: scale(w.poses[idx].size, sp.scale) }
+            }
+        }
+        anchor = add(base, scale(sub(anchor, base), sp.scale))
+        w.groups[number - 1].scale = sp.scale
+        w.groups[number - 1].anchor = anchor
+    }
+    // Apply serialized yaw around anchor before checking overlap.
+    let yaw = wrap_angle(sp.yaw)
+    if yaw.abs() > 0.0001 {
+        let dq = axis_angle(vec(0.0, 1.0, 0.0), yaw)
+        for idx in fresh {
+            if !has_same_group_parent(w, idx, number) {
+                let p = add(anchor, rotate(dq, sub(w.poses[idx].position, anchor)))
+                w.poses[idx] = Transform { position: p, rotation: mul_quat(dq, w.poses[idx].rotation), size: w.poses[idx].size }
+            }
+        }
+        w.groups[number - 1].yaw = yaw
+    }
     if !group_clear(w, number) {
         let _ = remove_group(mut w, number)
-        assert (try w.groups.pop()).is_ok()
-        return false
-    }
-    if (sp.scale - 1.0).abs() > 0.001 && !scale_group(mut w, number, sp.scale) {
-        let _ = remove_group(mut w, number)
-        assert (try w.groups.pop()).is_ok()
-        return false
-    }
-    if sp.yaw.abs() > 0.001 && !rotate_group(mut w, number, sp.yaw) {
-        let _ = remove_group(mut w, number)
-        assert (try w.groups.pop()).is_ok()
         return false
     }
     return true
@@ -185,4 +233,116 @@ pub fn spawn_asset_near(mut w: World, kit: Kit, kind: str, focus: Vec3, serial: 
         }
     }
     return .None
+}
+
+// Pre-validate all spawned props and built-in group IDs before mutating the world.
+priv fn prevalidate_full_layout(w: World, kit: Kit, layout: SceneLayout) -> bool {
+    if layout.version != 1 {
+        return false
+    }
+    for i in 0..layout.groups.len() {
+        let gp = layout.groups[i]
+        if !finite(gp.x) || !finite(gp.y) || !finite(gp.z) || !finite(gp.yaw) {
+            return false
+        }
+        let found = for g in w.groups {
+            if g.alive && g.kind.is_empty() && g.id == gp.id {
+                break true
+            }
+        } else {
+            false
+        }
+        if !found {
+            return false
+        }
+        for j in (i + 1)..layout.groups.len() {
+            if layout.groups[j].id == gp.id {
+                return false
+            }
+        }
+    }
+    for i in 0..layout.spawned.len() {
+        let sp = layout.spawned[i]
+        if sp.id.is_empty() || !valid_asset_kind(kit, sp.kind) {
+            return false
+        }
+        if !finite(sp.x) || !finite(sp.y) || !finite(sp.z) || !finite(sp.yaw) || !finite(sp.scale) {
+            return false
+        }
+        if sp.scale < 0.45 || sp.scale > 2.25 {
+            return false
+        }
+        for g in w.groups {
+            if g.alive && g.kind.is_empty() && g.id == sp.id {
+                return false
+            }
+        }
+        for j in (i + 1)..layout.spawned.len() {
+            if layout.spawned[j].id == sp.id {
+                return false
+            }
+        }
+    }
+    return true
+}
+
+priv fn restore_full_layout(mut w: World, kit: Kit, layout: SceneLayout) -> bool {
+    for idx in 0..w.groups.len() {
+        if w.groups[idx].alive && !w.groups[idx].kind.is_empty() {
+            let _ = remove_group(mut w, idx + 1)
+        }
+    }
+    let base_only = SceneLayout { version: layout.version, groups: layout.groups.clone(), spawned: [] }
+    if !apply_layout(mut w, base_only) {
+        return false
+    }
+    for sp in layout.spawned {
+        if !spawn_exact_prop(mut w, kit, sp) {
+            return false
+        }
+    }
+    return true
+}
+
+// Atomically reload built-in groups AND recreate editor-spawned props from a SceneLayout.
+pub fn apply_full_layout(mut w: World, kit: Kit, layout: SceneLayout) -> bool {
+    if !prevalidate_full_layout(w, kit, layout) {
+        return false
+    }
+    let backup = export_layout(w)
+    // Remove currently spawned props first so relocated built-in furniture can occupy freed space.
+    for idx in 0..w.groups.len() {
+        if w.groups[idx].alive && !w.groups[idx].kind.is_empty() {
+            let _ = remove_group(mut w, idx + 1)
+        }
+    }
+    let base_only = SceneLayout { version: layout.version, groups: layout.groups.clone(), spawned: [] }
+    if !apply_layout(mut w, base_only) {
+        let restored = restore_full_layout(mut w, kit, backup)
+        assert restored
+        return false
+    }
+    for sp in layout.spawned {
+        if !spawn_exact_prop(mut w, kit, sp) {
+            let restored = restore_full_layout(mut w, kit, backup)
+            assert restored
+            return false
+        }
+    }
+    return true
+}
+
+pub fn decode_full_layout(mut w: World, kit: Kit, text: str) -> bool {
+    let parsed = try { std.json.decode<SceneLayout>(text)? } catch { std.json.Bad { .. } => return false }
+    return apply_full_layout(mut w, kit, parsed)
+}
+
+pub fn load_full_layout(mut w: World, kit: Kit, path: str) -> bool needs { std.sys.Fs } {
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => return false
+        std.Malformed { .. } => return false
+    }
+    return decode_full_layout(mut w, kit, text)
 }

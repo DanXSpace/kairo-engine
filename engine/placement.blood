@@ -31,7 +31,7 @@ pub fn place_copy(mut w: World, source: Entity, ray: Ray) -> Entity {
         return source
     }
     let hit = add(ray.origin, scale(ray.direction, t))
-    let size = w.poses[source.index].size
+    let size = world_pose(w, source.index, 0.0).size
     let x = (hit.x * 4.0).round() * 0.25
     let z = (hit.z * 4.0).round() * 0.25
     let zero = vec(0.0, 0.0, 0.0)
@@ -42,7 +42,7 @@ pub fn place_copy(mut w: World, source: Entity, ray: Ray) -> Entity {
     }
     for i in 0..w.slots.len() {
         if visible(w, i) && !(w.visuals[i].mesh.shape is .Ground) {
-            let bounds = occupied(w.poses[i], w.visuals[i].spin != 0.0)
+            let bounds = occupied(world_pose(w, i, 0.0), w.visuals[i].spin != 0.0)
             if intersects(candidate, bounds) {
                 return source
             }
@@ -67,22 +67,62 @@ priv fn has_same_group_parent(w: World, i: u64, group: u64) -> bool {
     return p.generation != 0 && valid(w, p) && w.slots[p.index].group == group
 }
 
-priv fn build_solid_grid(w: World, skip_group: u64) -> SpatialGrid {
-    let hw = std.num.max(8.0, w.half_width + 1.0)
-    let hd = std.num.max(8.0, w.half_depth + 1.0)
-    let g = spatial_grid(-hw, hw, -hd, hd, 1.0)
-    for j in 0..w.slots.len() {
-        if w.slots[j].alive && w.slots[j].group != skip_group && !(w.visuals[j].mesh.shape is .Ground) {
-            spatial_insert(mut g, occupied(world_pose(w, j, 0.0), false), j)
+priv fn allocate_group(mut w: World, move entry: SceneGroup) -> u64 {
+    for i in 0..w.groups.len() {
+        if !w.groups[i].alive {
+            w.groups[i] = move entry
+            return i + 1
         }
     }
-    return g
+    w.groups.push(move entry)
+    return w.groups.len()
 }
 
-priv fn collides_grid(w: World, mut g: SpatialGrid, candidate: Bounds, mut hits: Vec<u64>) -> bool {
-    spatial_query(mut g, candidate, mut hits)
-    for j in hits {
-        if intersects(candidate, occupied(world_pose(w, j, 0.0), false)) {
+priv struct SolidGrid {
+    priv grid: SpatialGrid,
+    priv bounds: Vec<Bounds>,
+}
+
+priv fn build_solid_grid(w: World, skip_group: u64) -> SolidGrid {
+    let bounds: Vec<Bounds> = []
+    let min_x = 0.0
+    let max_x = 0.0
+    let min_z = 0.0
+    let max_z = 0.0
+    let have = false
+    for j in 0..w.slots.len() {
+        if w.slots[j].alive && w.slots[j].group != skip_group && w.visuals[j].mesh.count > 0 && !(w.visuals[j].mesh.shape is .Ground) {
+            let b = occupied(world_pose(w, j, 0.0), false)
+            bounds.push(b)
+            if !have {
+                min_x = b.low.x
+                max_x = b.high.x
+                min_z = b.low.z
+                max_z = b.high.z
+                have = true
+            } else {
+                min_x = std.num.min(min_x, b.low.x)
+                max_x = std.num.max(max_x, b.high.x)
+                min_z = std.num.min(min_z, b.low.z)
+                max_z = std.num.max(max_z, b.high.z)
+            }
+        }
+    }
+    let g = if have {
+        spatial_grid(min_x - 1.0, max_x + 1.0, min_z - 1.0, max_z + 1.0, 1.0)
+    } else {
+        spatial_grid(-1.0, 1.0, -1.0, 1.0, 1.0)
+    }
+    for k in 0..bounds.len() {
+        spatial_insert(mut g, bounds[k], k)
+    }
+    return SolidGrid { grid: g, bounds }
+}
+
+priv fn collides_grid(mut sg: SolidGrid, candidate: Bounds, mut hits: Vec<u64>) -> bool {
+    spatial_query(mut sg.grid, candidate, mut hits)
+    for k in hits {
+        if intersects(candidate, sg.bounds[k]) {
             return true
         }
     }
@@ -95,16 +135,16 @@ pub fn translate_group(mut w: World, group: u64, delta: Vec3) -> bool {
         return false
     }
     let shift = vec(delta.x, 0.0, delta.z)
-    let grid = build_solid_grid(w, group)
+    let sg = build_solid_grid(w, group)
     let hits: Vec<u64> = []
     for i in 0..w.slots.len() {
-        if w.slots[i].alive && w.slots[i].group == group {
+        if w.slots[i].alive && w.slots[i].group == group && w.visuals[i].mesh.count > 0 {
             let b = occupied(world_pose(w, i, 0.0), false)
             let a = Bounds { low: add(b.low, shift), high: add(b.high, shift) }
             if a.low.x < -w.half_width || a.low.z < -w.half_depth || a.high.x > w.half_width || a.high.z > w.half_depth {
                 return false
             }
-            if collides_grid(w, mut grid, a, mut hits) {
+            if collides_grid(mut sg, a, mut hits) {
                 return false
             }
         }
@@ -140,10 +180,10 @@ pub fn rotate_group(mut w: World, group: u64, delta_yaw: f64) -> bool {
     }
     let anchor = w.groups[group - 1].anchor
     let dq = axis_angle(vec(0.0, 1.0, 0.0), delta_yaw)
-    let grid = build_solid_grid(w, group)
+    let sg = build_solid_grid(w, group)
     let hits: Vec<u64> = []
     for i in 0..w.slots.len() {
-        if w.slots[i].alive && w.slots[i].group == group {
+        if w.slots[i].alive && w.slots[i].group == group && w.visuals[i].mesh.count > 0 {
             let wp = world_pose(w, i, 0.0)
             let p = add(anchor, rotate(dq, sub(wp.position, anchor)))
             let candidate = Transform { position: p, rotation: mul_quat(dq, wp.rotation), size: wp.size }
@@ -151,7 +191,7 @@ pub fn rotate_group(mut w: World, group: u64, delta_yaw: f64) -> bool {
             if a.low.x < -w.half_width || a.low.z < -w.half_depth || a.high.x > w.half_width || a.high.z > w.half_depth {
                 return false
             }
-            if collides_grid(w, mut grid, a, mut hits) {
+            if collides_grid(mut sg, a, mut hits) {
                 return false
             }
         }
@@ -191,10 +231,10 @@ pub fn scale_group(mut w: World, group: u64, factor: f64) -> bool {
     }
     let anchor = w.groups[group - 1].anchor
     let base = vec(anchor.x, 0.0, anchor.z)
-    let grid = build_solid_grid(w, group)
+    let sg = build_solid_grid(w, group)
     let hits: Vec<u64> = []
     for i in 0..w.slots.len() {
-        if w.slots[i].alive && w.slots[i].group == group {
+        if w.slots[i].alive && w.slots[i].group == group && w.visuals[i].mesh.count > 0 {
             let wp = world_pose(w, i, 0.0)
             let p = add(base, scale(sub(wp.position, base), factor))
             let candidate = Transform { position: p, rotation: wp.rotation, size: scale(wp.size, factor) }
@@ -202,7 +242,7 @@ pub fn scale_group(mut w: World, group: u64, factor: f64) -> bool {
             if a.low.x < -w.half_width || a.low.z < -w.half_depth || a.high.x > w.half_width || a.high.z > w.half_depth {
                 return false
             }
-            if collides_grid(w, mut grid, a, mut hits) {
+            if collides_grid(mut sg, a, mut hits) {
                 return false
             }
         }

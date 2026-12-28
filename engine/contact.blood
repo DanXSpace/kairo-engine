@@ -5,13 +5,17 @@ namespace kairo
 pub fn bake_contacts(w: World, mut pixels: Vec<u8>) {
     pixels = Vec.filled(65536, 255)
     for i in 0..w.slots.len() {
-        let t = w.poses[i]
         let shape = w.visuals[i].mesh.shape
-        if !w.slots[i].alive || shape is .Ground || t.position.y - t.size.y * 0.5 > 0.02 {
+        if !w.slots[i].alive || w.visuals[i].mesh.count == 0 || shape is .Ground {
             continue
         }
-        let p = t.position
-        let extent = scale(t.size, 0.5)
+        let t = world_pose(w, i, 0.0)
+        let b = occupied(t, false)
+        if b.low.y > 0.02 {
+            continue
+        }
+        let p = scale(add(b.low, b.high), 0.5)
+        let extent = scale(sub(b.high, b.low), 0.5)
         let x0 = limit(16.0 * (p.x - extent.x + 7.4), 0.0, 256.0).to_u64()
         let z0 = limit(16.0 * (p.z - extent.z + 7.4), 0.0, 256.0).to_u64()
         let x1 = limit(16.0 * (p.x + extent.x + 8.6), 0.0, 256.0).to_u64()

@@ -3,7 +3,11 @@ namespace kairo
 // Small material palette. 7 oak planks, 8 matte, 9 wood, 10 emissive,
 // 11 city glazing, 12 fabric, 13 tile, 14 paper lantern.
 @derive(Copy)
-priv struct Kit { priv ball: Mesh, priv drum: Mesh }
+pub struct Kit { pub ball: Mesh, pub drum: Mesh, pub custom: Mesh = Mesh { first: 0, count: 0 } }
+
+pub fn apartment_kit(mut g: Geometry) -> Kit {
+    return Kit { ball: sphere(mut g, 20, 12), drum: cylinder(mut g, 24) }
+}
 
 priv fn rgb(color: u32) -> Vec3 {
     return vec((color / 65536).to_f64() / 255.0, (color / 256 % 256).to_f64() / 255.0, (color % 256).to_f64() / 255.0)
