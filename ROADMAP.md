@@ -15,12 +15,13 @@
 | 8 · Empire neighborhood | Persistent 4-lot neighborhood (`Kairo Studio`, `Roastery Cafe`, `Kuroda Tech Hub`, `Sakura Plaza` with stepped stone terrace) under `games/empire/`, 5 persistent city residents with daily schedules streaming dynamically in/out of the active lot with autonomous A* wandering and distinct rigs, lot-contextual actions (`ESPRESSO`, `+50%` `PAIR CODE`, `RELAX`, `CHAT` relationships), Neighborhood HUD switcher (`1`–`3` / click / `KAIRO_LOT`), and full JSON persistence. |
 | 9 · Realism graphics (Tiers 1–3) | Linear Cook-Torrance GGX PBR + hemisphere/specular IBL + 16-tap rotated Poisson-disk PCF shadows + analytic normal mapping + brushed metal, animated/still water and physical sky dome; `RGBA16F` HDR FBO with symmetric-pair depth SSAO, half-res emissive Bloom, ACES filmic tone mapping and FXAA; procedural `beveled_box`, `capsule` and `lathe` geometry with rounded capsule character rigs and beveled furniture; pure Blood 2D `RGBA8` PBR texture pipeline (Albedo/Normal/ORM) and pure Blood glTF 2.0 (`.glb`/`.gltf`) mesh loader (`KAIRO_GLTF` in `kairo-editor`). |
 | 9.1 · Photographic materials | Static glTF scene graphs with signed tangents, embedded PNG/JPEG maps and cutouts, five packaged CC0 models, 2K parquet, filtered HDR cubemaps, PCSS, clearcoat and sheen, screen-space contact shadows and reflections, AgX and an interior camera preset on GLES. |
+| 9.2 · Residents, fixtures and skyline | Two weighted resident models, walking and rest poses, matching shadow silhouettes, fitted kitchen and bathroom fixtures, draped bedding, a two-tier fountain, nearby buildings and river reflections on GLES. |
 
 Linux acceptance used a real RTX 3070 Ti with Xvfb readback, a separate direct Xvfb Mesa run, and a Radeon RX 9070 XT (Mesa 26.3.1 GLES 3.2 and RADV Vulkan via SDL3 3.4.22). Apple Silicon remains open.
 
 ## Next work
 
-Further visual work includes room-specific bounced light, shadowed local lights, a modeled exterior and skeletal residents.
+Further visual work includes room-specific bounced light, shadows from local lights, more facial and clothing variation, animated hands, street-level scenery and SDL3 material parity.
 
 1. Verify the SDL3 GPU backend (`native/sdl3_backend.c`) with Metal/MSL on Apple Silicon when an Apple host is available.
 2. Expand Empire with purchasable commercial/residential lots across the district, multi-resident player households, and editable neighborhood lots saved from `kairo-editor`.

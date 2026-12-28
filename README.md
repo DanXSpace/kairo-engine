@@ -1,8 +1,8 @@
 # Kairo Engine
 
-Kairo is an experimental 3D game engine written in [Blood](https://github.com/anomalyco/blood). The default Linux GLES3 renderer supports multi-material static glTF scenes, embedded PNG/JPEG maps, HDR image-based lighting, soft shadows, screen-space reflections and contact shadows, AgX tone mapping and FXAA. A separate SDL3 GPU Vulkan probe exercises the basic forward renderer.
+Kairo is an experimental 3D game engine written in [Blood](https://github.com/anomalyco/blood). The default Linux GLES3 renderer supports weighted resident animation, multi-material static glTF scenes, embedded PNG/JPEG maps, HDR image-based lighting, soft shadows, screen-space reflections and contact shadows, AgX tone mapping and FXAA. A separate SDL3 GPU Vulkan probe exercises the basic forward renderer.
 
-The apartment demo, standalone editor and playable Empire studio share [CC0 furniture and materials](assets/README.md). The world, geometry, camera, collision, navigation, layout and game simulation run in Blood.
+The apartment demo, standalone editor and playable Empire studio share [original fixtures, CC0 models and materials](assets/README.md). The world, geometry, camera, collision, navigation, layout and game simulation run in Blood.
 
 [Build and run](#build-and-run) · [Contributing](CONTRIBUTING.md) · [Roadmap](ROADMAP.md) · [Known limitations](KNOWN_ISSUES.md) · [License status](#license-status)
 
@@ -35,7 +35,7 @@ KAIRO_DEMO=3 KAIRO_WIDTH=1600 KAIRO_HEIGHT=1000 build/release/kairo
 
 The last command opens an X11 window. Right-drag to rotate, scroll to zoom and click the coffee table to select it. Point at an empty area of floor and press **B** to move the table and everything on it.
 
-### Inspect the lounge
+### Inspect the apartment
 
 Run from the repository root. The shipped GLBs, 2K parquet maps, window panorama and prefiltered lighting data load from `assets/` without a network connection. This camera starts inside the room.
 
@@ -43,7 +43,7 @@ Run from the repository root. The shipped GLBs, 2K parquet maps, window panorama
 KAIRO_DEMO=3 KAIRO_ROOM_VIEW=1 KAIRO_WIDTH=1600 KAIRO_HEIGHT=1000 build/release/kairo
 ```
 
-Set `KAIRO_SIMPLE=1` to use the procedural furniture and lighting fallback. The standard overview and interior view share the same interactive world.
+Choose a `KAIRO_ROOM_VIEW` value to inspect the [lounge](docs/captures/room.png) (1), [kitchen](docs/captures/kitchen.png) (2), [resident](docs/captures/resident.png) (3), [bedroom](docs/captures/bedroom.png) (4) or [bathroom](docs/captures/bath.png) (5). Views 6 and 7 show the seated and sleeping poses. The portrait and rest views add a stationary subject for inspection. Omit the variable for regular play. Set `KAIRO_SIMPLE=1` to use the procedural furniture, capsule figures and lighting fallback.
 
 ### Walk through the apartment
 

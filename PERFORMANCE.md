@@ -2,7 +2,20 @@
 
 Run `. tools/env.sh` then `make bench` at the repository root. Each row records a single 600-iteration run with no warmup exclusion. Timing begins after scene construction, context creation, shader compilation and uploads. Each iteration advances a synthetic 1/60 s tick. Offscreen timing includes `glFinish` before swap and excludes screenshot capture, X11 transfer and physical presentation. These figures do not measure display refresh or GPU-only time. Re-run on target hardware before making capacity claims.
 
-## Static glTF room and screen-space lighting
+## Fitted fixtures and exterior scenery
+
+Measured on an AMD Radeon RX 9070 XT, Mesa 26.3.1-arch1.3, OpenGL ES 3.2, Arch Linux x86-64. The build used official Blood 0.0.25 `--release` and Clang 23.1.5. The apartment overhead view includes the new fixtures and window shading. No characters appear in this benchmark, so the result excludes the cost of posing and drawing residents.
+
+| Workload | Resolution | Draws | Triangles | Mean wall ms/iteration |
+|---|---|---:|---:|---:|
+| 10,000 entities integrating velocity | Headless | 0 | 0 | 0.014 |
+| Triangle | 960×540 | 1 | 1 | 0.100 |
+| First 3D scene | 960×540 | 2 | 110 | 0.352 |
+| Sandbox | 1920×1080 | 4 | 7,118 | 0.879 |
+| Apartment | 1920×1080 | 51 | 547,963 | 1.452 |
+| Grid (1,100 objects) | 1920×1080 | 1 | 13,200 | 0.801 |
+
+## Prior baseline · Static glTF room and screen-space lighting
 
 Measured on AMD Radeon RX 9070 XT, Mesa 26.3.1-arch1.3, OpenGL ES 3.2, Arch Linux x86-64. Official Blood 0.0.25 `--release` and Clang 23.1.5. The apartment row uses the overhead view with the packaged room, HDR probe, screen-space reflections and contact shadows, PCSS, AgX and FXAA. Draws and triangles cover the visible geometry pass. Cold loading and image decode are outside the measurement.
 
