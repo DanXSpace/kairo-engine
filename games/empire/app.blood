@@ -66,65 +66,6 @@ priv fn parse_lot_env(raw: str) -> Option<LotKind> {
     return .None
 }
 
-priv fn render_empire_scene(
-    parts: Vec<kairo.DrawPart>,
-    items: kairo.World,
-    player_body: kairo.World,
-    draw_player: bool,
-    crowd_world: kairo.World,
-    draw_crowd: bool,
-    vp_mat: kairo.Mat4,
-    focus: kairo.Vec3,
-    eye_pos: kairo.Vec3,
-    time: f64,
-    mut scratch: Vec<f64>,
-    normals: bool,
-    sky: kairo.Vec3,
-    mut stats: kairo.FrameStats,
-) -> bool needs { kairo.Native } {
-    let none = kairo.Entity { index: 0, generation: 0 }
-    if !normals {
-        let span = if std.num.max(items.half_width, items.half_depth) > 5.8 { 24.0 } else { 18.0 }
-        let lvp = kairo.shadow_matrix(focus, span)
-        scratch.clear()
-        kairo.column(mut scratch, lvp.a)
-        kairo.column(mut scratch, lvp.b)
-        kairo.column(mut scratch, lvp.c)
-        kairo.column(mut scratch, lvp.d)
-        kairo.Native.shadow_begin(scratch)
-        let ok = kairo.draw_shadow_casters(items, parts, time)
-        if ok && draw_player {
-            ok = kairo.draw_shadow_casters(player_body, parts, time)
-        }
-        if ok && draw_crowd {
-            ok = kairo.draw_shadow_casters(crowd_world, parts, time)
-        }
-        kairo.Native.shadow_end()
-        if !ok {
-            return false
-        }
-    }
-    kairo.Native.begin(if normals { 2 } else { 1 }, sky.x, sky.y, sky.z)
-    kairo.submit_camera(eye_pos, time, mut scratch)
-    kairo.submit_matrix(0, vp_mat, mut scratch)
-    kairo.submit_environment(items, focus, time, mut scratch)
-    stats.draws = 0
-    stats.triangles = 0
-    if !kairo.draw_objects_culled(items, parts, vp_mat, time, mut scratch, normals, none, mut stats) {
-        return false
-    }
-    if draw_player && !kairo.draw_objects_culled(player_body, parts, vp_mat, time, mut scratch, normals, none, mut stats) {
-        return false
-    }
-    if draw_crowd && !kairo.draw_objects_culled(crowd_world, parts, vp_mat, time, mut scratch, normals, none, mut stats) {
-        return false
-    }
-    if !normals {
-        kairo.Native.post(1)
-    }
-    return true
-}
-
 priv fn apply_lot_swap(
     mut state: EmpireState,
     mut loaded_lot: LotKind,
@@ -570,10 +511,15 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
 
         let aspect = win_w / std.num.max(1.0, win_h)
         let vp_mat = kairo.camera_matrix(cam, aspect)
-        if !render_empire_scene(
-            g.parts,
-            items, a.body, visual_loaded, crowd_world, !crowd.is_empty(), vp_mat, cam.focus, kairo.eye(cam),
-            kairo.render_time(clock), mut scratch, normals, scene.sky, mut stats,
+        let layers = [
+            kairo.RenderLayer { actors: a.body, enabled: visual_loaded },
+            kairo.RenderLayer { actors: crowd_world, enabled: !crowd.is_empty() },
+        ]
+        let span = if std.num.max(items.half_width, items.half_depth) > 5.8 { 24.0 } else { 18.0 }
+        let none = kairo.Entity { index: 0, generation: 0 }
+        if !kairo.render_scene(
+            items, g.parts, layers, vp_mat, cam.focus, kairo.eye(cam), kairo.render_time(clock),
+            mut scratch, normals, none, scene.sky, span, mut stats,
         ) {
             status = 5
             break

@@ -6,6 +6,11 @@ pub struct FrameStats { pub draws: i32, pub triangles: i32 }
 @derive(Copy)
 pub struct RenderFlags { pub normals: bool, pub draw_body: bool }
 
+// Borrow optional actor worlds for the duration of a frame. The scene owns
+// the lights and selection, and each caller chooses which actors to submit.
+@derive(Copy)
+pub struct RenderLayer { pub actors: view World, pub enabled: bool }
+
 pub struct Frustum {
     pub left: Vec4,
     pub right: Vec4,
@@ -149,8 +154,8 @@ pub fn shadow_matrix(focus: Vec3, span: f64) -> Mat4 {
     return multiply(orthographic(span, 1.0, 1.0, 48.0), view)
 }
 
-pub fn render_shadow_pass(w: World, parts: Vec<DrawPart>, focus: Vec3, time: f64, mut scratch: Vec<f64>) -> bool needs { Native } {
-    let lvp = shadow_matrix(focus, 18.0)
+pub fn draw_shadow_pass(w: World, parts: Vec<DrawPart>, layers: [RenderLayer], focus: Vec3, span: f64, time: f64, mut scratch: Vec<f64>) -> bool needs { Native } {
+    let lvp = shadow_matrix(focus, span)
     scratch.clear()
     column(mut scratch, lvp.a)
     column(mut scratch, lvp.b)
@@ -158,24 +163,22 @@ pub fn render_shadow_pass(w: World, parts: Vec<DrawPart>, focus: Vec3, time: f64
     column(mut scratch, lvp.d)
     Native.shadow_begin(scratch)
     let ok = draw_shadow_casters(w, parts, time)
+    for layer in layers {
+        if ok && layer.enabled {
+            ok = draw_shadow_casters(layer.actors, parts, time)
+        }
+    }
     Native.shadow_end()
     return ok
 }
 
+pub fn render_shadow_pass(w: World, parts: Vec<DrawPart>, focus: Vec3, time: f64, mut scratch: Vec<f64>) -> bool needs { Native } {
+    return draw_shadow_pass(w, parts, [], focus, 18.0, time, mut scratch)
+}
+
 pub fn render_shadow_pass_with_body(w: World, parts: Vec<DrawPart>, body: World, has_body: bool, focus: Vec3, time: f64, mut scratch: Vec<f64>) -> bool needs { Native } {
-    let lvp = shadow_matrix(focus, 18.0)
-    scratch.clear()
-    column(mut scratch, lvp.a)
-    column(mut scratch, lvp.b)
-    column(mut scratch, lvp.c)
-    column(mut scratch, lvp.d)
-    Native.shadow_begin(scratch)
-    let ok = draw_shadow_casters(w, parts, time)
-    if ok && has_body {
-        ok = draw_shadow_casters(body, parts, time)
-    }
-    Native.shadow_end()
-    return ok
+    let layers = [RenderLayer { actors: body, enabled: has_body }]
+    return draw_shadow_pass(w, parts, layers, focus, 18.0, time, mut scratch)
 }
 
 // A logical mesh remains a single entity for placement, picking and collision.
@@ -266,51 +269,61 @@ pub fn submit_camera(eye_pos: Vec3, time: f64, mut buffer: Vec<f64>) needs { Nat
     Native.camera(buffer)
 }
 
-pub fn render(w: World, parts: Vec<DrawPart>, vp: Mat4, focus: Vec3, eye_pos: Vec3, time: f64, mut scratch: Vec<f64>, normals: bool, selection: Entity, sky: Vec3, mut stats: FrameStats) -> bool needs { Native } {
-    if !normals {
-        if !render_shadow_pass(w, parts, focus, time, mut scratch) {
-            return false
-        }
-    }
-    Native.begin(if normals { 2 } else { 1 }, sky.x, sky.y, sky.z)
+// The caller sets the viewport before this pass and handles post-processing.
+pub fn draw_camera_pass(
+    w: World, parts: Vec<DrawPart>, layers: [RenderLayer], vp: Mat4, focus: Vec3,
+    eye_pos: Vec3, time: f64, mut scratch: Vec<f64>, normals: bool, selection: Entity,
+    mut stats: FrameStats,
+) -> bool needs { Native } {
     submit_camera(eye_pos, time, mut scratch)
     submit_matrix(0, vp, mut scratch)
     submit_environment(w, focus, time, mut scratch)
-    stats.draws = 0
-    stats.triangles = 0
-    let ok = draw_objects_culled(w, parts, vp, time, mut scratch, normals, selection, mut stats)
-    if !normals {
-        Native.post(1)
+    stats = FrameStats { draws: 0, triangles: 0 }
+    let frustum = frustum_from_vp(vp)
+    if !draw_in_frustum(w, parts, frustum, time, normals, selection, mut stats) {
+        return false
     }
-    return ok
-}
-
-pub fn render_with_body(w: World, parts: Vec<DrawPart>, body: World, vp: Mat4, focus: Vec3, eye_pos: Vec3, time: f64, mut scratch: Vec<f64>, flags: RenderFlags, selection: Entity, sky: Vec3, mut stats: FrameStats) -> bool needs { Native } {
-    if !flags.normals {
-        if !render_shadow_pass_with_body(w, parts, body, flags.draw_body, focus, time, mut scratch) {
+    let none = Entity { index: 0, generation: 0 }
+    for layer in layers {
+        if layer.enabled && !draw_in_frustum(layer.actors, parts, frustum, time, normals, none, mut stats) {
             return false
         }
-    }
-    Native.begin(if flags.normals { 2 } else { 1 }, sky.x, sky.y, sky.z)
-    submit_camera(eye_pos, time, mut scratch)
-    submit_matrix(0, vp, mut scratch)
-    submit_environment(w, focus, time, mut scratch)
-    stats.draws = 0
-    stats.triangles = 0
-    if !draw_objects_culled(w, parts, vp, time, mut scratch, flags.normals, selection, mut stats) {
-        return false
-    }
-    if flags.draw_body && !draw_objects_culled(body, parts, vp, time, mut scratch, flags.normals, selection, mut stats) {
-        return false
-    }
-    if !flags.normals {
-        Native.post(1)
     }
     return true
 }
 
+pub fn render_scene(
+    w: World, parts: Vec<DrawPart>, layers: [RenderLayer], vp: Mat4, focus: Vec3,
+    eye_pos: Vec3, time: f64, mut scratch: Vec<f64>, normals: bool, selection: Entity,
+    sky: Vec3, shadow_span: f64, mut stats: FrameStats,
+) -> bool needs { Native } {
+    if !normals && !draw_shadow_pass(w, parts, layers, focus, shadow_span, time, mut scratch) {
+        return false
+    }
+    Native.begin(if normals { 2 } else { 1 }, sky.x, sky.y, sky.z)
+    if !draw_camera_pass(w, parts, layers, vp, focus, eye_pos, time, mut scratch, normals, selection, mut stats) {
+        return false
+    }
+    if !normals { Native.post(1) }
+    return true
+}
+
+pub fn render(w: World, parts: Vec<DrawPart>, vp: Mat4, focus: Vec3, eye_pos: Vec3, time: f64, mut scratch: Vec<f64>, normals: bool, selection: Entity, sky: Vec3, mut stats: FrameStats) -> bool needs { Native } {
+    return render_scene(w, parts, [], vp, focus, eye_pos, time, mut scratch, normals, selection, sky, 18.0, mut stats)
+}
+
+pub fn render_with_body(w: World, parts: Vec<DrawPart>, body: World, vp: Mat4, focus: Vec3, eye_pos: Vec3, time: f64, mut scratch: Vec<f64>, flags: RenderFlags, selection: Entity, sky: Vec3, mut stats: FrameStats) -> bool needs { Native } {
+    let layers = [RenderLayer { actors: body, enabled: flags.draw_body }]
+    return render_scene(w, parts, layers, vp, focus, eye_pos, time, mut scratch, flags.normals, selection, sky, 18.0, mut stats)
+}
+
+// Retain the single-world entry point for callers managing their own pass.
 pub fn draw_objects_culled(w: World, parts: Vec<DrawPart>, vp: Mat4, time: f64, mut scratch: Vec<f64>, normals: bool, selection: Entity, mut stats: FrameStats) -> bool needs { Native } {
-    let frustum = frustum_from_vp(vp)
+    let _ = scratch.len()
+    return draw_in_frustum(w, parts, frustum_from_vp(vp), time, normals, selection, mut stats)
+}
+
+priv fn draw_in_frustum(w: World, parts: Vec<DrawPart>, frustum: Frustum, time: f64, normals: bool, selection: Entity, mut stats: FrameStats) -> bool needs { Native } {
     let batches: Vec<MeshBatch> = []
     for i in 0..w.slots.len() {
         if !visible(w, i) {
@@ -346,7 +359,6 @@ pub fn draw_objects_culled(w: World, parts: Vec<DrawPart>, vp: Mat4, time: f64, 
         }
         stats.triangles += obj.mesh.count.to_i32() / 3
     }
-    let _ = scratch.len()
     for b in batches {
         let count = submit_batch(b,parts)
         if count == 0 {
@@ -354,5 +366,5 @@ pub fn draw_objects_culled(w: World, parts: Vec<DrawPart>, vp: Mat4, time: f64, 
         }
         stats.draws += count
     }
-    return draw_skins(w,parts,.Some(frustum),normals,mut stats)
+    return draw_skins(w,parts,.Some(frustum.clone()),normals,mut stats)
 }

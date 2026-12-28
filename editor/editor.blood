@@ -909,7 +909,9 @@ pub fn run_editor() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
         cpu += Native.now() - now
 
         // Render directional shadow pass (including resident during Play Mode), then clear and draw 3D scene.
-        if !normals && !render_shadow_pass_with_body(items, g.parts, a.body, ed.playing, cam.focus, render_time(clock), mut scratch) {
+        let layers = [RenderLayer { actors: a.body, enabled: ed.playing }]
+        let time = render_time(clock)
+        if !normals && !draw_shadow_pass(items, g.parts, layers, cam.focus, 18.0, time, mut scratch) {
             status = 5
             break
         }
@@ -921,20 +923,9 @@ pub fn run_editor() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
         } else {
             Entity { index: 0, generation: 0 }
         }
-        submit_camera(eye(cam), render_time(clock), mut scratch)
-        submit_matrix(0, vp_mat, mut scratch)
-        submit_environment(items, cam.focus, render_time(clock), mut scratch)
-        stats.draws = 0
-        stats.triangles = 0
-        if !draw_objects_culled(items, g.parts, vp_mat, render_time(clock), mut scratch, normals, selection, mut stats) {
+        if !draw_camera_pass(items, g.parts, layers, vp_mat, cam.focus, eye(cam), time, mut scratch, normals, selection, mut stats) {
             status = 5
             break
-        }
-        if ed.playing {
-            if !draw_objects_culled(a.body, g.parts, vp_mat, render_time(clock), mut scratch, normals, selection, mut stats) {
-                status = 5
-                break
-            }
         }
         if !normals {
             Native.post(1)
