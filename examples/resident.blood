@@ -164,5 +164,9 @@ pub fn add_resident(mut w: World, a: Walker, mesh: Mesh, appearance: ResidentApp
     }
     let rotation = mul_quat(turn,axis_angle(vec(1.0,0.0,0.0),sleep*1.505796))
     let pose = Transform { position: sub(pelvis,rotate(rotation,root)), size: vec(1.0,1.0,1.0), rotation }
-    w.skins.push(Skin { mesh, pose, palette: move palette })
+    // Enclose both rigs over the full stride and seated reach, then rotate
+    // that envelope with the body (including the tilt onto the mattress).
+    let center = add(pose.position,rotate(rotation,vec(0.0,0.86,-0.10)))
+    let bounds = occupied(Transform { position: center, rotation, size: vec(0.80,1.92,1.40) },false)
+    w.skins.push(Skin { mesh, pose, bounds, palette: move palette })
 }

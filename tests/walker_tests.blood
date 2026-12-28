@@ -349,3 +349,25 @@ test "both skinned soles clear the rug throughout sitting and standing up" {
     }
     assert a.blend == 0.0
 }
+
+test "posed skins cull outside the camera but retain crossing limbs and offscreen shadows" {
+    let view: Option<Frustum> = .Some(frustum_from_vp(orthographic(2.0,1.0,0.1,10.0)))
+    let a = walker()
+    let mesh = Mesh { first: 7, count: 30 }
+    a.feet = vec(3.0,0.0,-4.0)
+    dress_resident(mut a,mesh)
+    assert !skin_visible(a.body.skins[0],view)
+    assert skin_visible(a.body.skins[0],.None)
+    // Seated feet extend toward the view even when the hip is outside.
+    a.hip = vec(1.45,0.58,-4.0)
+    a.rest_yaw = 1.570796
+    a.pose_posture = .Sitting
+    a.blend = 1.0
+    dress_resident(mut a,mesh)
+    assert skin_visible(a.body.skins[0],view)
+    // Tilting the rig into bed must also rotate the bounds.
+    a.hip = vec(1.70,0.8,-4.0)
+    a.pose_posture = .Sleeping
+    dress_resident(mut a,mesh)
+    assert skin_visible(a.body.skins[0],view)
+}

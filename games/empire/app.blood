@@ -114,10 +114,10 @@ priv fn render_empire_scene(
     if !kairo.draw_objects_culled(items, parts, vp_mat, time, mut scratch, normals, none, mut stats) {
         return false
     }
-    if draw_player && !kairo.draw_objects(player_body, parts, time, mut scratch, normals, none, mut stats) {
+    if draw_player && !kairo.draw_objects_culled(player_body, parts, vp_mat, time, mut scratch, normals, none, mut stats) {
         return false
     }
-    if draw_crowd && !kairo.draw_objects(crowd_world, parts, time, mut scratch, normals, none, mut stats) {
+    if draw_crowd && !kairo.draw_objects_culled(crowd_world, parts, vp_mat, time, mut scratch, normals, none, mut stats) {
         return false
     }
     if !normals {

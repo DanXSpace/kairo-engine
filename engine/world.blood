@@ -15,7 +15,7 @@ pub struct SceneGroup { pub id: str, pub anchor: Vec3, pub yaw: f64 = 0.0, pub s
 priv struct Slot { priv generation: u64, priv alive: bool, priv next: u64, priv wall: i32 = 0, priv hidden: bool = false, priv fixed: bool = false, priv group: u64 = 0, priv rest: u64 = 0, priv parent: Entity = Entity { index: 0, generation: 0 } }
 
 // Independently posed meshes are visual only and never occupy collision slots.
-pub struct Skin { pub mesh: Mesh, pub pose: Transform, pub palette: Vec<f64> }
+pub struct Skin { pub mesh: Mesh, pub pose: Transform, pub bounds: Bounds, pub palette: Vec<f64> }
 
 // The free-list stores index + 1 so that zero always means empty.
 pub struct World { priv skins: Vec<Skin> = [], priv slots: Vec<Slot>, priv groups: Vec<SceneGroup>, priv rests: Vec<RestPoint>, priv poses: Vec<Transform>, priv velocity: Vec<Vec3>, priv visuals: Vec<MeshRenderer>, priv free_head: u64, pub active: i32, pub half_width: f64 = 75.0, pub half_depth: f64 = 75.0 }

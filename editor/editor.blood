@@ -932,7 +932,7 @@ pub fn run_editor() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
             break
         }
         if ed.playing {
-            if !draw_objects(a.body, g.parts, render_time(clock), mut scratch, normals, selection, mut stats) {
+            if !draw_objects_culled(a.body, g.parts, vp_mat, render_time(clock), mut scratch, normals, selection, mut stats) {
                 status = 5
                 break
             }
