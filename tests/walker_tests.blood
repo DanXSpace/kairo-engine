@@ -371,3 +371,27 @@ test "posed skins cull outside the camera but retain crossing limbs and offscree
     dress_resident(mut a,mesh)
     assert skin_visible(a.body.skins[0],view)
 }
+
+test "sitting mid-stride keeps the supporting shoe on the rug without a hip jump" {
+    let w = world()
+    let g = geometry()
+    let kit = apartment_kit(mut g)
+    kit.sofa = kit.bevel
+    let _ = apartment_with_kit(mut w,kit)
+    let a = walker()
+    a.feet = vec(-2.40,0.0,1.13)
+    assert enter_walk(mut a,w)
+    walk(mut a,vec(0.0,0.0,1.0),12,false)
+    assert a.stride > 0.95
+    dress_resident(mut a,kit.bevel)
+    let before = posed_skins(a.body)[0].pose.position.y
+    interact(mut a)
+    assert a.posture == .Sitting
+    walk(mut a,vec(0.0,0.0,0.0),1,false)
+    dress_resident(mut a,kit.bevel)
+    let skin = posed_skins(a.body)[0]
+    let after = skin.pose.position.y
+    let lowest = after + std.num.min(skin.palette[3*16+13],skin.palette[8*16+13])
+    assert (after-before).abs() < 0.01
+    assert (lowest-0.0275).abs() < 0.001
+}

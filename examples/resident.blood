@@ -158,10 +158,9 @@ pub fn add_resident(mut w: World, a: Walker, mesh: Mesh, appearance: ResidentApp
     column(mut palette,homogeneous(scale(rgb(appearance.pants),2.0),1.0))
     column(mut palette,homogeneous(rgb(appearance.skin),1.0))
     column(mut palette,homogeneous(scale(rgb(appearance.hair),3.0),1.0))
-    // Ground the supporting foot after blending. Release contact when lying down.
-    if sleep == 0.0 {
-        pelvis.y += if sit > 0.0 { std.num.max(0.0,lift) } else { lift }
-    }
+    // Fade the walking correction into the rest pose. While sitting, always
+    // apply the full upward correction to keep both shoes above the floor.
+    pelvis.y += if sit > 0.0 && lift > 0.0 { lift } else { lift*(1.0-s) }
     let rotation = mul_quat(turn,axis_angle(vec(1.0,0.0,0.0),sleep*1.505796))
     let pose = Transform { position: sub(pelvis,rotate(rotation,root)), size: vec(1.0,1.0,1.0), rotation }
     // Enclose both rigs over the full stride and seated reach, then rotate
