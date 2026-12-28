@@ -320,8 +320,9 @@ priv fn read_uv_accessor(doc: GltfDoc, bin: Vec<u8>, acc_idx: i64) -> Option<Vec
 }
 
 // Exporters often write white vertex colors, which change nothing. Any other
-// color would be lost, because this loader has no vertex color channel.
-priv fn all_white(doc: GltfDoc, bin: Vec<u8>, id: i64, count: u64) -> bool {
+// color would be lost, because this loader has no vertex color channel. Alpha
+// only matters to cutouts.
+priv fn all_white(doc: GltfDoc, bin: Vec<u8>, id: i64, count: u64, cutout: bool) -> bool {
     if id < 0 || id.to_u64() >= doc.accessors.len() { return false }
     let acc = doc.accessors[id.to_u64()]
     if acc.count != count || acc.bufferView < 0 || acc.bufferView.to_u64() >= doc.bufferViews.len() { return false }
@@ -331,7 +332,7 @@ priv fn all_white(doc: GltfDoc, bin: Vec<u8>, id: i64, count: u64) -> bool {
     let stride = if bv.byteStride > 0 { bv.byteStride } else { channels*width }
     if !fits_view(bv,acc,stride,channels*width) { return false }
     for i in 0..count {
-        for channel in 0..channels {
+        for channel in 0..(if cutout { channels } else { 3u64 }) {
             let at = bv.byteOffset+acc.byteOffset+i*stride+channel*width
             if width == 4 {
                 let .Some(value) = read_f32_le(bin,at) else { return false }
@@ -477,7 +478,8 @@ priv fn append_primitive(mut stage: Geometry, doc: GltfDoc, bin: Vec<u8>, prim: 
         if id >= 0 && id.to_u64() < doc.accessors.len() && doc.accessors[id.to_u64()].sparse is .Some(_) { return false }
     }
     let .Some(pos) = read_vec3_accessor(doc, bin, attr.POSITION) else { return false }
-    if attr.COLOR_0 != -1 && !all_white(doc,bin,attr.COLOR_0,pos.len()) { return false }
+    let cutout = prim.material >= 0 && prim.material.to_u64() < doc.materials.len() && doc.materials[prim.material.to_u64()].alphaMode == "MASK"
+    if attr.COLOR_0 != -1 && !all_white(doc,bin,attr.COLOR_0,pos.len(),cutout) { return false }
     let normals: Vec<Vec3> = []
     if attr.NORMAL != -1 {
         let .Some(n) = read_vec3_accessor(doc,bin,attr.NORMAL) else { return false }
