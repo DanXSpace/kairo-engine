@@ -439,6 +439,10 @@ priv fn read_tangents(doc: GltfDoc, bin: Vec<u8>, index: i64, count: u64) -> Opt
 priv fn append_primitive(mut stage: Geometry, doc: GltfDoc, bin: Vec<u8>, prim: GltfPrimitive, m: Mat4, offset: u64) -> bool {
     if prim.mode != 4 || stage.parts.len() >= 4096 { return false }
     let attr = prim.attributes
+    // Sparse data replaces values this loader reads. Unread accessors may keep it.
+    for id in [attr.POSITION,attr.NORMAL,attr.TEXCOORD_0,attr.TANGENT,attr._KAIRO_BIND,prim.indices] {
+        if id >= 0 && id.to_u64() < doc.accessors.len() && doc.accessors[id.to_u64()].sparse is .Some(_) { return false }
+    }
     let .Some(pos) = read_vec3_accessor(doc, bin, attr.POSITION) else { return false }
     let normals: Vec<Vec3> = []
     if attr.NORMAL != -1 {
@@ -546,13 +550,7 @@ priv fn visit_node(mut stage: Geometry, doc: GltfDoc, bin: Vec<u8>, id: u64, par
 // A file that needs a feature this loader lacks would draw wrongly. Optional
 // extensions (extensionsUsed alone) have a core fallback and stay acceptable.
 priv fn supported(doc: GltfDoc) -> bool {
-    if !doc.asset.version.starts_with("2.") || doc.asset.minVersion != "2.0" || !doc.extensionsRequired.is_empty() {
-        return false
-    }
-    for accessor in doc.accessors {
-        if accessor.sparse is .Some(_) { return false }
-    }
-    return true
+    return doc.asset.version.starts_with("2.") && doc.asset.minVersion == "2.0" && doc.extensionsRequired.is_empty()
 }
 
 pub fn parse_gltf_mesh(mut g: Geometry, json_text: str, bin_bytes: Vec<u8>, shape: Shape) -> Option<GltfAsset> {

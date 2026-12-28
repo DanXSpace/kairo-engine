@@ -191,6 +191,23 @@ test "glTF groups transformed primitives in one coordinate system and rejects a 
     assert optional != scene
     let scratch = kairo.geometry()
     assert kairo.parse_gltf_mesh(mut scratch,optional,[],.Box) is .Some(_)
+    // Sparse data matters only where the loader reads it.
+    let vertices = "\"count\":3,\"type\":\"VEC3\"}"
+    let corners = "{\"bufferView\":0,\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\""
+    let normals = "{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\""
+    for (used,extra,usage) in [
+        (false,normals.clone(),"\"POSITION\":0}"),
+        (false,normals.clone(),"\"POSITION\":0},\"targets\":[{\"POSITION\":1}]"),
+        (true,normals,"\"POSITION\":0,\"NORMAL\":1}"),
+        (true,corners,"\"POSITION\":0},\"indices\":1"),
+    ] {
+        let wired = scene.replace("\"POSITION\":0}",usage)
+        let dense = wired.replace(vertices,"${vertices},${extra}}")
+        let sparse = wired.replace(vertices,"${vertices},${extra},\"sparse\":{\"count\":1}}")
+        let dense_loads = kairo.parse_gltf_mesh(mut scratch,dense,[],.Box) is .Some(_)
+        let sparse_loads = kairo.parse_gltf_mesh(mut scratch,sparse,[],.Box) is .Some(_)
+        assert dense_loads && sparse_loads == !used
+    }
     let cycle = scene.replace("[1]", "[0]")
     assert kairo.parse_gltf_mesh(mut g, cycle, [], .Box) is .None
     let short_view = scene.replace("36}]", "32}]")
