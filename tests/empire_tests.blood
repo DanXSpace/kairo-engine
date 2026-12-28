@@ -534,6 +534,13 @@ test "a resident beside steps of three heights shuffles to one of them" {
     settles_in(w,-0.997,-0.646,5.59778714)
 }
 
+test "a resident between two steps shuffles into the narrow gap" {
+    let w = kairo.world()
+    put_ground_step(mut w,0.34482,0.116,0.02774,2.22485,0.23227,0.47133,0,13)
+    put_ground_step(mut w,0.6153,0.0977,-0.83549,1.54362,0.19542,0.30362,0,13)
+    settles_in(w,0.29383,-0.4121,-1.87079)
+}
+
 // Two seconds are enough to end up flat and stop moving.
 priv fn settles_in(w: kairo.World, x: f64, z: f64, yaw: f64) {
     let g = kairo.geometry()
@@ -553,14 +560,15 @@ test "a resident never rests a shoe on a platform too high to step onto" {
     let g = kairo.geometry()
     let kit = kairo.apartment_kit(mut g)
     // Walk around the corner where both meet and stop with a shoe raised.
-    let a = walker_at(w,0.194,0.0,0.324)
-    for (angle,ticks) in [(5.497787141f64,15i32),(3.926990815,12),(0.785398163,10)] {
-        kairo.walk(mut a,kairo.vec(angle.cos(),0.0,angle.sin()),ticks,false)
+    for (x,z,ahead,across) in [(0.106f64,0.174f64,9i32,18i32),(0.158,0.204,10,14)] {
+        let a = walker_at(w,x,0.0,z)
+        kairo.walk(mut a,kairo.vec(0.0,0.0,-1.0),ahead,false)
+        kairo.walk(mut a,kairo.vec(1.0,0.0,-1.0),across,false)
+        kairo.walk(mut a,STILL,120,false)
+        let seen = watch(mut a,kit,.Simple)
+        assert stands_flat(a,seen)
+        for sole in seen.soles { assert sole.y < a.feet.y+0.281 }
     }
-    kairo.walk(mut a,STILL,120,false)
-    let seen = watch(mut a,kit,.Simple)
-    assert stands_flat(a,seen)
-    for sole in seen.soles { assert sole.y < a.feet.y+0.281 }
 }
 
 test "keys that alternate quickly still climb a terrace step" {

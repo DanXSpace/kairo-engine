@@ -22,6 +22,9 @@ pub struct Walker {
     pub hip: Vec3, priv view: Camera, priv has_view: bool = false, pub body: World
 }
 
+// Tallest step a walker can climb.
+priv const STEP_LIMIT: f64 = 0.28
+
 pub fn walker() -> Walker {
     let zero = vec(0.0, 0.0, 0.0)
     return Walker { feet: zero, shoe_floor: [0.0,0.0], owed: zero, lifted: [0,0], solids: [], grid: spatial_grid(-16.0, 16.0, -16.0, 16.0, 1.0), floors: [], rests: [], hip: zero, view: walk_camera(), body: world() }
@@ -40,7 +43,7 @@ pub fn floor_at(a: Walker, x: f64, z: f64) -> f64 {
     let height = 0.0
     for surface in a.floors {
         if x >= surface.low.x && x <= surface.high.x && z >= surface.low.z && z <= surface.high.z {
-            if surface.high.y <= a.feet.y + 0.28 {
+            if surface.high.y <= a.feet.y + STEP_LIMIT {
                 height = std.num.max(height, surface.high.y)
             }
         }
@@ -54,7 +57,7 @@ pub fn step_floor_at(a: Walker, x: f64, z: f64, current_y: f64) -> f64 {
     let height = 0.0
     for surface in a.floors {
         if x >= surface.low.x && x <= surface.high.x && z >= surface.low.z && z <= surface.high.z {
-            if surface.high.y <= current_y + 0.28 {
+            if surface.high.y <= current_y + STEP_LIMIT {
                 height = std.num.max(height, surface.high.y)
             }
         }
@@ -88,7 +91,7 @@ priv fn capsule_hits_solid(s: SolidBox, p: Vec3, r: f64) -> bool {
 priv fn clear_at(a: Walker, p: Vec3) -> bool {
     let r = 0.245
     for surface in a.floors {
-        if surface.high.y > p.y + 0.28 && p.y + 1.78 > surface.low.y {
+        if surface.high.y > p.y + STEP_LIMIT && p.y + 1.78 > surface.low.y {
             let dx = p.x - limit(p.x, surface.low.x, surface.high.x)
             let dz = p.z - limit(p.z, surface.low.z, surface.high.z)
             if dx * dx + dz * dz < r * r {
@@ -304,8 +307,8 @@ priv fn moving_stride(stride: f64, travel: f64) -> f64 {
     return stride+(limit(travel*40.0,0.0,1.0)-stride)*0.28
 }
 
-// What places a walker's shoes at one moment, and all that one tick changes
-// besides the eased floors. The posture is the one being drawn.
+// What places a walker's shoes at one moment, and all that `walk_tick` changes.
+// The posture is the one being drawn.
 @derive(Copy)
 priv struct Stance { priv feet: Vec3, priv yaw: f64, priv posture: Posture = .Standing, priv phase: f64 = 0.0, priv stride: f64 = 0.0, priv blend: f64 = 0.0 }
 
@@ -353,7 +356,8 @@ priv fn shoe_place(a: Walker, s: Stance, foot: u64) -> (Vec3, f64) {
 // outline allows for the small differences in size between the rigs.
 priv fn steps_under(a: Walker, stance: Stance, foot: u64, reach: f64, margin: f64) -> (f64, f64) {
     let (center, yaw) = shoe_place(a,stance,foot)
-    let long = 0.165+margin
+    // Lengthwise the rigs differ mostly while striding.
+    let long = 0.15+0.015*stance.stride+margin
     let wide = 0.09+margin
     let s = yaw.sin()
     let c = yaw.cos()
@@ -373,7 +377,7 @@ priv fn steps_under(a: Walker, stance: Stance, foot: u64, reach: f64, margin: f6
     if high > 0.0 {
         for along in [-long,long] {
             for across in [-wide,wide] {
-                low = std.num.min(low,step_floor_at(a,center.x+c*across-s*along,center.z-s*across-c*along,reach-0.28))
+                low = std.num.min(low,step_floor_at(a,center.x+c*across-s*along,center.z-s*across-c*along,reach-STEP_LIMIT))
             }
         }
     }
@@ -390,8 +394,8 @@ priv fn near_step(a: Walker) -> bool {
 
 // Lowest step that would carry a walker standing here.
 priv fn standing_floor(a: Walker, feet: Vec3) -> f64 {
-    let (_, left) = steps_under(a,standing_at(a,feet),0,a.feet.y+0.28,0.0)
-    let (_, right) = steps_under(a,standing_at(a,feet),1,a.feet.y+0.28,0.0)
+    let (_, left) = steps_under(a,standing_at(a,feet),0,a.feet.y+STEP_LIMIT,0.0)
+    let (_, right) = steps_under(a,standing_at(a,feet),1,a.feet.y+STEP_LIMIT,0.0)
     return std.num.min(left,right)
 }
 
@@ -399,7 +403,7 @@ priv fn standing_floor(a: Walker, feet: Vec3) -> f64 {
 // reaches one step higher than the feet.
 priv fn overhangs(a: Walker, feet: Vec3) -> bool {
     for foot in 0..2 {
-        let (low, high) = steps_under(a,standing_at(a,feet),foot,feet.y+0.56,0.0)
+        let (low, high) = steps_under(a,standing_at(a,feet),foot,feet.y+2.0*STEP_LIMIT,0.0)
         if low < high { return true }
     }
     return false
@@ -439,10 +443,15 @@ priv fn shuffle(a: Walker) -> Vec3 {
 
 priv fn plant_shoes(mut a: Walker) {
     for foot in 0..2 {
-        let (_, high) = steps_under(a,standing_at(a,a.feet),foot,a.feet.y+0.28,0.0)
+        let (_, high) = steps_under(a,standing_at(a,a.feet),foot,a.feet.y+STEP_LIMIT,0.0)
         a.shoe_floor[foot] = high
     }
     a.body_floor = standing_floor(a,a.feet)
+}
+
+// Highest step a shoe may climb onto from where it is.
+priv fn shoe_reach(a: Walker, foot: u64) -> f64 {
+    return std.num.max(a.feet.y,a.shoe_floor[foot])+STEP_LIMIT
 }
 
 // Lift any shoe that is still too low for the step now under it. Returns true
@@ -451,8 +460,7 @@ priv fn lift_late_shoes(mut a: Walker) -> bool {
     let s = stance_now(a)
     let late = false
     for foot in 0..2 {
-        let reach = std.num.max(a.feet.y,a.shoe_floor[foot])+0.28
-        let (_, high) = steps_under(a,s,foot,reach,0.0)
+        let (_, high) = steps_under(a,s,foot,shoe_reach(a,foot),0.0)
         if high > a.shoe_floor[foot]+SHOE_RATE+0.000001 {
             a.shoe_floor[foot] += SHOE_RATE
             a.lifted[foot] = LIFT_TICKS
@@ -468,7 +476,7 @@ priv fn ease_shoes(mut a: Walker, motion: Vec3, resting: bool) {
     for foot in 0..2 {
         let height = a.shoe_floor[foot]
         if a.lifted[foot] > 0 { a.lifted[foot] -= 1 } else { height = std.num.max(0.0,height-SHOE_RATE) }
-        let reach = std.num.max(a.feet.y,a.shoe_floor[foot])+0.28
+        let reach = shoe_reach(a,foot)
         let s = stance_now(a)
         // While standing or resting the shoes hardly move. Waiting covers that.
         let ticks: u64 = if resting { 1 } else { 8 }
