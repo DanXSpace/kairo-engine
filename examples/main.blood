@@ -58,7 +58,21 @@ priv fn run_demo() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
             if std.sys.Env.var("KAIRO_ROOM_VIEW") is .Some("1") {
                 initial = Camera { focus: vec(-2.31,0.61,1.38), yaw: -2.30, pitch: 0.34, radius: 3.43, goal: 3.43, orbit: true, ortho: false }
             }
-            rig = .Some(WalkerRig { mesh: sphere(mut g, 16, 10), pose: resident })
+            if std.sys.Env.var("KAIRO_ROOM_VIEW") is .Some("2") {
+                initial = Camera { focus: vec(-3.22,1.07,-3.16), yaw: 0.28, pitch: 0.19, radius: 3.38, goal: 3.38, orbit: true, ortho: false }
+            }
+            if std.sys.Env.var("KAIRO_ROOM_VIEW") is .Some("3") && kit.person.count > 0 {
+                let subject = walker()
+                subject.feet = vec(-2.36,0.0,-1.64)
+                subject.yaw = -0.16
+                add_resident(mut items,subject,kit.person,0x166a66,0x40557a,0xffddc7,0x49332a)
+                initial = Camera { focus: vec(-2.36,1.40,-1.64), yaw: -2.92, pitch: 0.24, radius: 1.24, goal: 1.24, orbit: true, ortho: false }
+            }
+            if kit.person.count > 0 {
+                rig = .Some(WalkerRig { mesh: kit.person, pose: dress_resident })
+            } else {
+                rig = .Some(WalkerRig { mesh: sphere(mut g, 16, 10), pose: resident })
+            }
             sky = vec(0.12, 0.16, 0.20)
             let chosen = match std.sys.Env.var("KAIRO_LAYOUT") {
                 .Some(p) => if p.is_empty() { "build/apartment-layout.json" } else { p },

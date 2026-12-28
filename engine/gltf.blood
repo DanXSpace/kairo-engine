@@ -46,6 +46,7 @@ priv struct GltfAttributes {
     priv POSITION: i64 = -1,
     priv TANGENT: i64 = -1,
     priv NORMAL: i64 = -1,
+    priv _KAIRO_BIND: i64 = -1,
     priv TEXCOORD_0: i64 = -1,
 }
 
@@ -441,6 +442,19 @@ priv fn append_primitive(mut stage: Geometry, doc: GltfDoc, bin: Vec<u8>, prim: 
         if coords.len() != pos.len() { return false }
         uv = coords
     }
+    // Cooked two-joint binding. Pack the wardrobe channel, joint pair and
+    // secondary weight into the otherwise unused third UV component.
+    let binding: Vec<f64> = []
+    if attr._KAIRO_BIND != -1 {
+        let .Some(data) = read_vec3_accessor(doc,bin,attr._KAIRO_BIND) else { return false }
+        if data.len() != pos.len() { return false }
+        for v in data {
+            if v.x < 0.0 || v.x > 10.0 || v.y < 0.0 || v.y > 10.0 || v.z < 0.0 || v.z > 4.5 { return false }
+            let role = v.z.floor()
+            if v.x != v.x.floor() || v.y != v.y.floor() || v.z-role > 0.5 { return false }
+            binding.push(256.0*role + 16.0*v.x + v.y + (v.z-role))
+        }
+    }
     let .Some(tangents) = read_tangents(doc,bin,attr.TANGENT,pos.len()) else { return false }
     let ix: Vec<u64> = []
     if prim.indices != -1 {
@@ -494,7 +508,7 @@ priv fn append_primitive(mut stage: Geometry, doc: GltfDoc, bin: Vec<u8>, prim: 
             let index = (stage.vertices.len()/9).to_u32()
             stage.indices.push(index)
             remap[i] = index+1
-            vertex(mut stage,p.x,p.y,p.z,wn.x,wn.y,wn.z,uv[i].0,uv[i].1,1.0)
+            vertex(mut stage,p.x,p.y,p.z,wn.x,wn.y,wn.z,uv[i].0,uv[i].1,if binding.is_empty() { 1.0 } else { binding[i] })
             column(mut stage.tangents,homogeneous(wt,sign*t.w))
         }
     }

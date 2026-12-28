@@ -795,7 +795,7 @@ pub fn run_editor() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
 
         if ed.playing {
             cam = control_walker(mut a, mut desired, dt, steps, clock.paused)
-            resident_rig(mut a, rig_ball, kit.pill)
+            pose_resident(mut a, rig_ball, kit)
         } else if ed.gizmo.active == .None {
             move_camera(mut cam, initial, dt)
         }
@@ -816,7 +816,7 @@ pub fn run_editor() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
         if was_playing != ed.playing {
             if ed.playing {
                 cam = settle_follow(mut a, desired, 0.0)
-                resident_rig(mut a, rig_ball, kit.pill)
+                pose_resident(mut a, rig_ball, kit)
             }
             cutaway(mut items, backward(cam))
             canvas.verts.clear()
@@ -932,7 +932,7 @@ pub fn run_editor() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
             break
         }
         if ed.playing {
-            if !draw_objects(a.body, render_time(clock), mut scratch, normals, selection, mut stats) {
+            if !draw_objects(a.body, g.parts, render_time(clock), mut scratch, normals, selection, mut stats) {
                 status = 5
                 break
             }

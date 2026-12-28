@@ -85,3 +85,68 @@ pub fn resident_rig(mut a: Walker, ball: Mesh, limb: Mesh) {
         }
     }
 }
+
+pub fn pose_resident(mut a: Walker, ball: Mesh, kit: Kit) {
+    if kit.person.count > 0 {
+        dress_resident(mut a,kit.person)
+    } else {
+        resident_rig(mut a,ball,kit.pill)
+    }
+}
+
+pub fn dress_resident(mut a: Walker, mesh: Mesh) {
+    let body = world()
+    add_resident(mut body,a,mesh,0x166a66,0x40557a,0xffddc7,0x49332a)
+    a.body = move body
+}
+
+// A bind-space point at pivot follows target in the posed frame.
+priv fn bone(mut palette: Vec<f64>, pivot: Vec3, target: Vec3, angle: f64) {
+    let q = axis_angle(vec(1.0,0.0,0.0),angle)
+    let m = model_matrix(Transform { position: sub(target,rotate(q,pivot)), rotation: q, size: vec(1.0,1.0,1.0) })
+    column(mut palette,m.a)
+    column(mut palette,m.b)
+    column(mut palette,m.c)
+    column(mut palette,m.d)
+}
+
+pub fn add_resident(mut w: World, a: Walker, mesh: Mesh, shirt: u32, pants: u32, skin: u32, hair: u32) {
+    let s = smoothstep(a.blend)
+    let sit = if a.pose_posture == .Sitting { s } else { 0.0 }
+    let sleep = if a.pose_posture == .Sleeping { s } else { 0.0 }
+    let stride = a.stride*(1.0-s)
+    let yaw = if s > 0.0 { angle_lerp(a.stand_yaw,a.rest_yaw,s) } else { a.yaw }
+    let turn = axis_angle(vec(0.0,1.0,0.0),yaw)
+    let root = vec(0.0,0.925,0.0)
+    let palette: Vec<f64> = []
+    bone(mut palette,root,root,0.0)
+    let lift = -1.0
+    for i in 0..2 {
+        let side = i.to_f64()*2.0-1.0
+        let swing = side*a.phase.sin()*stride
+        let thigh = swing*0.40+sit*1.570796
+        let shin = swing*0.40-0.46*limit(side*a.phase.cos(),0.0,1.0)*stride
+        let hip = vec(side*0.107,root.y,0.0)
+        let knee = add(hip,bend(vec(0.0,-0.418,0.0),thigh))
+        let ankle = add(knee,bend(vec(0.0,-0.422,0.0),shin))
+        bone(mut palette,hip,hip,thigh)
+        bone(mut palette,vec(hip.x,0.507,0.0),knee,shin)
+        bone(mut palette,vec(hip.x,0.085,0.0),ankle,0.0)
+        let foot = add(a.feet,rotate(turn,add(ankle,vec(0.0,-0.085,-0.05))))
+        lift = std.num.max(lift,floor_at(a,foot.x,foot.z)-foot.y)
+        let shoulder = vec(side*0.184,1.380,-0.017)
+        let elbow = vec(side*0.238,1.14,0.005)
+        let arm = -0.38*swing+0.16*sit
+        bone(mut palette,shoulder,shoulder,arm)
+        bone(mut palette,elbow,add(shoulder,bend(sub(elbow,shoulder),arm)),arm+sit*0.95)
+    }
+    // The final matrix holds four per-person material tints.
+    column(mut palette,homogeneous(rgb(shirt),1.0))
+    column(mut palette,homogeneous(scale(rgb(pants),2.0),1.0))
+    column(mut palette,homogeneous(rgb(skin),1.0))
+    column(mut palette,homogeneous(scale(rgb(hair),3.0),1.0))
+    let hip = lerp(add(a.feet,vec(0.0,root.y+lift,0.0)),a.hip,s)
+    let rotation = mul_quat(turn,axis_angle(vec(1.0,0.0,0.0),sleep*1.570796))
+    let pose = Transform { position: sub(hip,rotate(rotation,root)), size: vec(1.0,1.0,1.0), rotation }
+    w.skins.push(Skin { mesh, pose, palette: move palette })
+}

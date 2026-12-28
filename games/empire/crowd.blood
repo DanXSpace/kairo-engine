@@ -45,6 +45,17 @@ priv fn emit_part(
     assert ok
 }
 
+pub fn dress_crowd(crowd: Vec<StreamedNpc>, mut w: kairo.World, ball: kairo.Mesh, kit: kairo.Kit) {
+    if kit.person.count == 0 {
+        build_crowd_world(crowd,mut w,ball,kit.pill)
+        return
+    }
+    w = kairo.world()
+    for npc in crowd {
+        kairo.add_resident(mut w,npc.walker,kit.person,npc.shirt_color,npc.pants_color,npc.skin_color,npc.hair_color)
+    }
+}
+
 // Emit all streamed NPC rigs into a single shared World with sole-center floor grounding
 // and smooth capsule limbs so the entire neighborhood crowd renders in 2 instanced draws.
 pub fn build_crowd_world(crowd: Vec<StreamedNpc>, mut w: kairo.World, ball: kairo.Mesh, limb: kairo.Mesh) {

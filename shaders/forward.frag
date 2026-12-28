@@ -202,9 +202,11 @@ vec3 pbrAmbient(vec3 N, vec3 V, vec3 baseLin, float roughness, float metallic, v
     vec3 R = reflect(-V, N);
     if (hasEnvironment) {
         vec3 irradiance = texture(envDiffuse,N).rgb;
+        if (v_mode == 24) irradiance = hemi*1.20+vec3(0.05,0.035,0.025);
         vec3 radiance = textureLod(envSpec,R,roughness*7.0).rgb;
         // Limit isolated bright windows in the low-resolution probe.
         radiance /= 1.0+max(max(radiance.r,radiance.g),radiance.b)/16.0;
+        if (v_mode == 24) radiance = mix(hemi,min(radiance,vec3(1.25)),0.35);
         vec2 lut = texture(brdfMap,vec2(NdotV,roughness)).rg;
         vec3 whiteBalance = vec3(0.87,0.80,0.65);
         return (kD*baseLin*irradiance + radiance*(F0*lut.x+lut.y))*whiteBalance;
@@ -265,6 +267,7 @@ vec3 finishPBR(vec3 nIn, vec3 V) {
         vec2 st = albedo.xy;
         linearBase = baseFactor.rgb;
         if (colorMapped) linearBase *= toLinear(texture(baseMap,st).rgb);
+        if (v_mode == 24) linearBase *= v_color;
         vec2 mr = maps.z > 0 ? texture(mrMap,st).bg : vec2(1.0);
         metallic = clamp(factors.x*mr.x,0.0,1.0);
         roughness = clamp(factors.y*mr.y,0.06,1.0);

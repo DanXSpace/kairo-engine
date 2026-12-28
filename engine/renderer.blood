@@ -172,7 +172,7 @@ pub fn render_shadow_pass_with_body(w: World, parts: Vec<DrawPart>, body: World,
     Native.shadow_begin(scratch)
     let ok = draw_shadow_casters(w, parts, time)
     if ok && has_body {
-        ok = draw_shadow_casters(body, [], time)
+        ok = draw_shadow_casters(body, parts, time)
     }
     Native.shadow_end()
     return ok
@@ -196,6 +196,23 @@ priv fn submit_batch(b: MeshBatch, parts: Vec<DrawPart>) -> i32 needs { Native }
     if draws == 0 { return Native.draw_instanced(b.first,b.count,b.instances) }
     Native.surface([],[])
     return draws
+}
+
+// Each animated mesh has its own joint palette. Both passes use the same pose
+// and split the mesh at the same material and alpha-mask boundaries.
+priv fn draw_skins(w: World, parts: Vec<DrawPart>, normals: bool, mut stats: FrameStats) -> bool needs { Native } {
+    for skin in w.skins {
+        if skin.palette.len() != 192 { return false }
+        Native.matrix(3,skin.palette)
+        let inst: Vec<f64> = []
+        push_instance(mut inst,model_matrix(skin.pose),vec(1.0,1.0,1.0),if normals { 25 } else { 24 })
+        let b = MeshBatch { first: skin.mesh.first, count: skin.mesh.count, instances: inst }
+        let draws = submit_batch(b,parts)
+        if draws == 0 { return false }
+        stats.draws += draws
+        stats.triangles += skin.mesh.count.to_i32()/3
+    }
+    return true
 }
 
 pub fn draw_shadow_casters(w: World, parts: Vec<DrawPart>, time: f64) -> bool needs { Native } {
@@ -223,7 +240,8 @@ pub fn draw_shadow_casters(w: World, parts: Vec<DrawPart>, time: f64) -> bool ne
             return false
         }
     }
-    return true
+    let ignored = FrameStats { draws: 0, triangles: 0 }
+    return draw_skins(w,parts,false,mut ignored)
 }
 
 pub fn submit_camera(eye_pos: Vec3, time: f64, mut buffer: Vec<f64>) needs { Native } {
@@ -271,7 +289,7 @@ pub fn render_with_body(w: World, parts: Vec<DrawPart>, body: World, vp: Mat4, f
     if !draw_objects_culled(w, parts, vp, time, mut scratch, flags.normals, selection, mut stats) {
         return false
     }
-    if flags.draw_body && !draw_objects(body, time, mut scratch, flags.normals, selection, mut stats) {
+    if flags.draw_body && !draw_objects(body, parts, time, mut scratch, flags.normals, selection, mut stats) {
         return false
     }
     if !flags.normals {
@@ -280,7 +298,7 @@ pub fn render_with_body(w: World, parts: Vec<DrawPart>, body: World, vp: Mat4, f
     return true
 }
 
-pub fn draw_objects(w: World, time: f64, mut scratch: Vec<f64>, normals: bool, selection: Entity, mut stats: FrameStats) -> bool needs { Native } {
+pub fn draw_objects(w: World, parts: Vec<DrawPart>, time: f64, mut scratch: Vec<f64>, normals: bool, selection: Entity, mut stats: FrameStats) -> bool needs { Native } {
     let batches: Vec<MeshBatch> = []
     for i in 0..w.slots.len() {
         if !visible(w, i) {
@@ -316,7 +334,7 @@ pub fn draw_objects(w: World, time: f64, mut scratch: Vec<f64>, normals: bool, s
         }
         stats.draws += 1
     }
-    return true
+    return draw_skins(w,parts,normals,mut stats)
 }
 
 pub fn draw_objects_culled(w: World, parts: Vec<DrawPart>, vp: Mat4, time: f64, mut scratch: Vec<f64>, normals: bool, selection: Entity, mut stats: FrameStats) -> bool needs { Native } {
@@ -364,5 +382,5 @@ pub fn draw_objects_culled(w: World, parts: Vec<DrawPart>, vp: Mat4, time: f64, 
         }
         stats.draws += count
     }
-    return true
+    return draw_skins(w,parts,normals,mut stats)
 }

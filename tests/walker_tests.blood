@@ -292,3 +292,22 @@ test "relocated sofa and coffee table open new lounge routes and move rest inter
     walk(mut a, vec(0.0, 0.0, 0.0), 20, false)
     assert a.blend == 1.0
 }
+
+test "resident skin keeps soles grounded and bends knees independently when seated" {
+    let a = walker()
+    a.feet = vec(0.0,0.0,0.0)
+    let mesh = Mesh { first: 7, count: 30 }
+    dress_resident(mut a,mesh)
+    assert a.body.skins.len() == 1
+    let bind = a.body.skins[0].palette
+    assert bind.len() == 192
+    assert bind[3*16+13].abs() < 0.001
+    a.pose_posture = .Sitting
+    a.hip = vec(0.0,0.55,0.0)
+    a.blend = 1.0
+    dress_resident(mut a,mesh)
+    assert a.body.skins.len() == 1
+    let seated = a.body.skins[0].palette
+    assert seated[16+6] > 0.99 && seated[32+5] > 0.99
+    assert seated[48+14] < -0.35
+}

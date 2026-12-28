@@ -22,3 +22,9 @@ python3 tools/bake_ibl.py build/kiara_interior_1k.hdr assets/interior.ibl
 ```
 
 The output contains eight GGX-filtered RGB16F mip levels starting at 128 × 128, a 32 × 32 cosine-weighted RGB16F diffuse cubemap and a 128 × 128 RG16F split-sum BRDF lookup table. Each mip uses GL face order (+X, −X, +Y, −Y, +Z, −Z). All channels are little-endian.
+
+## Resident
+
+`resident.glb` combines the [MPFB 2.0.18 base mesh, adult targets and game rig weights](https://github.com/makehumancommunity/mpfb2/tree/v2.0.18/src/mpfb/data) with the [MakeHuman CC0 system pack](https://static.makehumancommunity.org/assets/assetpacks.html). The source meshes and maps are CC0. See the [MPFB license](https://github.com/makehumancommunity/mpfb2/blob/v2.0.18/LICENSE.md) for the distinction between data and add-on code. The packaged file contains data only.
+
+The adult male uses blended Asian and Caucasian young-adult targets, light skin, casualsuit06 with its AO map for the plain T-shirt, shoes05, short04, eyebrow001 and low-poly brown eyes. Clothing was fitted to the target, concealed faces removed and the arms and legs rebound to a relaxed stance. The two strongest influences per vertex are normalized after merging fingers into forearms and toes into feet. The game assigns separate shirt, denim, skin and hair tints. No animation clips or Blender runtime are required.

@@ -94,10 +94,10 @@ priv fn render_empire_scene(
         kairo.Native.shadow_begin(scratch)
         let ok = kairo.draw_shadow_casters(items, parts, time)
         if ok && draw_player {
-            ok = kairo.draw_shadow_casters(player_body, [], time)
+            ok = kairo.draw_shadow_casters(player_body, parts, time)
         }
         if ok && draw_crowd {
-            ok = kairo.draw_shadow_casters(crowd_world, [], time)
+            ok = kairo.draw_shadow_casters(crowd_world, parts, time)
         }
         kairo.Native.shadow_end()
         if !ok {
@@ -114,10 +114,10 @@ priv fn render_empire_scene(
     if !kairo.draw_objects_culled(items, parts, vp_mat, time, mut scratch, normals, none, mut stats) {
         return false
     }
-    if draw_player && !kairo.draw_objects(player_body, time, mut scratch, normals, none, mut stats) {
+    if draw_player && !kairo.draw_objects(player_body, parts, time, mut scratch, normals, none, mut stats) {
         return false
     }
-    if draw_crowd && !kairo.draw_objects(crowd_world, time, mut scratch, normals, none, mut stats) {
+    if draw_crowd && !kairo.draw_objects(crowd_world, parts, time, mut scratch, normals, none, mut stats) {
         return false
     }
     if !normals {
@@ -167,7 +167,7 @@ priv fn apply_lot_swap(
         a.feet = scene.spawn_pos
         visual_loaded = false
         if resident_at_home(state) && kairo.enter_walk(mut a, items) {
-            kairo.resident_rig(mut a, rig_ball, kit.pill)
+            kairo.pose_resident(mut a, rig_ball, kit)
             visual_loaded = true
         }
         let _ = sync_crowd(mut crowd, state, scene, items, a.feet, visual_loaded)
@@ -262,13 +262,13 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
     let auto_stall: i32 = 0
     let visual_loaded = false
     if resident_at_home(state) && kairo.enter_walk(mut a, items) {
-        kairo.resident_rig(mut a, rig_ball, kit.pill)
+        kairo.pose_resident(mut a, rig_ball, kit)
         visual_loaded = true
     }
     let crowd: Vec<StreamedNpc> = []
     let crowd_world = kairo.world()
     let _ = sync_crowd(mut crowd, state, scene, items, a.feet, visual_loaded)
-    build_crowd_world(crowd, mut crowd_world, rig_ball, kit.pill)
+    dress_crowd(crowd, mut crowd_world, rig_ball, kit)
 
     let clock = kairo.timeline()
     let sim_accum: f64 = 0.0
@@ -407,7 +407,7 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
             hud_dirty = true
         }
         tick_crowd(mut crowd, scene, nav, steps)
-        build_crowd_world(crowd, mut crowd_world, rig_ball, kit.pill)
+        dress_crowd(crowd, mut crowd_world, rig_ball, kit)
 
         // Refresh nearby NPC after lot swap / crowd update so F never uses stale previous-lot NPCs.
         nearby_id = ""
@@ -450,7 +450,7 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
         if at_home && !visual_loaded {
             a.feet = scene.spawn_pos
             if kairo.enter_walk(mut a, items) {
-                kairo.resident_rig(mut a, rig_ball, kit.pill)
+                kairo.pose_resident(mut a, rig_ball, kit)
                 visual_loaded = true
             }
         } else if !at_home && visual_loaded {
@@ -541,7 +541,7 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
                 kairo.move_camera(mut overview, initial_overview, dt)
                 cam = overview
             }
-            kairo.resident_rig(mut a, rig_ball, kit.pill)
+            kairo.pose_resident(mut a, rig_ball, kit)
         } else {
             kairo.move_camera(mut overview, initial_overview, dt)
             cam = overview

@@ -7,6 +7,7 @@ pub struct Kit {
     pub drum: Mesh,
     pub bevel: Mesh = Mesh { first: 3, count: 36 },
     pub pill: Mesh = Mesh { first: 3, count: 36 },
+    pub person: Mesh = Mesh { first: 0, count: 0 },
     pub tea: Mesh = Mesh { first: 0, count: 0 },
     pub coffee: Mesh = Mesh { first: 0, count: 0 },
     pub chair: Mesh = Mesh { first: 0, count: 0 },
@@ -50,6 +51,15 @@ pub fn room_kit(mut g: Geometry) -> Option<Kit> needs { std.sys.Fs, std.sys.Env,
     let .Some(coffee) = fitted_model(mut g,"assets/coffee_table_round_01_1k.glb") else { return .None }
     let .Some(chair) = fitted_model(mut g,"assets/dining_chair_02_1k.glb") else { return .None }
     let .Some(tea) = fitted_model(mut g,"assets/tea_set_01_1k.glb") else { return .None }
+    let start = g.vertices.len()
+    let .Some(person) = load_gltf_file(mut g,"assets/resident.glb",.Box) else { return .None }
+    // Restore the bind frame in metres with the origin at the soles.
+    for i in (start/9)..(g.vertices.len()/9) {
+        g.vertices[i*9] *= 1.730266
+        g.vertices[i*9+1] = (g.vertices[i*9+1]+0.5)*1.730266
+        g.vertices[i*9+2] = g.vertices[i*9+2]*1.730266-0.040984
+    }
+    kit.person = person.mesh
     kit.tea = tea
     kit.coffee = coffee
     kit.chair = chair
