@@ -3,6 +3,57 @@ namespace kairo
 @derive(Copy)
 pub struct FrameStats { pub draws: i32, pub triangles: i32 }
 
+pub struct Frustum {
+    pub left: Vec4,
+    pub right: Vec4,
+    pub bottom: Vec4,
+    pub top: Vec4,
+    pub near: Vec4,
+    pub far: Vec4,
+}
+
+priv struct MeshBatch {
+    priv first: u32,
+    priv count: u32,
+    priv instances: Vec<f64>,
+}
+
+priv fn add4(a: Vec4, b: Vec4) -> Vec4 {
+    return v4(a.x + b.x, a.y + b.y, a.z + b.z, a.w + b.w)
+}
+
+priv fn sub4(a: Vec4, b: Vec4) -> Vec4 {
+    return v4(a.x - b.x, a.y - b.y, a.z - b.z, a.w - b.w)
+}
+
+pub fn frustum_from_vp(m: Mat4) -> Frustum {
+    let r0 = v4(m.a.x, m.b.x, m.c.x, m.d.x)
+    let r1 = v4(m.a.y, m.b.y, m.c.y, m.d.y)
+    let r2 = v4(m.a.z, m.b.z, m.c.z, m.d.z)
+    let r3 = v4(m.a.w, m.b.w, m.c.w, m.d.w)
+    return Frustum {
+        left: add4(r3, r0),
+        right: sub4(r3, r0),
+        bottom: add4(r3, r1),
+        top: sub4(r3, r1),
+        near: add4(r3, r2),
+        far: sub4(r3, r2),
+    }
+}
+
+priv fn plane_accepts(p: Vec4, b: Bounds) -> bool {
+    let px = if p.x >= 0.0 { b.high.x } else { b.low.x }
+    let py = if p.y >= 0.0 { b.high.y } else { b.low.y }
+    let pz = if p.z >= 0.0 { b.high.z } else { b.low.z }
+    return p.x * px + p.y * py + p.z * pz + p.w >= 0.0
+}
+
+pub fn in_frustum(f: Frustum, b: Bounds) -> bool {
+    return plane_accepts(f.left, b) && plane_accepts(f.right, b) &&
+        plane_accepts(f.bottom, b) && plane_accepts(f.top, b) &&
+        plane_accepts(f.near, b) && plane_accepts(f.far, b)
+}
+
 pub fn column(mut buffer: Vec<f64>, v: Vec4) {
     buffer.push(v.x)
     buffer.push(v.y)
@@ -19,50 +70,210 @@ pub fn submit_matrix(slot: i32, m: Mat4, mut buffer: Vec<f64>) needs { Native } 
     Native.matrix(slot, buffer)
 }
 
-pub fn render(w: World, vp: Mat4, time: f64, mut scratch: Vec<f64>, normals: bool, selection: Entity, sky: Vec3, mut stats: FrameStats) -> bool needs { Native } {
-    Native.begin(1, sky.x, sky.y, sky.z)
-    submit_matrix(0, vp, mut scratch)
-    // One packed vec4 per visible local light. Positions follow the prop.
-    scratch.clear()
-    for index in 0..w.slots.len() {
-        if visible(w, index) && w.visuals[index].material.power > 0.0 {
-            column(mut scratch, homogeneous(w.poses[index].position, w.visuals[index].material.power))
-            if scratch.len() == 32 {
-                break
-            }
+// Select up to 8 closest visible local lights around `focus`.
+pub fn select_lights(w: World, focus: Vec3, mut out: Vec<f64>) {
+    out.clear()
+    let indices: Vec<u64> = []
+    let dists: Vec<f64> = []
+    for i in 0..w.slots.len() {
+        if visible(w, i) && w.visuals[i].material.power > 0.0 {
+            let p = world_pose(w, i, 0.0).position
+            let d = distance(p, focus)
+            indices.push(i)
+            dists.push(d)
         }
     }
+    let chosen: Vec<bool> = Vec.filled(indices.len(), false)
+    let limit_n = std.num.min(8, indices.len())
+    for _ in 0..limit_n {
+        let best_k: u64 = 0
+        let best_d = 1.0e30
+        let found = false
+        for k in 0..indices.len() {
+            if !chosen[k] && dists[k] < best_d {
+                best_d = dists[k]
+                best_k = k
+                found = true
+            }
+        }
+        if !found {
+            break
+        }
+        chosen[best_k] = true
+        let slot = indices[best_k]
+        let p = world_pose(w, slot, 0.0).position
+        column(mut out, homogeneous(p, w.visuals[slot].material.power))
+    }
+}
+
+priv fn push_instance(mut buf: Vec<f64>, m: Mat4, rgb: Vec3, mode: i32) {
+    column(mut buf, m.a)
+    column(mut buf, m.b)
+    column(mut buf, m.c)
+    column(mut buf, m.d)
+    buf.push(rgb.x)
+    buf.push(rgb.y)
+    buf.push(rgb.z)
+    buf.push(mode.to_f64())
+}
+
+priv fn find_batch(batches: Vec<MeshBatch>, first: u32, count: u32) -> Option<u64> {
+    for i in 0..batches.len() {
+        if batches[i].first == first && batches[i].count == count {
+            return .Some(i)
+        }
+    }
+    return .None
+}
+
+// Compute a tight orthographic directional shadow matrix centered on `focus`.
+pub fn shadow_matrix(focus: Vec3, span: f64) -> Mat4 {
+    let sun = unit(vec(-0.45, 1.0, 0.46))
+    let center = vec(focus.x, 0.5, focus.z)
+    let eye_pos = add(center, scale(sun, 22.0))
+    let view = look_at(eye_pos, center, vec(0.0, 1.0, 0.0))
+    return multiply(orthographic(span, 1.0, 1.0, 48.0), view)
+}
+
+pub fn render_shadow_pass(w: World, focus: Vec3, time: f64, mut scratch: Vec<f64>) -> bool needs { Native } {
+    let lvp = shadow_matrix(focus, 18.0)
+    scratch.clear()
+    column(mut scratch, lvp.a)
+    column(mut scratch, lvp.b)
+    column(mut scratch, lvp.c)
+    column(mut scratch, lvp.d)
+    Native.shadow_begin(scratch)
+    let ok = draw_shadow_casters(w, time)
+    Native.shadow_end()
+    return ok
+}
+
+pub fn draw_shadow_casters(w: World, time: f64) -> bool needs { Native } {
+    let batches: Vec<MeshBatch> = []
+    for i in 0..w.slots.len() {
+        if !visible(w, i) {
+            continue
+        }
+        let obj = w.visuals[i]
+        // Ground planes and window glazing do not cast directional shadows.
+        if obj.mesh.shape is .Ground || obj.material.mode == 11 || obj.material.mode == 14 {
+            continue
+        }
+        let m = model_matrix(pose_at(w, i, time))
+        if find_batch(batches, obj.mesh.first, obj.mesh.count) is .Some(b) {
+            push_instance(mut batches[b].instances, m, vec(1.0, 1.0, 1.0), 1)
+        } else {
+            let inst: Vec<f64> = []
+            push_instance(mut inst, m, vec(1.0, 1.0, 1.0), 1)
+            batches.push(MeshBatch { first: obj.mesh.first, count: obj.mesh.count, instances: inst })
+        }
+    }
+    for b in batches {
+        if Native.draw_instanced(b.first, b.count, b.instances) == 0 {
+            return false
+        }
+    }
+    return true
+}
+
+pub fn render(w: World, vp: Mat4, time: f64, mut scratch: Vec<f64>, normals: bool, selection: Entity, sky: Vec3, mut stats: FrameStats) -> bool needs { Native } {
+    let focus = vec(0.0, 0.0, 0.0)
+    if !normals {
+        if !render_shadow_pass(w, focus, time, mut scratch) {
+            return false
+        }
+    }
+    Native.begin(1, sky.x, sky.y, sky.z)
+    submit_matrix(0, vp, mut scratch)
+    select_lights(w, focus, mut scratch)
     Native.lights(scratch)
     stats.draws = 0
     stats.triangles = 0
-    return draw_objects(w, time, mut scratch, normals, selection, mut stats)
+    return draw_objects_culled(w, vp, time, mut scratch, normals, selection, mut stats)
 }
 
 pub fn draw_objects(w: World, time: f64, mut scratch: Vec<f64>, normals: bool, selection: Entity, mut stats: FrameStats) -> bool needs { Native } {
-    let i: u64 = 0
-    while i < w.slots.len() {
-        if visible(w, i) {
-            let obj = w.visuals[i]
-            let rgb = obj.material.color
-            let mode = obj.material.mode
-            if selected(w, selection, i) {
-                if obj.mesh.shape is .Cylinder | .Sphere {
-                    mode = 6
-                } else {
-                    mode = 4
-                }
-            }
-            if normals {
-                mode = 3
-            }
-            submit_matrix(1, model_matrix(pose_at(w, i, time)), mut scratch)
-            if Native.draw(obj.mesh.first, obj.mesh.count, mode, rgb.x, rgb.y, rgb.z) == 0 {
-                return false
-            }
-            stats.draws += 1
-            stats.triangles += obj.mesh.count.to_i32() / 3
+    let batches: Vec<MeshBatch> = []
+    for i in 0..w.slots.len() {
+        if !visible(w, i) {
+            continue
         }
-        i += 1
+        let obj = w.visuals[i]
+        let rgb = obj.material.color
+        let mode = obj.material.mode
+        if selected(w, selection, i) {
+            if obj.mesh.shape is .Cylinder | .Sphere {
+                mode = 6
+            } else {
+                mode = 4
+            }
+        }
+        if normals {
+            mode = 3
+        }
+        let m = model_matrix(pose_at(w, i, time))
+        if find_batch(batches, obj.mesh.first, obj.mesh.count) is .Some(b) {
+            push_instance(mut batches[b].instances, m, rgb, mode)
+        } else {
+            let inst: Vec<f64> = []
+            push_instance(mut inst, m, rgb, mode)
+            batches.push(MeshBatch { first: obj.mesh.first, count: obj.mesh.count, instances: inst })
+        }
+        stats.triangles += obj.mesh.count.to_i32() / 3
+    }
+    let _ = scratch.len()
+    for b in batches {
+        if Native.draw_instanced(b.first, b.count, b.instances) == 0 {
+            return false
+        }
+        stats.draws += 1
+    }
+    return true
+}
+
+pub fn draw_objects_culled(w: World, vp: Mat4, time: f64, mut scratch: Vec<f64>, normals: bool, selection: Entity, mut stats: FrameStats) -> bool needs { Native } {
+    let frustum = frustum_from_vp(vp)
+    let batches: Vec<MeshBatch> = []
+    for i in 0..w.slots.len() {
+        if !visible(w, i) {
+            continue
+        }
+        let obj = w.visuals[i]
+        let pose = pose_at(w, i, time)
+        if !(obj.mesh.shape is .Ground) {
+            let b = occupied(pose, false)
+            if !in_frustum(frustum, b) {
+                continue
+            }
+        }
+        let rgb = obj.material.color
+        let mode = obj.material.mode
+        if selected(w, selection, i) {
+            if obj.mesh.shape is .Cylinder | .Sphere {
+                mode = 6
+            } else {
+                mode = 4
+            }
+        }
+        if normals {
+            mode = 3
+        }
+        let m = model_matrix(pose)
+        if find_batch(batches, obj.mesh.first, obj.mesh.count) is .Some(b) {
+            push_instance(mut batches[b].instances, m, rgb, mode)
+        } else {
+            let inst: Vec<f64> = []
+            push_instance(mut inst, m, rgb, mode)
+            batches.push(MeshBatch { first: obj.mesh.first, count: obj.mesh.count, instances: inst })
+        }
+        stats.triangles += obj.mesh.count.to_i32() / 3
+    }
+    let _ = scratch.len()
+    for b in batches {
+        if Native.draw_instanced(b.first, b.count, b.instances) == 0 {
+            return false
+        }
+        stats.draws += 1
     }
     return true
 }

@@ -12,7 +12,7 @@ pub struct MeshRenderer { pub mesh: Mesh, pub material: Material, pub spin: f64,
 pub struct Entity { pub index: u64, pub generation: u64 }
 pub struct SceneGroup { pub id: str, pub anchor: Vec3, pub yaw: f64 = 0.0, pub scale: f64 = 1.0, pub kind: str = "", pub alive: bool = true }
 @derive(Copy)
-priv struct Slot { priv generation: u64, priv alive: bool, priv next: u64, priv wall: i32 = 0, priv hidden: bool = false, priv fixed: bool = false, priv group: u64 = 0, priv rest: u64 = 0 }
+priv struct Slot { priv generation: u64, priv alive: bool, priv next: u64, priv wall: i32 = 0, priv hidden: bool = false, priv fixed: bool = false, priv group: u64 = 0, priv rest: u64 = 0, priv parent: Entity = Entity { index: 0, generation: 0 } }
 
 // The free-list stores index + 1 so that zero always means empty.
 pub struct World { priv slots: Vec<Slot>, priv groups: Vec<SceneGroup>, priv rests: Vec<RestPoint>, priv poses: Vec<Transform>, priv velocity: Vec<Vec3>, priv visuals: Vec<MeshRenderer>, priv free_head: u64, pub active: i32, pub half_width: f64 = 75.0, pub half_depth: f64 = 75.0 }
@@ -135,7 +135,42 @@ pub fn simulate(mut w: World, steps: i32) {
     }
 }
 
-priv fn pose_at(w: World, i: u64, time: f64) -> Transform {
+pub fn set_parent(mut w: World, child: Entity, parent: Entity) -> bool {
+    if !valid(w, child) {
+        return false
+    }
+    if parent.generation == 0 {
+        w.slots[child.index].parent = Entity { index: 0, generation: 0 }
+        return true
+    }
+    if !valid(w, parent) || child.index == parent.index {
+        return false
+    }
+    // Reject cycles by walking ancestors of `parent`.
+    let cur = parent
+    for _ in 0..64 {
+        let p = w.slots[cur.index].parent
+        if p.generation == 0 || !valid(w, p) {
+            break
+        }
+        if p.index == child.index {
+            return false
+        }
+        cur = p
+    }
+    w.slots[child.index].parent = parent
+    return true
+}
+
+pub fn compose_transform(parent: Transform, local: Transform) -> Transform {
+    let scaled = vec(local.position.x * parent.size.x, local.position.y * parent.size.y, local.position.z * parent.size.z)
+    let position = add(parent.position, rotate(parent.rotation, scaled))
+    let rotation = mul_quat(parent.rotation, local.rotation)
+    let size = vec(parent.size.x * local.size.x, parent.size.y * local.size.y, parent.size.z * local.size.z)
+    return Transform { position, rotation, size }
+}
+
+priv fn local_pose_at(w: World, i: u64, time: f64) -> Transform {
     let t = w.poses[i].clone()
     let spin = w.visuals[i].spin
     if spin != 0.0 {
@@ -147,6 +182,34 @@ priv fn pose_at(w: World, i: u64, time: f64) -> Transform {
         t.rotation = nlerp(a, b, tick - start)
     }
     return t
+}
+
+pub fn world_pose(w: World, i: u64, time: f64) -> Transform {
+    let cur = local_pose_at(w, i, time)
+    let p = w.slots[i].parent
+    if p.generation == 0 || !valid(w, p) {
+        return cur
+    }
+    let chain: Vec<u64> = []
+    let node = p
+    for _ in 0..32 {
+        if node.generation == 0 || !valid(w, node) {
+            break
+        }
+        chain.push(node.index)
+        node = w.slots[node.index].parent
+    }
+    let acc = local_pose_at(w, chain[chain.len() - 1], time)
+    let idx = chain.len()
+    while idx > 1 {
+        idx -= 1
+        acc = compose_transform(acc, local_pose_at(w, chain[idx - 1], time))
+    }
+    return compose_transform(acc, cur)
+}
+
+priv fn pose_at(w: World, i: u64, time: f64) -> Transform {
+    return world_pose(w, i, time)
 }
 
 // Wall numbers are outward-facing normals along +X, -X, +Z and -Z.

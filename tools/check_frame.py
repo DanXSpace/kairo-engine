@@ -24,9 +24,9 @@ elif scene == "cube":
     assert im.getpixel((670, 310))[1] > 130
     assert im.getpixel((405, 255))[2] > im.getpixel((530, 250))[2] + 20
     before = Image.open(sys.argv[4])
-    # Radeon can round static channels one level apart between frames.
+    # Radeon can round static channels one level apart between frames; dynamic shadows extend slightly past the spinning cube.
     bounds = ImageChops.difference(before, im).point(lambda d: max(0, d - 1)).getbbox()
-    assert bounds and bounds[0] >= 260 and bounds[2] <= 600
+    assert bounds and bounds[0] >= 260 and bounds[2] <= 660
     assert bounds[2] - bounds[0] > 250
 elif scene == "sandbox":
     r, g, b = im.getpixel((475, 230))
