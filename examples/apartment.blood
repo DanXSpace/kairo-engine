@@ -231,10 +231,8 @@ priv fn kitchen(mut w: World, kit: Kit) {
     let start = w.slots.len()
     kitchen_units(mut w,kit)
     let fitted = kit.cooktop.count > 0
-    if fitted {
-        for i in start..w.slots.len() { w.slots[i].role = .CollisionOnly }
-    }
     let upper = w.slots.len()
+    if fitted { fit_model(mut w,start,upper) }
     for i in 0..6 {
         let x = -4.47 + i.to_f64()*0.62
         panel(mut w, x, 2.07, -3.37, 0.606, 0.78, 0.44, 0xeedec0, 8)
@@ -252,7 +250,7 @@ priv fn kitchen(mut w: World, kit: Kit) {
     if fitted {
         piece(mut w,kit.cooktop,transform(vec(-2.92,0.725,-3.195),vec(3.70,1.45,0.79),0.0),0xffffff,23)
         piece(mut w,kit.fridge,transform(vec(-5.29,1.03,-3.16),vec(0.88,2.06,0.82),0.0),0xffffff,23)
-        for i in models..w.slots.len() { w.slots[i].role = .VisualOnly }
+        fit_model(mut w,models,models)
     }
 }
 

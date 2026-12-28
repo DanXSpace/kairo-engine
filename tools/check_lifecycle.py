@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory() as tmp:
     good_layout = Path(tmp, "good.json")
     good_layout.write_text('{"version":1,"groups":[{"id":"coffee_table","x":-2.5,"y":0.41,"z":-1.75}]}')
     check(0, DEMO=3, OFFSCREEN=1, LAYOUT=good_layout)
-# Every packaged file must exist and hold data. An empty map is a failed asset.
+# The packaged room map must exist and hold data. An empty map is a failed asset.
 with tempfile.TemporaryDirectory() as tmp:
     os.symlink(Path("shaders").resolve(), Path(tmp, "shaders"))
     assets = Path(tmp, "assets")
