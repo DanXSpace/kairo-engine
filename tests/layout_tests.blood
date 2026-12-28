@@ -78,3 +78,17 @@ test "invalid or colliding layouts leave the scene unchanged" {
     assert !decode_layout(mut w, "{\"version\":1,\"groups\":[{\"id\":\"chair\",\"x\":-1.0,\"y\":2.0,\"z\":0}]}")
     assert w.poses[0].position.x == -2.0 && w.poses[1].position.x == 2.0
 }
+
+test "fitted appliances preserve version one placements in the kitchen aisle" {
+    let g = geometry()
+    let kit = apartment_kit(mut g)
+    kit.cooktop = kit.bevel
+    kit.fridge = kit.bevel
+    let w = world()
+    let _ = apartment_with_kit(mut w,kit)
+    assert decode_full_layout(mut w, kit, "{\"version\":1,\"groups\":[],\"spawned\":[{\"id\":\"crate_1\",\"kind\":\"crate\",\"x\":-3.5,\"y\":0.26,\"z\":-2.5,\"yaw\":0.0,\"scale\":1.0}]}")
+    let fresh = world()
+    let _ = apartment_with_kit(mut fresh,kit)
+    assert decode_layout(mut fresh, "{\"version\":1,\"groups\":[{\"id\":\"nightstand\",\"x\":-3.2,\"y\":0.30,\"z\":-2.42}]}")
+    assert !decode_layout(mut fresh, "{\"version\":1,\"groups\":[{\"id\":\"nightstand\",\"x\":-3.2,\"y\":0.30,\"z\":-2.8}]}")
+}
