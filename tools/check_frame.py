@@ -1,12 +1,12 @@
 """Validate raw framebuffer captures and save a lossless PNG for inspection."""
 from math import sin
 import sys
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageStat
 
 scene, source, dest = sys.argv[1:4]
 im = Image.open(source)
 assert im.mode == "RGB"
-assert im.size == {"apartment": (1600, 1000), "grid": (1920, 1080), "editor": (1440, 900), "empire": (1440, 900)}.get(scene, (960, 540))
+assert im.size == {"room": (1600, 1000), "apartment": (1600, 1000), "grid": (1920, 1080), "editor": (1440, 900), "empire": (1440, 900)}.get(scene, (960, 540))
 if scene == "triangle":
     assert im.getpixel((5, 5)) == (10, 14, 25)
     r, g, b = im.getpixel((480, 125))
@@ -48,13 +48,24 @@ elif scene == "grid":
                 assert r < 115 and b > r + 50 and b > 80, (row, col)
 elif scene == "apartment":
     assert im.getpixel((10, 10)) == (31, 41, 51)
-    r, g, b = im.getpixel((632, 389))
-    assert r > g > b and r > 180  # oak
+    oak = ImageStat.Stat(im.crop((624, 381, 640, 397)))
+    r, g, b = oak.mean
+    assert r > g + 20 > b + 40 and r > 145 and oak.stddev[0] > 3  # parquet grain
     assert im.getpixel((854, 342))[1] > 200  # paper shade
-    assert im.getpixel((900, 300))[0] < 100  # glazed skyline
+    r, g, b = im.getpixel((900, 300))
+    assert b > r + 20 and b > g + 20  # dusk skyline
     assert im.getpixel((1245, 479))[1] > 150  # bath
     assert im.getpixel((1090, 708))[1] > im.getpixel((1090, 708))[0]  # blanket
-    assert im.getpixel((460, 544))[1] > im.getpixel((460, 544))[0]  # book
+    r, g, b = im.getpixel((444, 538))
+    assert g > r + 12 and b > r + 8  # book
+elif scene == "room":
+    # The GLB upholstery has high-frequency decoration and dark carved trim.
+    leather = ImageStat.Stat(im.crop((310, 420, 840, 600)))
+    assert leather.mean[0] > leather.mean[2] + 20 and leather.stddev[0] > 24
+    marble = ImageStat.Stat(im.crop((1020, 620, 1250, 720)))
+    assert marble.mean[2] > 150 and marble.stddev[0] > 12
+    # No cutaway backdrop should show through the top of this interior view.
+    assert im.getpixel((10, 10)) != (31, 41, 51)
 elif scene == "normals":
     assert im.getpixel((100, 400))[1] == 255
     assert im.getpixel((405, 255))[2] > 230
