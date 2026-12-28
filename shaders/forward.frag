@@ -218,16 +218,76 @@ vec3 pbrAmbient(vec3 N, vec3 V, vec3 baseLin, float roughness, float metallic, v
     return kD * baseLin * hemi + specIBL;
 }
 
+// Window rays use metres in a frame facing out of the apartment. Intersect
+// near roofs and facades first, then fall back to the distant Bund panorama.
+uniform mat4 vp;
+void cityBlock(vec3 p, vec3 ray, vec3 center, vec3 halfSize, float seed,
+               inout float nearest, inout vec3 city) {
+    vec3 inv = 1.0 / mix(ray,vec3(1e-6),lessThan(abs(ray),vec3(1e-6)));
+    vec3 a = (center-halfSize-p)*inv, b = (center+halfSize-p)*inv;
+    vec3 lo = min(a,b), hi = max(a,b);
+    float t = max(max(lo.x,lo.y),lo.z);
+    if (t <= 0.0 || t >= nearest || t > min(min(hi.x,hi.y),hi.z)) return;
+    nearest = t;
+    vec3 q = p+ray*t-center;
+    vec3 concrete = mix(vec3(0.038,0.045,0.078),vec3(0.112,0.104,0.141),seed);
+    vec3 wall;
+    if (lo.y >= max(lo.x,lo.z)) {
+        vec2 edge = halfSize.xz-abs(q.xz);
+        vec2 seam = abs(fract(q.xz*0.38)-0.5);
+        float rim = 1.0-smoothstep(0.18,0.32,min(edge.x,edge.y));
+        wall = concrete*(0.75+0.18*valueNoise(q.xz)+rim-0.18*step(0.48,max(seam.x,seam.y)));
+    } else {
+        bool side = lo.x>lo.z;
+        vec2 bay = vec2(side ? q.z : q.x,q.y-halfSize.y) / vec2(2.45,3.35);
+        vec2 id = floor(bay)+seed*153.0;
+        vec2 uv = fract(bay);
+        float rnd = hash(id);
+        vec2 inset = min(uv,1.0-uv);
+        float pane = smoothstep(0.065,0.10,inset.x)*smoothstep(0.13,0.18,inset.y);
+        float blinds = smoothstep(0.04,0.055,abs(uv.x-0.5));
+        float lit = smoothstep(0.72,0.79,rnd);
+        vec3 glass = mix(vec3(0.016,0.022,0.039),vec3(0.08,0.115,0.20),uv.y);
+        vec3 light = mix(vec3(1.45,0.79,0.35),vec3(0.49,0.68,0.98),hash(id.yx+7.0));
+        glass += light*lit*(0.24+0.76*uv.y)*mix(0.28,1.0,step(hash(id+4.0)*0.65,uv.x));
+        wall = mix(concrete*(0.66+0.43*uv.y),glass,pane*blinds);
+        wall *= side ? 0.73 : 1.0;
+    }
+    city = mix(wall,vec3(0.28,0.28,0.46),1.0-exp(-0.0034*t));
+}
+
+vec3 windowView(vec3 V, vec3 N) {
+    vec3 ray = -V;
+    // A cutaway has parallel rays. Frame the distant view across the glass.
+    if (vp[0].w == 0.0 && vp[1].w == 0.0 && vp[2].w == 0.0) {
+        ray = normalize(vec3(local.x*0.81,local.y*0.31-0.018,sign(vp[2].z)));
+    }
+    float facing = ray.z < 0.0 ? -1.0 : 1.0;
+    vec3 p = vec3(world.x*facing,world.y,abs(world.z));
+    ray.xz *= facing;
+    vec2 st = vec2((facing > 0.0 ? 0.386 : 0.608)+atan(ray.x,ray.z)*0.244,0.437-asin(clamp(ray.y,-1.0,1.0))*0.34);
+    // Reflect the skyline in the river below the horizon.
+    float water = max(0.0,st.y-0.496);
+    st.y -= water*1.81;
+    st.x += min(water*0.4,0.008)*(valueNoise(st*vec2(285.0,2300.0))-0.5);
+    vec3 city = toLinear(textureLod(cityMap,st,0.0).rgb)*exp(-water*13.0);
+    float t = 1e4;
+    cityBlock(p,ray,vec3(-35,-18,39),vec3(13,24,11),0.19,t,city);
+    cityBlock(p,ray,vec3(-33,7,41),vec3(7,1,6),0.27,t,city);
+    cityBlock(p,ray,vec3(62,-18,48),vec3(12,25,13),0.63,t,city);
+    cityBlock(p,ray,vec3(63,8,47),vec3(8,1,8),0.45,t,city);
+    cityBlock(p,ray,vec3(3,-23,28),vec3(9,14,8),0.78,t,city);
+    cityBlock(p,ray,vec3(7,-8,30),vec3(3,1,3),0.39,t,city);
+    cityBlock(p,ray,vec3(-16,-24,19),vec3(8,14,6),0.43,t,city);
+    float fres = 0.035+0.58*pow(1.0-clamp(dot(V,N),0.0,1.0),5.0);
+    vec3 reflection = min(textureLod(envSpec,reflect(-V,N),1.6).rgb,vec3(3.0));
+    return mix(city*vec3(0.88,0.94,1.0),reflection,fres);
+}
+
 vec3 finishPBR(vec3 nIn, vec3 V) {
     if (v_mode == 20) return physicalSky(normalize(world - camTime.xyz), camTime.w);
     if (v_mode == 11) {
-        if (hasEnvironment) {
-            // Treat each window as a crop of the panorama with a small view-dependent offset.
-            vec2 st = vec2(0.592,0.442)+vec2(local.x*0.172,-local.y*0.124)+V.xy*0.024;
-            vec3 city = toLinear(texture(cityMap,st).rgb);
-            vec3 reflected = textureLod(envSpec,reflect(-V,nIn),1.6).rgb;
-            return city*0.91+0.024*min(reflected,vec3(3.0));
-        }
+        if (hasEnvironment) return windowView(V,nIn);
         vec3 sky = skyline(local.xy + 0.5);
         float fres = pow(1.0 - max(dot(nIn, V), 0.0), 4.0);
         return sky + toLinear(vec3(0.65, 0.78, 0.92)) * fres * 0.28;
