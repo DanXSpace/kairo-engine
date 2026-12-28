@@ -44,15 +44,13 @@ pub fn resident_rig(mut a: Walker, ball: Mesh, limb: Mesh) {
     let yaw = if s > 0.0 { angle_lerp(a.stand_yaw, a.rest_yaw, s) } else { a.yaw }
     let tilt = sleeping * 1.570796
     let r = Rig { hip, turn: axis_angle(vec(0.0, 1.0, 0.0), yaw), tilt, ball, limb }
-    let shoe_size = vec(0.16, 0.126, 0.285)
-    let shoe_offset = add(SIMPLE_BUILD.sole, vec(0.0, 0.063, 0.0))
     let legs = gait_legs(SIMPLE_BUILD, a.phase, a.stride * (1.0 - s), sitting)
     // Measure the gait upright. Tilting into bed raises the shoes and must not
     // pull the body down after them.
     let lift = leg_lift(a, SIMPLE_BUILD, legs, hip, r.turn)
     let clearance = -1.0
     for leg in legs {
-        let pose = placed(r, add(leg.ankle, shoe_offset), shoe_size, 0.0)
+        let pose = placed(r, simple_shoe_center(leg), SIMPLE_SHOE, 0.0)
         clearance = std.num.max(clearance, support_at(a, pose.position.x, pose.position.z) - occupied(pose, false).low.y)
     }
     if s < 1.0 { r.hip.y += grounding_shift(lift, clearance, s) }
@@ -72,7 +70,7 @@ pub fn resident_rig(mut a: Walker, ball: Mesh, limb: Mesh) {
         part(mut a.body, mut r, vec(0.061*side, 0.675, -0.169), vec(0.029, 0.042 + (0.009 - 0.042) * sleeping, 0.023), 0.0, hair, true)
         part(mut a.body, mut r, lerp(legs[i].hip, legs[i].knee, 0.5), vec(0.167, 0.45, 0.20), legs[i].thigh, navy, false)
         part(mut a.body, mut r, lerp(legs[i].knee, legs[i].ankle, 0.5), vec(0.146, 0.43, 0.16), legs[i].shin, navy, false)
-        part(mut a.body, mut r, add(legs[i].ankle, shoe_offset), shoe_size, 0.0, 0xf6e4c7, false)
+        part(mut a.body, mut r, simple_shoe_center(legs[i]), SIMPLE_SHOE, 0.0, 0xf6e4c7, false)
         let arm = (-side*swing*0.38) * (1.0 - s)
         let forearm = (arm + 0.14) * (1.0 - s) + 1.20 * sitting + 0.14 * sleeping
         let shoulder = vec(0.220*side, 0.448, 0.0)

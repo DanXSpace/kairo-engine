@@ -72,7 +72,6 @@ pub fn build_crowd_world(crowd: Vec<StreamedNpc>, mut w: kairo.World, ball: kair
         // Compute supporting-sole lift across both shoes so NPCs stay flush on rugs, patios and stairs.
         // A shoe on a higher step then bends its knee.
         let build = kairo.SIMPLE_BUILD
-        let shoe_offset = kairo.add(build.sole, kairo.vec(0.0, 0.063, 0.0))
         let legs = kairo.gait_legs(build, phase, stride, 0.0)
         let hip = kairo.add(base_hip, kairo.vec(0.0, kairo.leg_lift(npc.walker, build, legs, base_hip, turn), 0.0))
         kairo.plant_legs(npc.walker, build, mut legs, hip, turn, 0.0)
@@ -87,7 +86,7 @@ pub fn build_crowd_world(crowd: Vec<StreamedNpc>, mut w: kairo.World, ball: kair
             let side = i.to_f64() * 2.0 - 1.0
             emit_part(mut w, hip, turn, kairo.lerp(legs[i].hip, legs[i].knee, 0.5), kairo.vec(0.167, 0.45, 0.20), legs[i].thigh, npc.appearance.pants, limb)
             emit_part(mut w, hip, turn, kairo.lerp(legs[i].knee, legs[i].ankle, 0.5), kairo.vec(0.146, 0.43, 0.16), legs[i].shin, npc.appearance.pants, limb)
-            emit_part(mut w, hip, turn, kairo.add(legs[i].ankle, shoe_offset), kairo.vec(0.16, 0.126, 0.285), 0.0, 0xf2e7d3, limb)
+            emit_part(mut w, hip, turn, kairo.simple_shoe_center(legs[i]), kairo.SIMPLE_SHOE, 0.0, 0xf2e7d3, limb)
             let arm = -side * swing * 0.38
             let forearm = arm + 0.14
             let shoulder = kairo.vec(0.220 * side, 0.448, 0.0)

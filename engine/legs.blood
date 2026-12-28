@@ -6,6 +6,7 @@ namespace kairo
 pub struct Build { pub upper: f64, pub lower: f64, pub hip: f64, pub sole: Vec3, pub seat: f64 }
 
 pub const SIMPLE_BUILD: Build = Build { upper: 0.42, lower: 0.40, hip: 0.097, sole: Vec3 { x: 0.0, y: -0.089, z: -0.052 }, seat: 1.570796 }
+pub const SIMPLE_SHOE: Vec3 = Vec3 { x: 0.16, y: 0.126, z: 0.285 }
 // Follows the packaged resident meshes.
 pub const DETAILED_BUILD: Build = Build { upper: 0.418, lower: 0.422, hip: 0.107, sole: Vec3 { x: 0.0, y: -0.085, z: -0.05 }, seat: 1.48 }
 
@@ -41,6 +42,11 @@ pub fn gait_legs(b: Build, phase: f64, stride: f64, sitting: f64) -> Vec<Leg> {
         legs.push(leg(b,vec((foot.to_f64()*2.0-1.0)*b.hip,0.0,0.0),thigh,shin))
     }
     return legs
+}
+
+// Center of the simple shoe, which stands on its sole.
+pub fn simple_shoe_center(l: Leg) -> Vec3 {
+    return add(add(l.ankle,SIMPLE_BUILD.sole),vec(0.0,SIMPLE_SHOE.y*0.5,0.0))
 }
 
 // World position of a sole for an upright body.

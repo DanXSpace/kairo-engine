@@ -311,7 +311,8 @@ priv const RIGS: [Rig; 3] = [.Simple, .Detailed, .Crowd]
 priv const STILL: kairo.Vec3 = kairo.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
 
 // What the tests below follow from one tick to the next.
-priv struct Watch { priv rig: Rig, priv height: f64, priv soles: Vec<kairo.Vec3>, priv airborne: i32 = 0 }
+// The limit is the most the body may rise or fall in one tick.
+priv struct Watch { priv rig: Rig, priv limit: f64 = 0.04, priv height: f64, priv soles: Vec<kairo.Vec3>, priv airborne: i32 = 0 }
 
 priv fn watch(mut a: kairo.Walker, kit: kairo.Kit, rig: Rig) -> Watch {
     let height = body_height(mut a,kit,rig)
@@ -327,8 +328,8 @@ priv fn step(mut seen: Watch, mut a: kairo.Walker, kit: kairo.Kit, way: kairo.Ve
 
 priv fn look(mut seen: Watch, mut a: kairo.Walker, kit: kairo.Kit) {
     let now = watch(mut a,kit,seen.rig)
-    // Up to 4.1 cm, and slightly more when the fountain stops a run mid-stride.
-    assert (now.height-seen.height).abs() < 0.05
+    now.limit = seen.limit
+    assert (now.height-seen.height).abs() < seen.limit
     for foot in 0..2 { assert (now.soles[foot].y-seen.soles[foot].y).abs() < 0.045 }
     let sink = deepest_sink(a,now.soles)
     assert sink < 0.0001
@@ -371,6 +372,8 @@ test "residents climb and descend the plaza terrace without bouncing" {
         for fast in [false,true] {
             let a = walker_at(w,scene.spawn_pos.x,scene.spawn_pos.y,scene.spawn_pos.z)
             let seen = watch(mut a,kit,rig)
+            // The fountain stops a run mid-stride.
+            if fast { seen.limit = 0.05 }
             let base = seen.height
             for leg in 0..2 {
                 // Up two tiers beside the fountain, then back down to the deck.
@@ -418,13 +421,15 @@ test "residents stopping short of a terrace step never leave the ground" {
 
 // The tests that take a rig or a range are split to fit the VM's step budget.
 test "residents who stop early while climbing a step end up upright on whole shoes" { stop_by_step(false,0) }
-test "residents who stop late while climbing a step end up upright on whole shoes" { stop_by_step(false,24) }
+test "residents who stop halfway while climbing a step end up upright on whole shoes" { stop_by_step(false,16) }
+test "residents who stop late while climbing a step end up upright on whole shoes" { stop_by_step(false,32) }
 test "residents who stop early while descending a step end up upright on whole shoes" { stop_by_step(true,0) }
-test "residents who stop late while descending a step end up upright on whole shoes" { stop_by_step(true,24) }
+test "residents who stop halfway while descending a step end up upright on whole shoes" { stop_by_step(true,16) }
+test "residents who stop late while descending a step end up upright on whole shoes" { stop_by_step(true,32) }
 
 priv fn stop_by_step(down: bool, first: u64) {
     let (kit, w) = plaza()
-    for paces in first..(first+24) {
+    for paces in first..(first+16) {
         let rig = RIGS[paces%3]
         // Square to the step or at a slight angle.
         let a = if down { walker_at(w,1.0,0.2,1.97) } else { walker_at(w,1.0,0.0,2.43) }
@@ -472,8 +477,30 @@ test "a steady walk over the terrace never snaps a shoe" {
         for rig in RIGS {
             let a = walker_at(w,x,y,z)
             let seen = watch(mut a,kit,rig)
-            for tick in 0..40 { step(mut seen,mut a,kit,kairo.vec(angle.cos(),0.0,angle.sin()),fast) }
+            for tick in 0..40 {
+                let from = a.feet
+                step(mut seen,mut a,kit,kairo.vec(angle.cos(),0.0,angle.sin()),fast)
+                // The look-ahead lifts shoes in time, so the walker never waits.
+                if tick > 8 && tick < 24 { assert kairo.magnitude(kairo.vec(a.feet.x-from.x,0.0,a.feet.z-from.z)) > 0.027 }
+            }
         }
+    }
+}
+
+test "quick key taps climb a terrace step" { tap_forward(1,1) }
+test "short key taps climb a terrace step" { tap_forward(4,10) }
+test "single key presses climb a terrace step" { tap_forward(8,30) }
+
+priv fn tap_forward(on: u64, off: u64) {
+    let (kit, w) = plaza()
+    for start in 0..4 {
+        let a = walker_at(w,1.4,0.0,2.6+start.to_f64()*0.007)
+        let seen = watch(mut a,kit,.Simple)
+        // Forty ticks of walking cover 1.1 m.
+        for tick in 0..(40*(on+off)/on) {
+            step(mut seen,mut a,kit,if tick%(on+off) < on { kairo.vec(0.0,0.0,-1.0) } else { STILL },false)
+        }
+        assert a.feet.y > 0.19
     }
 }
 
@@ -519,6 +546,8 @@ test "residents sitting on the plaza bench keep their legs together" {
         let a = walker_at(w,-3.58,0.0,0.0)
         assert kairo.can_interact_rest(a)
         let seen = watch(mut a,kit,rig)
+        // Hips drop faster than a walk ever moves them.
+        seen.limit = 0.05
         kairo.interact(mut a)
         for tick in 0..60 {
             if tick == 30 {
@@ -532,8 +561,8 @@ test "residents sitting on the plaza bench keep their legs together" {
     }
 }
 
-// Parts of a simple rig: the first thigh, and how many lie between the sides.
-// The shin and the shoe follow their thigh.
+// Index of a foot's thigh among the parts of the simple player or the crowd.
+// The shin and the shoe follow it.
 priv fn thigh_part(rig: Rig, foot: u64) -> u64 {
     return if rig == .Simple { 7+foot*7 } else { 6+foot*6 }
 }
