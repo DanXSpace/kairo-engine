@@ -127,3 +127,11 @@
 * Reproduced a copy overlapping a wall hidden by a camera cutaway. Copy placement now checks hidden solids. The regression test rejects the same destination before and after the cutaway and accepts a clear spot beside it.
 * Official Blood 0.0.25 (store #e480e909) and Clang 23.1.5 passed 78/78 tests in native debug, native release and the VM with zero lint findings. Both smoke runs passed 15 framebuffer checks, material import and lifecycle checks on Radeon RX 9070 XT with Mesa 26.3.1-arch1.3 GLES 3.2. X11 readback passed demos 0–3, the editor and Empire. The SDL3 Vulkan probe passed on RADV GFX1201 and the 600-frame benchmarks completed.
 * Inspected depth, selection, normals, motion, cutaways, room views, the simple kit, editor play mode and all four lots. Kept the existing captures. The seated and living room views differed from the saved images by at most one 8-bit level per channel.
+
+## 2026-12-28 · Lying down mid-stride with the simple rig
+
+* Reproduced a 6.2 cm hip jump on the first tick of lying down mid-stride with `KAIRO_SIMPLE=1`. The walking correction is now measured from the upright gait and fades with the rest blend, which leaves at most 0.6 cm on that tick. A separate clearance check keeps the tilting shoes above the floor. They previously sank about 5 mm. The body rises and settles by up to 2.5 cm per tick while the legs clear the floor.
+* The regression test covers 12 gait phases, each uninterrupted and cancelled after 1, 10 and 19 ticks. Both its jump and its floor assertions fail on the previous rig. The mid-stride tests share one setup helper.
+* The detailed rig's bed motion is unchanged. Measuring it showed its shoes dipping 2.1 cm into the floor while tilting, now listed in KNOWN_ISSUES.md.
+* Official Blood 0.0.25 (store #e480e909) passed all 77 tests in native debug, native release and the VM with zero lint findings. Debug and release smoke, X11 readback for demos 0–3, the editor and Empire, and the SDL3 Vulkan probe passed on Radeon RX 9070 XT with Mesa 26.3.1-arch1.3. Benchmarks were not rerun.
+* The local Blood store still held two uncommitted review probes, so the previous entry's 78 tests were 76 from the repository plus those two. A fresh clone runs the correct number.
