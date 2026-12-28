@@ -18,7 +18,7 @@ pub struct Walker {
     pub feet: Vec3, pub yaw: f64 = 0.0, pub phase: f64 = 0.0, pub stride: f64 = 0.0,
     pub active: bool = false, priv solids: Vec<SolidBox>, priv grid: SpatialGrid, priv floors: Vec<Bounds>, priv rests: Vec<RestPoint>,
     pub posture: Posture = .Standing, pub pose_posture: Posture = .Standing,
-    pub blend: f64 = 0.0, priv body_floor: f64 = 0.0, priv shoe_floor: [f64; 2], priv owed: Vec3, priv lifted: [i32; 2], pub stand_yaw: f64 = 0.0, pub rest_yaw: f64 = 0.0,
+    pub blend: f64 = 0.0, priv body_floor: f64 = 0.0, priv shoe_floor: [f64; 2], priv owed: Vec3, pub stand_yaw: f64 = 0.0, pub rest_yaw: f64 = 0.0,
     pub hip: Vec3, priv view: Camera, priv has_view: bool = false, pub body: World
 }
 
@@ -29,7 +29,7 @@ priv const RUG_LIMIT: f64 = 0.05
 
 pub fn walker() -> Walker {
     let zero = vec(0.0, 0.0, 0.0)
-    return Walker { feet: zero, shoe_floor: [0.0,0.0], owed: zero, lifted: [0,0], solids: [], grid: spatial_grid(-16.0, 16.0, -16.0, 16.0, 1.0), floors: [], rests: [], hip: zero, view: walk_camera(), body: world() }
+    return Walker { feet: zero, shoe_floor: [0.0,0.0], owed: zero, solids: [], grid: spatial_grid(-16.0, 16.0, -16.0, 16.0, 1.0), floors: [], rests: [], hip: zero, view: walk_camera(), body: world() }
 }
 
 priv fn smoothstep(t: f64) -> f64 {
@@ -161,7 +161,6 @@ pub fn enter_walk(mut a: Walker, w: World) -> bool {
     a.stride = 0.0
     a.has_view = false
     drop_owed(mut a)
-    a.lifted = [0,0]
     a.feet.y = step_floor_at(a, a.feet.x, a.feet.z, a.feet.y)
     // If a moved prop covers the old position, search outward from the origin.
     if !clear_at(a, a.feet) {
@@ -206,15 +205,15 @@ pub fn walk(mut a: Walker, input: Vec3, steps: i32, fast: bool) {
         }
         // A sharp turn or stop can bring a shoe over a step with no warning.
         // Wait the few ticks it takes to lift that shoe first, and make up the
-        // distance once the input stops.
+        // distance after a turn or once the input stops.
         if lift_late_shoes(mut a) {
             take_stance(mut a,was)
             a.owed = add(a.owed,push)
             continue
         }
-        // Walking on forgets it within about half a second.
+        // Walking straight on forgets it within about half a second.
         let left = magnitude(a.owed)
-        if magnitude(delta) > 0.0 && left > 0.0 { a.owed = scale(a.owed,std.num.max(0.0,1.0-0.01/left)) }
+        if dot(delta,a.owed) > 0.9*magnitude(delta)*left { a.owed = scale(a.owed,std.num.max(0.0,1.0-0.01/left)) }
         let motion = vec(a.feet.x-was.feet.x,0.0,a.feet.z-was.feet.z)
         // Lower before a drop. Ten ticks at this rate cover a 20 cm step.
         let carry = std.num.min(standing_floor(a,a.feet),standing_floor(a,add(a.feet,scale(motion,10.0))))
@@ -223,18 +222,18 @@ pub fn walk(mut a: Walker, input: Vec3, steps: i32, fast: bool) {
     }
 }
 
-// This tick's movement. Input comes first. Without any, the walker covers what
-// it still owes from waiting, so that short key taps are not lost.
+// This tick's movement: the input plus what the walker still owes from waiting,
+// at walking pace. The rest stays owed. Carrying it through turns keeps short
+// key taps and keys that change quickly from losing ground.
 priv fn pay_owed(mut a: Walker, input: Vec3, pace: f64) -> Vec3 {
-    let left = magnitude(a.owed)
-    if magnitude(input) > 0.0 {
-        // Turning away drops it.
-        if dot(input,a.owed) < 0.9*magnitude(input)*left { drop_owed(mut a) }
+    if a.posture != .Standing || a.blend > 0.0 {
+        drop_owed(mut a)
         return input
     }
-    if a.posture != .Standing { drop_owed(mut a) }
-    let push = if left > pace { scale(a.owed,pace/left) } else { a.owed }
-    a.owed = sub(a.owed,push)
+    let total = add(a.owed,input)
+    let left = magnitude(total)
+    let push = if left > pace { scale(total,pace/left) } else { total }
+    a.owed = sub(total,push)
     return push
 }
 
@@ -301,10 +300,6 @@ priv fn walk_tick(mut a: Walker, input: Vec3) -> bool {
 priv const PHASE_RATE: f64 = 5.0
 // Most a shoe rises or falls in one tick.
 priv const SHOE_RATE: f64 = 0.04
-// How long a shoe stays up after a wait, so that input which keeps changing
-// direction cannot lower it again before the step. Longer leaves both shoes in
-// the air while the walker goes back and forth.
-priv const LIFT_TICKS: i32 = 8
 // A shuffle looks this many 1 cm steps ahead.
 priv const SHUFFLE_STEPS: i32 = 60
 
@@ -345,8 +340,8 @@ priv fn next_stance(s: Stance, motion: Vec3) -> Stance {
     return next
 }
 
-// Heading and center of one shoe of the detailed build. The simple build is up
-// to 10 mm narrower and 15 mm different ahead, and the outline below covers both.
+// Heading and center of one shoe of the detailed build. `shoe_outline` covers
+// the simple build too.
 priv fn shoe_place(a: Walker, s: Stance, foot: u64) -> (Vec3, f64) {
     let rest = smoothstep(s.blend)
     let sitting = if s.posture == .Sitting { rest } else { 0.0 }
@@ -357,13 +352,12 @@ priv fn shoe_place(a: Walker, s: Stance, foot: u64) -> (Vec3, f64) {
     return (add(center,vec(yaw.cos()*across-yaw.sin()*along,0.0,-yaw.sin()*across-yaw.cos()*along)), yaw)
 }
 
-// Lowest and highest step under one shoe, from floors up to the reach. The
-// outline allows for the small differences in size between the rigs.
+// Lowest and highest step under one shoe, from floors up to the reach.
 priv fn steps_under(a: Walker, stance: Stance, foot: u64, reach: f64, margin: f64) -> (f64, f64) {
     let (center, yaw) = shoe_place(a,stance,foot)
-    // Lengthwise the rigs only match while standing.
-    let long = 0.15+0.015*(if stance.blend > 0.0 { 1.0 } else { stance.stride })+margin
-    let wide = 0.09+margin
+    let (half_width, half_length) = shoe_outline(stance.stride,stance.blend > 0.0)
+    let wide = half_width+margin
+    let long = half_length+margin
     let s = yaw.sin()
     let c = yaw.cos()
     let high = 0.0
@@ -468,7 +462,6 @@ priv fn lift_late_shoes(mut a: Walker) -> bool {
         let (_, high) = steps_under(a,s,foot,shoe_reach(a,foot),0.0)
         if high > a.shoe_floor[foot]+SHOE_RATE+0.000001 {
             a.shoe_floor[foot] += SHOE_RATE
-            a.lifted[foot] = LIFT_TICKS
             late = true
         }
     }
@@ -479,8 +472,7 @@ priv fn lift_late_shoes(mut a: Walker) -> bool {
 // seven ticks ahead covers the 28 cm step limit.
 priv fn ease_shoes(mut a: Walker, motion: Vec3, resting: bool) {
     for foot in 0..2 {
-        let height = a.shoe_floor[foot]
-        if a.lifted[foot] > 0 { a.lifted[foot] -= 1 } else { height = std.num.max(0.0,height-SHOE_RATE) }
+        let height = std.num.max(0.0,a.shoe_floor[foot]-SHOE_RATE)
         let reach = shoe_reach(a,foot)
         let s = stance_now(a)
         // While standing or resting the shoes hardly move. Waiting covers that.

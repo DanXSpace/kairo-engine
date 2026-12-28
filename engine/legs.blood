@@ -30,6 +30,13 @@ priv fn sole_reach(b: Build, phase: f64, stride: f64, foot: u64, sitting: f64) -
     return b.upper*thigh.sin() + b.lower*shin.sin() - b.sole.z
 }
 
+// Half width and half length of an outline that covers the shoes of both builds.
+// The builds place a shoe up to 2 mm apart lengthwise while standing, 15 mm
+// while striding and 26 mm while sitting down mid-stride.
+priv fn shoe_outline(stride: f64, resting: bool) -> (f64, f64) {
+    return (0.09, if resting { 0.17 } else { 0.15+0.015*stride })
+}
+
 priv fn leg(b: Build, hip: Vec3, thigh: f64, shin: f64) -> Leg {
     let knee = add(hip,bend(vec(0.0,-b.upper,0.0),thigh))
     return Leg { hip, knee, ankle: add(knee,bend(vec(0.0,-b.lower,0.0),shin)), thigh, shin }

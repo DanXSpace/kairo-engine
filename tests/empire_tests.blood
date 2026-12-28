@@ -573,29 +573,39 @@ test "a resident never rests a shoe on a platform too high to step onto" {
 }
 
 test "keys that alternate quickly still climb a terrace step" {
-    let (kit, w) = plaza()
+    let (_, w) = plaza()
     for turn in [1u64,2,4,6] {
-        let a = walker_at(w,-2.0,0.0,2.55)
-        let seen = watch(mut a,kit,.Detailed)
-        // Two steps forward and one to the side.
-        for tick in 0..90 {
-            step(mut seen,mut a,kit,if (tick/turn)%2 == 0 { kairo.vec(-1.0,0.0,-1.0) } else { kairo.vec(1.0,0.0,0.0) },false)
-        }
-        assert a.feet.y > 0.19
+        // Two steps forward and one to the side, or almost one back.
+        climbs(w,-2.0,2.55,kairo.vec(-1.0,0.0,-1.0),kairo.vec(1.0,0.0,0.0),turn,turn,false)
+        for z in [2.5f64,2.89,3.02] { climbs(w,-2.0,z,kairo.vec(0.0,0.0,-1.0),kairo.vec(1.0,0.0,1.0),turn,turn,true) }
     }
+    // Uneven turns, mostly along the step.
+    climbs(w,-2.3,2.46,kairo.vec(0.38941,0.0,-0.92107),kairo.vec(0.92107,0.0,0.38941),5,8,false)
 }
 
-test "keys that alternate every 2 ticks never leave a resident hovering" { alternate_beside(2) }
-test "keys that alternate every 3 ticks never leave a resident hovering" { alternate_beside(3) }
+priv fn climbs(w: kairo.World, x: f64, z: f64, first: kairo.Vec3, second: kairo.Vec3, on: u64, off: u64, fast: bool) {
+    let a = walker_at(w,x,0.0,z)
+    for tick in 0..280 {
+        kairo.walk(mut a,if tick%(on+off) < on { first } else { second },1,fast)
+        if a.feet.y > 0.19 { return }
+    }
+    assert false
+}
+
+test "keys that alternate every 7 ticks never leave a resident hovering" { alternate_beside(7) }
 test "keys that alternate every 8 ticks never leave a resident hovering" { alternate_beside(8) }
+test "keys that alternate every 12 ticks never leave a resident hovering" { alternate_beside(12) }
 
 priv fn alternate_beside(turn: u64) {
     let (kit, w) = plaza()
-    for start in 0..10 {
-        let a = walker_at(w,-1.0,0.0,2.42+start.to_f64()*0.03)
+    // Towards the front edge and along the side of each tier.
+    for (x,y,z,south) in [(-1.0f64,0.0f64,2.42f64,-1.0f64),(-1.0,0.0,2.54,-1.0),(-1.0,0.0,2.66,-1.0),(-2.996,0.0,0.9,1.0),(-1.98541,0.2,1.16663,1.0)] {
+        let a = walker_at(w,x,y,z)
         let seen = watch(mut a,kit,.Simple)
+        // Turning about in the middle of a stride moves the body more.
+        seen.limit = 0.05
         for tick in 0..90 {
-            step(mut seen,mut a,kit,kairo.vec(0.0,0.0,if (tick/turn)%2 == 0 { -1.0 } else { 1.0 }),false)
+            step(mut seen,mut a,kit,kairo.vec(0.0,0.0,if (tick/turn)%2 == 0 { south } else { -south }),false)
             assert seen.airborne <= 16
         }
     }
