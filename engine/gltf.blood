@@ -32,8 +32,9 @@ priv struct GltfBufferView {
     priv byteStride: u64 = 0,
 }
 
-@derive(Copy, std.Json)
+@derive(std.Json)
 priv struct GltfAccessor {
+    @std.Json(rename: "type") priv kind: str = "",
     priv bufferView: i64 = -1,
     priv byteOffset: u64 = 0,
     priv componentType: u64 = 0,
@@ -248,6 +249,7 @@ priv fn read_vec3_accessor(doc: GltfDoc, bin: Vec<u8>, acc_idx: i64) -> Option<V
         return .None
     }
     let acc = doc.accessors[acc_idx.to_u64()]
+    if acc.kind != "VEC3" { return .None }
     if acc.componentType != 5126 || acc.count == 0 {
         return .None
     }
@@ -277,6 +279,7 @@ priv fn read_uv_accessor(doc: GltfDoc, bin: Vec<u8>, acc_idx: i64) -> Option<Vec
         return .None
     }
     let acc = doc.accessors[acc_idx.to_u64()]
+    if acc.kind != "VEC2" { return .None }
     if acc.componentType != 5126 || acc.count == 0 {
         return .None
     }
@@ -305,6 +308,7 @@ priv fn read_index_accessor(doc: GltfDoc, bin: Vec<u8>, acc_idx: i64, vert_count
         return .None
     }
     let acc = doc.accessors[acc_idx.to_u64()]
+    if acc.kind != "SCALAR" { return .None }
     if acc.count < 3 || acc.count % 3 != 0 {
         return .None
     }
@@ -384,6 +388,10 @@ priv fn material_part(doc: GltfDoc, prim: GltfPrimitive, first: u32, count: u32,
         if c.len() != 4 { return .None }
         base = v4(c[0], c[1], c[2], c[3])
     }
+    for value in c {
+        if !finite(value) || value < 0.0 || value > 1.0 { return .None }
+    }
+    if pbr.metallicFactor < 0.0 || pbr.metallicFactor > 1.0 || pbr.roughnessFactor < 0.0 || pbr.roughnessFactor > 1.0 { return .None }
     let color_map = map_id(doc, pbr.baseColorTexture, offset)
     let normal_map = map_id(doc, mat.normalTexture, offset)
     let mr_map = map_id(doc, pbr.metallicRoughnessTexture, offset)
@@ -401,6 +409,7 @@ priv fn read_tangents(doc: GltfDoc, bin: Vec<u8>, index: i64, count: u64) -> Opt
     if index == -1 { return .Some(out) }
     if index < 0 || index.to_u64() >= doc.accessors.len() { return .None }
     let a = doc.accessors[index.to_u64()]
+    if a.kind != "VEC4" { return .None }
     if a.count != count || a.componentType != 5126 || a.bufferView < 0 || a.bufferView.to_u64() >= doc.bufferViews.len() { return .None }
     let bv = doc.bufferViews[a.bufferView.to_u64()]
     let stride = if bv.byteStride == 0 { 16 } else { bv.byteStride }
@@ -513,6 +522,7 @@ priv fn visit_node(mut stage: Geometry, doc: GltfDoc, bin: Vec<u8>, id: u64, par
 pub fn parse_gltf_mesh(mut g: Geometry, json_text: str, bin_bytes: Vec<u8>, shape: Shape) -> Option<GltfAsset> {
     let doc = try { std.json.decode<GltfDoc>(json_text)? } catch { std.json.Bad { .. } => return .None }
     if doc.buffers.len() != 1 || doc.meshes.is_empty() || g.images.len()+doc.images.len() > 64 { return .None }
+    if bin_bytes.len() > 134217728 { return .None }
     let bin = bin_bytes.clone()
     if bin.is_empty() {
         let .Some(data) = decode_data_uri(doc.buffers[0].uri) else { return .None }
@@ -607,14 +617,14 @@ pub fn parse_gltf_mesh(mut g: Geometry, json_text: str, bin_bytes: Vec<u8>, shap
 
 // Parse a binary glTF 2.0 (.glb) container (12-byte header + JSON chunk + BIN chunk).
 pub fn parse_glb_mesh(mut g: Geometry, bytes: Vec<u8>, shape: Shape) -> Option<GltfAsset> {
-    if bytes.len() < 20 {
+    if bytes.len() < 20 || bytes.len() > 150994944 {
         return .None
     }
     let .Some(magic) = read_u32_le(bytes, 0) else { return .None }
     let .Some(version) = read_u32_le(bytes, 4) else { return .None }
     let .Some(total_len) = read_u32_le(bytes, 8) else { return .None }
     // Magic "glTF" = 0x46546C67, Version = 2.
-    if magic != 0x46546c67 || version != 2 || total_len.to_u64() < 20 || total_len.to_u64() > bytes.len() {
+    if magic != 0x46546c67 || version != 2 || total_len.to_u64() != bytes.len() {
         return .None
     }
 
@@ -628,7 +638,7 @@ pub fn parse_glb_mesh(mut g: Geometry, bytes: Vec<u8>, shape: Shape) -> Option<G
         let .Some(chunk_type) = read_u32_le(bytes, pos + 4) else { return .None }
         let chunk_len = chunk_len_u32.to_u64()
         let data_start = pos + 8
-        if data_start + chunk_len > limit_len {
+        if chunk_len % 4 != 0 || data_start + chunk_len > limit_len {
             return .None
         }
         if chunk_type == 0x4e4f534a && !has_json {
@@ -644,7 +654,7 @@ pub fn parse_glb_mesh(mut g: Geometry, bytes: Vec<u8>, shape: Shape) -> Option<G
         }
         pos = data_start + chunk_len
     }
-    if !has_json {
+    if !has_json || pos != limit_len {
         return .None
     }
     let json_text = try { std.text.from_utf8(json_bytes)? } catch { std.Malformed { .. } => return .None }
