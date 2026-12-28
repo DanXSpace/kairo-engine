@@ -519,40 +519,95 @@ test "a resident who has shuffled to flat ground stays there" {
     assert stands_flat(a,watch(mut a,kit,.Simple))
 }
 
-test "distance lost while waiting never turns a resident after a later walk" {
+test "a resident shuffles away from a post that blocks the near side" {
+    let w = kairo.world()
+    put_ground_step(mut w,0.0,0.1,0.0,3.0,0.2,2.0,0,13)
+    let _ = put_box(mut w,1.6,1.0,0.0,0.06,2.0,0.8,0,8,0)
+    settles_in(w,1.403,-0.596,4.02699)
+}
+
+test "a resident beside steps of three heights shuffles to one of them" {
+    let w = kairo.world()
+    put_ground_step(mut w,-0.5,0.14,0.0,1.0,0.28,2.0,0,13)
+    put_ground_step(mut w,0.5,0.06,0.0,1.0,0.12,2.0,0,13)
+    put_ground_step(mut w,0.0,0.28,-1.2,2.0,0.56,0.6,0,13)
+    settles_in(w,-0.997,-0.646,5.59778714)
+}
+
+// Two seconds are enough to end up flat and stop moving.
+priv fn settles_in(w: kairo.World, x: f64, z: f64, yaw: f64) {
+    let g = kairo.geometry()
+    let kit = kairo.apartment_kit(mut g)
+    let a = walker_at(w,x,0.0,z)
+    a.yaw = yaw
+    kairo.walk(mut a,STILL,120,false)
+    let rest = a.feet
+    kairo.walk(mut a,STILL,1,false)
+    assert kairo.distance(a.feet,rest) == 0.0 && stands_flat(a,watch(mut a,kit,.Simple))
+}
+
+test "distance lost while waiting is dropped by a turn or a longer walk" {
     let (_, w) = plaza()
     let east = kairo.vec(1.0,0.0,0.0)
-    for on in [20i32,60,100] {
+    let north = kairo.vec(0.0,0.0,-1.0)
+    for fast in [false,true] {
+        // Turn towards the step for a moment, then walk on beside it.
         let a = walker_at(w,-1.9,0.0,2.46)
         kairo.walk(mut a,east,20,false)
-        // Turn towards the step for a moment, then walk on beside it.
-        kairo.walk(mut a,kairo.vec(0.0,0.0,-1.0),6,false)
-        kairo.walk(mut a,east,on,false)
+        kairo.walk(mut a,north,6,fast)
+        kairo.walk(mut a,east,20,false)
         let yaw = a.yaw
-        let stop = a.feet
         kairo.walk(mut a,STILL,60,false)
-        assert a.yaw == yaw && kairo.distance(a.feet,stop) < 0.45
+        assert a.yaw == yaw
+        // Turn onto the step and walk on for half a second.
+        let b = walker_at(w,-1.9,0.0,2.46)
+        kairo.walk(mut b,east,20,false)
+        kairo.walk(mut b,north,5,fast)
+        kairo.walk(mut b,kairo.vec(-0.3,0.0,-1.0),30,false)
+        let stop = b.feet
+        kairo.walk(mut b,STILL,1,false)
+        assert kairo.distance(b.feet,stop) < 0.0101
     }
 }
 
-test "stopping beside a terrace step never snaps a shoe" {
+test "residents who arrive on a step stop there" {
+    let (_, w) = plaza()
+    let a = walker_at(w,-1.9,0.0,2.46)
+    kairo.walk(mut a,kairo.vec(1.0,0.0,0.0),20,false)
+    let path: Vec<kairo.Vec3> = [kairo.vec(a.feet.x,0.2,1.85)]
+    let waypoint: u64 = 0
+    let ticks: i32 = 0
+    while !kairo.steer_path(mut a,path,mut waypoint,1,true) {
+        ticks += 1
+        assert ticks < 60
+    }
+    let stop = a.feet
+    kairo.walk(mut a,STILL,30,false)
+    assert a.feet.y > 0.19 && kairo.distance(a.feet,stop) == 0.0
+}
+
+test "stopping a walk beside a terrace step never snaps a shoe" {
+    stop_smoothly(-2.4883,0.0,2.564632,5.367662369937,14,false)
+}
+test "stopping a run beside a terrace step never snaps a shoe" {
+    stop_smoothly(-1.687452,0.2,-1.567436,1.765637901153,10,true)
+}
+test "stopping a run at a terrace corner never snaps a shoe" {
+    stop_smoothly(1.345572,0.2,-1.623056,0.800603470926,8,true)
+}
+
+priv fn stop_smoothly(x: f64, y: f64, z: f64, angle: f64, paces: i32, fast: bool) {
     let (kit, w) = plaza()
-    for (x,y,z,angle,paces,fast) in [
-        (-2.4883f64,0.0f64,2.564632f64,5.367662369937f64,14i32,false),
-        (-1.687452,0.2,-1.567436,1.765637901153,10,true),
-        (1.345572,0.2,-1.623056,0.800603470926,8,true),
-    ] {
-        for rig in RIGS {
-            let a = walker_at(w,x,y,z)
-            let seen = watch(mut a,kit,rig)
-            // Stopping a run straightens the legs while the body settles.
-            if fast { seen.limit = 0.05 }
-            for tick in 0..(paces+45) {
-                let going = tick < paces
-                step(mut seen,mut a,kit,if going { kairo.vec(angle.cos(),0.0,angle.sin()) } else { STILL },fast && going)
-            }
-            assert stands_flat(a,seen)
+    for rig in RIGS {
+        let a = walker_at(w,x,y,z)
+        let seen = watch(mut a,kit,rig)
+        // Stopping a run straightens the legs while the body settles.
+        if fast { seen.limit = 0.05 }
+        for tick in 0..(paces+45) {
+            let going = tick < paces
+            step(mut seen,mut a,kit,if going { kairo.vec(angle.cos(),0.0,angle.sin()) } else { STILL },fast && going)
         }
+        assert stands_flat(a,seen)
     }
 }
 

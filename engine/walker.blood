@@ -155,7 +155,7 @@ pub fn enter_walk(mut a: Walker, w: World) -> bool {
     a.blend = 0.0
     a.stride = 0.0
     a.has_view = false
-    a.owed = vec(0.0,0.0,0.0)
+    drop_owed(mut a)
     a.feet.y = step_floor_at(a, a.feet.x, a.feet.z, a.feet.y)
     // If a moved prop covers the old position, search outward from the origin.
     if !clear_at(a, a.feet) {
@@ -195,7 +195,7 @@ pub fn walk(mut a: Walker, input: Vec3, steps: i32, fast: bool) {
         if !near_step(a) {
             a.body_floor = 0.0
             a.shoe_floor = [0.0,0.0]
-            a.owed = vec(0.0,0.0,0.0)
+            drop_owed(mut a)
             continue
         }
         // A sharp turn or stop can bring a shoe over a step with no warning.
@@ -206,6 +206,9 @@ pub fn walk(mut a: Walker, input: Vec3, steps: i32, fast: bool) {
             a.owed = add(a.owed,push)
             continue
         }
+        // Walking on pays it back within about half a second.
+        let left = magnitude(a.owed)
+        if magnitude(delta) > 0.0 && left > 0.0 { a.owed = scale(a.owed,std.num.max(0.0,1.0-0.01/left)) }
         let motion = vec(a.feet.x-was.feet.x,0.0,a.feet.z-was.feet.z)
         // Lower before a drop. Ten ticks at this rate cover a 20 cm step.
         let carry = std.num.min(standing_floor(a,a.feet),standing_floor(a,add(a.feet,scale(motion,10.0))))
@@ -217,25 +220,46 @@ pub fn walk(mut a: Walker, input: Vec3, steps: i32, fast: bool) {
 // This tick's movement. Input comes first. Without any, the walker covers what
 // it still owes from waiting, so that short key taps are not lost.
 priv fn pay_owed(mut a: Walker, input: Vec3, pace: f64) -> Vec3 {
-    let none = vec(0.0,0.0,0.0)
     let left = magnitude(a.owed)
     if magnitude(input) > 0.0 {
-        // Turning away drops it, and walking on in the same direction fades it.
-        let kept = std.num.max(0.0,left-pace*0.125)
-        a.owed = if dot(input,a.owed) > 0.9*magnitude(input)*left { scale(a.owed,kept/left) } else { none }
+        // Turning away drops it.
+        if dot(input,a.owed) < 0.9*magnitude(input)*left { drop_owed(mut a) }
         return input
     }
-    if a.posture != .Standing { a.owed = none }
+    if a.posture != .Standing { drop_owed(mut a) }
     let push = if left > pace { scale(a.owed,pace/left) } else { a.owed }
-    a.owed = if left > pace { sub(a.owed,push) } else { none }
+    a.owed = sub(a.owed,push)
     return push
 }
 
+pub fn drop_owed(mut a: Walker) {
+    a.owed = vec(0.0,0.0,0.0)
+}
+
+// A tick travels under 5 cm. Resolve axes separately to slide, supporting
+// stepped floors.
+priv fn slide(a: Walker, start: Vec3, delta: Vec3) -> Vec3 {
+    let feet = start
+    let x_pos = vec(start.x + delta.x, 0.0, start.z)
+    x_pos.y = step_floor_at(a, x_pos.x, x_pos.z, start.y)
+    if clear_at(a, x_pos) {
+        feet = x_pos
+    }
+    let z_pos = vec(feet.x, 0.0, feet.z + delta.z)
+    z_pos.y = step_floor_at(a, z_pos.x, z_pos.z, std.num.max(start.y, feet.y))
+    if clear_at(a, z_pos) {
+        feet = z_pos
+    }
+    return feet
+}
+
 // Returns true when the walker stood still, rested or was getting up.
+// `next_stance` predicts how a walking tick ends and must follow this.
 priv fn walk_tick(mut a: Walker, input: Vec3) -> bool {
     let delta = input
+    let rate = 1.0 / 20.0
     if a.posture != .Standing {
-        a.blend = next_blend(a, a.blend)
+        a.blend = limit(a.blend + rate, 0.0, 1.0)
         if a.blend == 1.0 {
             a.stride = 0.0
         }
@@ -246,9 +270,9 @@ priv fn walk_tick(mut a: Walker, input: Vec3) -> bool {
     if a.blend > 0.0 || magnitude(delta) == 0.0 {
         // A cancelled rest can still carry a full stride. Keep easing it
         // out at the same rate when the walker returns to idle.
-        a.stride = idle_stride(a.stride)
+        a.stride = std.num.max(0.0, a.stride - rate)
         if a.blend > 0.0 {
-            a.blend = next_blend(a, a.blend)
+            a.blend = limit(a.blend - rate, 0.0, 1.0)
             if a.blend == 0.0 {
                 a.pose_posture = .Standing
             }
@@ -256,19 +280,7 @@ priv fn walk_tick(mut a: Walker, input: Vec3) -> bool {
         return true
     }
     let start = a.feet
-    // A tick travels under 5 cm. Resolve axes separately to slide, supporting stepped floors.
-    let x_cand = add(start, vec(delta.x, 0.0, 0.0))
-    let x_y = step_floor_at(a, x_cand.x, x_cand.z, start.y)
-    let x_pos = vec(x_cand.x, x_y, x_cand.z)
-    if clear_at(a, x_pos) {
-        a.feet = x_pos
-    }
-    let z_cand = add(a.feet, vec(0.0, 0.0, delta.z))
-    let z_y = step_floor_at(a, z_cand.x, z_cand.z, std.num.max(start.y, a.feet.y))
-    let z_pos = vec(z_cand.x, z_y, z_cand.z)
-    if clear_at(a, z_pos) {
-        a.feet = z_pos
-    }
+    a.feet = slide(a, start, delta)
     let motion = sub(vec(a.feet.x, 0.0, a.feet.z), vec(start.x, 0.0, start.z))
     let travel = magnitude(motion)
     if travel > 0.00001 {
@@ -280,19 +292,9 @@ priv fn walk_tick(mut a: Walker, input: Vec3) -> bool {
 }
 
 // Shared by the walk itself and by the look-ahead that prepares the shoes.
-priv const REST_RATE: f64 = 0.05
 priv const PHASE_RATE: f64 = 5.0
 // Most a shoe rises or falls in one tick.
 priv const SHOE_RATE: f64 = 0.04
-
-// Progress into a resting pose, or back out of it.
-priv fn next_blend(a: Walker, blend: f64) -> f64 {
-    return limit(if a.posture == .Standing { blend-REST_RATE } else { blend+REST_RATE },0.0,1.0)
-}
-
-priv fn idle_stride(stride: f64) -> f64 {
-    return std.num.max(0.0,stride-REST_RATE)
-}
 
 priv fn moving_stride(stride: f64, travel: f64) -> f64 {
     return stride+(limit(travel*40.0,0.0,1.0)-stride)*0.28
@@ -322,17 +324,8 @@ priv fn standing_at(a: Walker, feet: Vec3) -> Stance {
 }
 
 // The stance one tick later if the walker carries on as now.
-priv fn next_stance(a: Walker, s: Stance, motion: Vec3, resting: bool) -> Stance {
+priv fn next_stance(s: Stance, motion: Vec3) -> Stance {
     let next = s
-    if resting { next.blend = next_blend(a,s.blend) }
-    if a.posture != .Standing {
-        if next.blend == 1.0 { next.stride = 0.0 }
-        return next
-    }
-    if resting {
-        next.stride = idle_stride(s.stride)
-        return next
-    }
     let travel = magnitude(motion)
     next.feet = add(s.feet,motion)
     next.phase = s.phase+travel*PHASE_RATE
@@ -401,7 +394,7 @@ priv fn standing_floor(a: Walker, feet: Vec3) -> f64 {
 // True when a standing shoe would hang over the edge of a step.
 priv fn overhangs(a: Walker, feet: Vec3) -> bool {
     for foot in 0..2 {
-        let (low, high) = steps_under(a,standing_at(a,feet),foot,a.feet.y+0.28,0.0)
+        let (low, high) = steps_under(a,standing_at(a,feet),foot,feet.y+0.28,0.0)
         if low < high { return true }
     }
     return false
@@ -409,25 +402,34 @@ priv fn overhangs(a: Walker, feet: Vec3) -> bool {
 
 // Someone who stops with a shoe over an edge shuffles to a place where both
 // shoes stand flat, along eight directions and within 60 cm. Finishing the step
-// may be twice as far as backing away from it. Returns this tick's movement.
+// may be twice as far as backing away from it. The plan moves exactly as the
+// walker will, so each tick is one closer and this always ends. Returns this
+// tick's movement.
 priv fn shuffle(a: Walker) -> Vec3 {
-    let none = vec(0.0,0.0,0.0)
-    if !near_step(a) || !overhangs(a,a.feet) { return none }
+    let best = vec(0.0,0.0,0.0)
+    if !near_step(a) || !overhangs(a,a.feet) { return best }
     let front = vec(-a.yaw.sin(),0.0,-a.yaw.cos())
-    for i in 1..121 {
-        for x in [0.0f64,1.0,-1.0] {
-            for z in [0.0f64,1.0,-1.0] {
-                if x == 0.0 && z == 0.0 { continue }
-                let step = scale(unit(vec(x,0.0,z)),0.01)
-                let count = if dot(step,front) > 0.0 { i.to_f64() } else { i.to_f64()*0.5 }
-                if count > 60.0 { continue }
-                let p = add(a.feet,scale(step,count))
-                p.y = step_floor_at(a,p.x,p.z,a.feet.y)
-                if !overhangs(a,p) && clear_at(a,p) { return scale(step,std.num.min(count,1.0)) }
+    let least = 121.0
+    for x in [0.0f64,1.0,-1.0] {
+        for z in [0.0f64,1.0,-1.0] {
+            if x == 0.0 && z == 0.0 { continue }
+            let step = scale(unit(vec(x,0.0,z)),0.01)
+            let cost = if dot(step,front) > 0.0 { 1.0 } else { 2.0 }
+            let at = a.feet
+            for i in 1..61 {
+                if i.to_f64()*cost >= least { break }
+                let next = slide(a,at,step)
+                if next.x == at.x && next.z == at.z { break }
+                at = next
+                if !overhangs(a,at) {
+                    least = i.to_f64()*cost
+                    best = step
+                    break
+                }
             }
         }
     }
-    return none
+    return best
 }
 
 priv fn plant_shoes(mut a: Walker) {
@@ -454,19 +456,20 @@ priv fn lift_late_shoes(mut a: Walker) -> bool {
     return late
 }
 
-// Raise each shoe before its outline meets a step and lower it after. Looking seven ticks ahead covers the 28 cm step limit.
+// Raise each shoe before its outline meets a step and lower it after. Looking
+// seven ticks ahead covers the 28 cm step limit.
 priv fn ease_shoes(mut a: Walker, motion: Vec3, resting: bool) {
     for foot in 0..2 {
         let height = std.num.max(0.0,a.shoe_floor[foot]-SHOE_RATE)
         let reach = std.num.max(a.feet.y,a.shoe_floor[foot])+0.28
         let s = stance_now(a)
-        // At rest the shoes stay where they are.
-        let ticks: u64 = if resting && s.stride == 0.0 && (s.blend == 0.0 || s.blend == 1.0) { 1 } else { 8 }
+        // While standing or resting the shoes hardly move. Waiting covers that.
+        let ticks: u64 = if resting { 1 } else { 8 }
         for k in 0..ticks {
             // The margin keeps rounding from hiding a shoe that grazes an edge.
             let (_, high) = steps_under(a,s,foot,reach,if k == 0 { 0.0 } else { 0.002 })
             height = std.num.max(height,high-SHOE_RATE*k.to_f64())
-            s = next_stance(a,s,motion,resting)
+            s = next_stance(s,motion)
         }
         a.shoe_floor[foot] = std.num.min(height,a.shoe_floor[foot]+SHOE_RATE)
     }
