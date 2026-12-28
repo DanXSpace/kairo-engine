@@ -34,4 +34,16 @@ with tempfile.TemporaryDirectory() as tmp:
     good_layout = Path(tmp, "good.json")
     good_layout.write_text('{"version":1,"groups":[{"id":"coffee_table","x":-2.5,"y":0.41,"z":-1.75}]}')
     check(0, DEMO=3, OFFSCREEN=1, LAYOUT=good_layout)
-print("Verified option errors, display failure, headless simulation, missing shaders, capture failure, layout reload and odd viewport")
+# Every packaged file must exist and hold data. An empty map is a failed asset.
+with tempfile.TemporaryDirectory() as tmp:
+    os.symlink(Path("shaders").resolve(), Path(tmp, "shaders"))
+    assets = Path(tmp, "assets")
+    assets.mkdir()
+    for source in Path("assets").iterdir():
+        os.symlink(source.resolve(), assets / source.name)
+    check(0, cwd=tmp, DEMO=3, OFFSCREEN=1, FRAMES=1)
+    (assets / "interior.ibl").unlink()
+    check(4, cwd=tmp, DEMO=3, OFFSCREEN=1, FRAMES=1)
+    (assets / "interior.ibl").touch()
+    check(4, cwd=tmp, DEMO=3, OFFSCREEN=1, FRAMES=1)
+print("Verified option errors, display failure, headless simulation, missing shaders, capture failure, layout reload, empty assets and odd viewport")

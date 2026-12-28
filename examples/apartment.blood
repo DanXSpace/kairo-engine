@@ -99,6 +99,8 @@ pub fn room_kit(mut g: Geometry) -> Option<Kit> needs { std.sys.Fs, std.sys.Env,
     let sky = try { std.sys.Fs.read("assets/shanghai.jpg")? } catch { std.sys.IoError { .. } => return .None }
     g.images.push(sky)
     g.environment = try { std.sys.Fs.read("assets/interior.ibl")? } catch { std.sys.IoError { .. } => return .None }
+    // An empty environment means "none requested" to the uploader.
+    if g.environment.is_empty() { return .None }
     return .Some(kit)
 }
 
