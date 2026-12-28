@@ -18,16 +18,18 @@ pub struct Walker {
     pub feet: Vec3, pub yaw: f64 = 0.0, pub phase: f64 = 0.0, pub stride: f64 = 0.0,
     pub active: bool = false, priv solids: Vec<SolidBox>, priv grid: SpatialGrid, priv floors: Vec<Bounds>, priv rests: Vec<RestPoint>,
     pub posture: Posture = .Standing, pub pose_posture: Posture = .Standing,
-    pub blend: f64 = 0.0, priv body_floor: f64 = 0.0, priv shoe_floor: [f64; 2], priv owed: Vec3, priv lifted: [i32; 2], pub stand_yaw: f64 = 0.0, pub rest_yaw: f64 = 0.0,
+    pub blend: f64 = 0.0, priv body_floor: f64 = 0.0, priv shoe_floor: [f64; 2], priv owed: Vec3, priv lifted: [bool; 2], priv waited_at: Vec3, pub stand_yaw: f64 = 0.0, pub rest_yaw: f64 = 0.0,
     pub hip: Vec3, priv view: Camera, priv has_view: bool = false, pub body: World
 }
 
 // Tallest step a walker can climb.
 priv const STEP_LIMIT: f64 = 0.28
+// Floors up to this height are rugs and tiles, which count as flat ground.
+priv const RUG_LIMIT: f64 = 0.05
 
 pub fn walker() -> Walker {
     let zero = vec(0.0, 0.0, 0.0)
-    return Walker { feet: zero, shoe_floor: [0.0,0.0], owed: zero, lifted: [0,0], solids: [], grid: spatial_grid(-16.0, 16.0, -16.0, 16.0, 1.0), floors: [], rests: [], hip: zero, view: walk_camera(), body: world() }
+    return Walker { feet: zero, shoe_floor: [0.0,0.0], owed: zero, lifted: [false,false], waited_at: zero, solids: [], grid: spatial_grid(-16.0, 16.0, -16.0, 16.0, 1.0), floors: [], rests: [], hip: zero, view: walk_camera(), body: world() }
 }
 
 priv fn smoothstep(t: f64) -> f64 {
@@ -62,7 +64,7 @@ pub fn step_floor_at(a: Walker, x: f64, z: f64, current_y: f64) -> f64 {
             }
         }
     }
-    return if height > 0.05 { height } else { 0.0 }
+    return if height > RUG_LIMIT { height } else { 0.0 }
 }
 
 priv fn capsule_hits_solid(s: SolidBox, p: Vec3, r: f64) -> bool {
@@ -159,7 +161,7 @@ pub fn enter_walk(mut a: Walker, w: World) -> bool {
     a.stride = 0.0
     a.has_view = false
     drop_owed(mut a)
-    a.lifted = [0,0]
+    a.lifted = [false,false]
     a.feet.y = step_floor_at(a, a.feet.x, a.feet.z, a.feet.y)
     // If a moved prop covers the old position, search outward from the origin.
     if !clear_at(a, a.feet) {
@@ -208,6 +210,7 @@ pub fn walk(mut a: Walker, input: Vec3, steps: i32, fast: bool) {
         if lift_late_shoes(mut a) {
             take_stance(mut a,was)
             a.owed = add(a.owed,push)
+            a.waited_at = a.feet
             continue
         }
         // Walking on forgets it within about half a second.
@@ -236,7 +239,7 @@ priv fn pay_owed(mut a: Walker, input: Vec3, pace: f64) -> Vec3 {
     return push
 }
 
-pub fn drop_owed(mut a: Walker) {
+priv fn drop_owed(mut a: Walker) {
     a.owed = vec(0.0,0.0,0.0)
 }
 
@@ -299,9 +302,9 @@ priv fn walk_tick(mut a: Walker, input: Vec3) -> bool {
 priv const PHASE_RATE: f64 = 5.0
 // Most a shoe rises or falls in one tick.
 priv const SHOE_RATE: f64 = 0.04
-// How long a shoe stays up after a wait, so that input which keeps changing
-// direction cannot lower it again before the step.
-priv const LIFT_TICKS: i32 = 8
+// How far a walker may go from where it waited before the lifted shoe comes
+// down. Input that keeps changing direction then still climbs the step.
+priv const LIFT_RANGE: f64 = 0.3
 
 priv fn moving_stride(stride: f64, travel: f64) -> f64 {
     return stride+(limit(travel*40.0,0.0,1.0)-stride)*0.28
@@ -341,7 +344,7 @@ priv fn next_stance(s: Stance, motion: Vec3) -> Stance {
 }
 
 // Heading and center of one shoe of the detailed build. The simple build is up
-// to 10 mm narrower and 14 mm different ahead, and the outline below covers both.
+// to 10 mm narrower and 15 mm different ahead, and the outline below covers both.
 priv fn shoe_place(a: Walker, s: Stance, foot: u64) -> (Vec3, f64) {
     let rest = smoothstep(s.blend)
     let sitting = if s.posture == .Sitting { rest } else { 0.0 }
@@ -356,14 +359,14 @@ priv fn shoe_place(a: Walker, s: Stance, foot: u64) -> (Vec3, f64) {
 // outline allows for the small differences in size between the rigs.
 priv fn steps_under(a: Walker, stance: Stance, foot: u64, reach: f64, margin: f64) -> (f64, f64) {
     let (center, yaw) = shoe_place(a,stance,foot)
-    // Lengthwise the rigs differ mostly while striding.
-    let long = 0.15+0.015*stance.stride+margin
+    // Lengthwise the rigs only match while standing.
+    let long = 0.15+0.015*(if stance.blend > 0.0 { 1.0 } else { stance.stride })+margin
     let wide = 0.09+margin
     let s = yaw.sin()
     let c = yaw.cos()
     let high = 0.0
     for f in a.floors {
-        if f.high.y <= 0.05 || f.high.y > reach || f.high.y <= high { continue }
+        if f.high.y <= RUG_LIMIT || f.high.y > reach || f.high.y <= high { continue }
         if center.x < f.low.x-0.2 || center.x > f.high.x+0.2 || center.z < f.low.z-0.2 || center.z > f.high.z+0.2 { continue }
         // Separating axes of the turned shoe and the upright floor box.
         let half = scale(sub(f.high,f.low),0.5)
@@ -387,7 +390,7 @@ priv fn steps_under(a: Walker, stance: Stance, foot: u64, reach: f64, margin: f6
 // Steps further than this cannot affect a shoe within the look-ahead.
 priv fn near_step(a: Walker) -> bool {
     for f in a.floors {
-        if f.high.y > 0.05 && a.feet.x > f.low.x-1.2 && a.feet.x < f.high.x+1.2 && a.feet.z > f.low.z-1.2 && a.feet.z < f.high.z+1.2 { return true }
+        if f.high.y > RUG_LIMIT && a.feet.x > f.low.x-1.2 && a.feet.x < f.high.x+1.2 && a.feet.z > f.low.z-1.2 && a.feet.z < f.high.z+1.2 { return true }
     }
     return false
 }
@@ -463,7 +466,7 @@ priv fn lift_late_shoes(mut a: Walker) -> bool {
         let (_, high) = steps_under(a,s,foot,shoe_reach(a,foot),0.0)
         if high > a.shoe_floor[foot]+SHOE_RATE+0.000001 {
             a.shoe_floor[foot] += SHOE_RATE
-            a.lifted[foot] = LIFT_TICKS
+            a.lifted[foot] = true
             late = true
         }
     }
@@ -475,7 +478,8 @@ priv fn lift_late_shoes(mut a: Walker) -> bool {
 priv fn ease_shoes(mut a: Walker, motion: Vec3, resting: bool) {
     for foot in 0..2 {
         let height = a.shoe_floor[foot]
-        if a.lifted[foot] > 0 { a.lifted[foot] -= 1 } else { height = std.num.max(0.0,height-SHOE_RATE) }
+        if resting || distance(a.feet,a.waited_at) > LIFT_RANGE { a.lifted[foot] = false }
+        if !a.lifted[foot] { height = std.num.max(0.0,height-SHOE_RATE) }
         let reach = shoe_reach(a,foot)
         let s = stance_now(a)
         // While standing or resting the shoes hardly move. Waiting covers that.

@@ -507,7 +507,8 @@ priv fn tap_forward(on: u64, off: u64) {
 
 test "a resident who has shuffled to flat ground stays there" {
     let (kit, w) = plaza()
-    // Flat ground was half a pace away here, which once caused endless shuffling.
+    // Flat ground was half a shuffle step (5 mm) away here, which once caused
+    // endless shuffling.
     let a = walker_at(w,-0.8051,0.0,2.2846)
     kairo.walk(mut a,kairo.vec((3.23936f64).cos(),0.0,(3.23936f64).sin()),32,false)
     kairo.walk(mut a,STILL,60,false)
@@ -574,12 +575,15 @@ test "a resident never rests a shoe on a platform too high to step onto" {
 test "keys that alternate quickly still climb a terrace step" {
     let (kit, w) = plaza()
     for turn in [1u64,2,4,6] {
-        let a = walker_at(w,0.0,0.0,2.55)
-        let seen = watch(mut a,kit,.Detailed)
-        for tick in 0..80 {
-            step(mut seen,mut a,kit,if (tick/turn)%2 == 0 { kairo.vec(-1.0,0.0,-1.0) } else { kairo.vec(1.0,0.0,0.0) },false)
+        for (x,z,back) in [(-1.0f64,-1.0f64,0.0f64),(0.0,-1.0,1.0)] {
+            let a = walker_at(w,-2.0,0.0,2.55)
+            let seen = watch(mut a,kit,.Detailed)
+            // Two steps forward and one to the side, or almost one back.
+            for tick in 0..90 {
+                step(mut seen,mut a,kit,if (tick/turn)%2 == 0 { kairo.vec(x,0.0,z) } else { kairo.vec(1.0,0.0,back) },back > 0.0)
+            }
+            assert a.feet.y > 0.19
         }
-        assert a.feet.y > 0.19
     }
 }
 
@@ -681,6 +685,31 @@ test "residents sitting on the plaza bench keep their legs together" {
             }
             step(mut seen,mut a,kit,STILL,false)
             check_legs(a,kit,rig)
+        }
+        assert a.blend == 0.0
+    }
+}
+
+test "residents sitting down in front of a step keep their shoes out of it" {
+    let g = kairo.geometry()
+    let kit = kairo.apartment_kit(mut g)
+    let w = kairo.world()
+    // The seat faces a step 21 cm in front of where the resident stands.
+    put_ground_step(mut w,0.0,0.1,-1.707,3.0,0.2,2.0,0,13)
+    let seat = put_box(mut w,0.0,0.225,0.0,0.5,0.45,0.5,0,8,0)
+    kairo.add_rest_point(mut w,seat,kairo.RestPoint { approach: kairo.vec(0.0,-0.225,-0.5), hip: kairo.vec(0.0,0.325,0.0), yaw: 0.0, posture: .Sitting })
+    for rig in [Rig.Simple,Rig.Detailed] {
+        let a = walker_at(w,0.0,0.0,-0.5)
+        assert kairo.can_interact_rest(a)
+        let seen = watch(mut a,kit,rig)
+        seen.limit = 0.05
+        kairo.interact(mut a)
+        for tick in 0..60 {
+            if tick == 30 {
+                assert a.posture == .Sitting && a.blend == 1.0
+                kairo.interact(mut a)
+            }
+            step(mut seen,mut a,kit,STILL,false)
         }
         assert a.blend == 0.0
     }
