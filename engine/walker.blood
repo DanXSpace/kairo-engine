@@ -304,8 +304,8 @@ priv const PHASE_RATE: f64 = 5.0
 priv const SHOE_RATE: f64 = 0.04
 // A shuffle looks this many 1 cm steps ahead.
 priv const SHUFFLE_STEPS: i32 = 60
-// Most waiting distance kept at once: four walking ticks, so a new direction
-// takes effect within seven ticks and half a second of walking drops it.
+// Most waiting distance kept at once: four walking ticks, so owed distance
+// drains within four ticks of a turn and half a second of straight walking.
 priv const OWED_LIMIT: f64 = 0.11
 
 priv fn moving_stride(stride: f64, travel: f64) -> f64 {

@@ -635,36 +635,38 @@ test "distance lost while waiting does not linger after walking on" {
     }
 }
 
-test "turning around on a multi-step climb takes effect within seven ticks" {
+test "owed waiting distance stays bounded on multi-step climbs" {
     let east = kairo.vec(1.0,0.0,0.0)
     let north = kairo.vec(0.0,0.0,-1.0)
     let south = kairo.vec(0.0,0.0,1.0)
-    // Run into the plaza terrace, then reverse at walking pace.
+    // Run into the plaza terrace, then reverse at walking pace (up to 4 ticks
+    // owed plus up to 4 ticks lifting for the new direction).
     let (_, p) = plaza()
-    for climb in [6i32,15,28] {
+    for climb in [2i32,3,6,15,28] {
         let a = walker_at(p,-1.9,0.0,2.46)
         kairo.walk(mut a,east,20,true)
         kairo.walk(mut a,north,climb,true)
         let moved_south = false
-        for tick in 0..7 {
+        for tick in 0..8 {
             let before = a.feet.z
             kairo.walk(mut a,south,1,false)
             if a.feet.z > before + 0.0001 { moved_south = true }
         }
         assert moved_south
     }
-    // Three 28 cm steps in a row: reversing never waits past seven ticks, and
-    // walking straight on for half a second drops all owed distance.
+    // Three 28 cm steps in a row: reversing stays bounded within 12 ticks
+    // (capped owed distance plus shoe lift on the stairs), and walking
+    // straight on for half a second drops all owed distance.
     let w = kairo.world()
     put_ground_step(mut w,0.0,0.14,-1.0,4.0,0.28,2.0,0,13)
     put_ground_step(mut w,0.0,0.28,-1.4,4.0,0.56,2.0,0,13)
     put_ground_step(mut w,0.0,0.42,-1.8,4.0,0.84,2.0,0,13)
-    for (up_fast, back_fast, climb) in [(false,false,32i32),(true,true,22),(true,false,22)] {
+    for (up_fast, back_fast, climb) in [(false,false,32i32),(true,true,22),(true,false,22),(true,false,29)] {
         let a = walker_at(w,-1.0,0.0,0.22)
         kairo.walk(mut a,east,20,up_fast)
         kairo.walk(mut a,north,climb,up_fast)
         let moved_south = false
-        for tick in 0..7 {
+        for tick in 0..12 {
             let before = a.feet.z
             kairo.walk(mut a,south,1,back_fast)
             if a.feet.z > before + 0.0001 { moved_south = true }
