@@ -73,12 +73,12 @@ pub fn resident_rig(mut a: Walker, ball: Mesh, limb: Mesh) {
         if s < 1.0 {
             let pose = a.body.poses[r.index - 1]
             let shoe = occupied(pose, false)
-            let floor = floor_at(a, pose.position.x, pose.position.z)
+            let floor = support_at(a, pose.position.x, pose.position.z)
             clearance = std.num.max(clearance, floor - shoe.low.y)
             // Measure the gait upright. Tilting into bed raises the shoes and
             // must not pull the body down after them.
             let upright = add(hip, rotate(r.turn, shoe_center))
-            lift = std.num.max(lift, floor_at(a, upright.x, upright.z) - (upright.y - 0.063))
+            lift = std.num.max(lift, support_at(a, upright.x, upright.z) - (upright.y - 0.063))
         }
         let arm = (-side*swing*0.38) * (1.0 - s)
         let forearm = (arm + 0.14) * (1.0 - s) + 1.20 * sitting + 0.14 * sleeping
@@ -156,13 +156,13 @@ pub fn add_resident(mut w: World, a: Walker, mesh: Mesh, appearance: ResidentApp
         bone(mut palette,vec(hip.x,0.085,0.0),ankle,0.0)
         let sole = add(ankle,vec(0.0,-0.085,-0.05))
         let foot = add(pelvis,rotate(turn,sub(sole,root)))
-        lift = std.num.max(lift,floor_at(a,foot.x,foot.z)-foot.y)
+        lift = std.num.max(lift,support_at(a,foot.x,foot.z)-foot.y)
         // Tilting back pivots on the heel, then on the raised edge behind it.
         // Offsets follow the packaged mesh, measured from the sole center.
         let tilted = add(pelvis,rotate(rotation,sub(sole,root)))
         let heel = tilted.y + rotate(rotation,vec(0.0,0.0,0.07)).y
         let edge = tilted.y + rotate(rotation,vec(0.0,0.012,0.12)).y
-        clearance = std.num.max(clearance,floor_at(a,tilted.x,tilted.z)-std.num.min(heel,edge))
+        clearance = std.num.max(clearance,support_at(a,tilted.x,tilted.z)-std.num.min(heel,edge))
         let shoulder = vec(side*0.184,1.380,-0.017)
         let elbow = vec(side*0.238,1.14,0.005)
         let arm = -0.38*swing+0.16*sit

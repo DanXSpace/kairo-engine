@@ -302,3 +302,64 @@ test "streamed appearance follows the persistent NPC when the crowd is reordered
     assert kairo.distance(shirt_rgb(skins[1]),mei) < 0.000001
     assert kairo.distance(shirt_rgb(skins[2]),kenji) < 0.000001
 }
+
+test "residents climb and descend the plaza terrace without bouncing" {
+    let g = kairo.geometry()
+    let kit = kairo.apartment_kit(mut g)
+    let w = kairo.world()
+    let scene = build_lot_scene(.SakuraPlaza,mut w,kit)
+    // Rig 0 is the simple player, 1 the detailed one and 2 the simple crowd.
+    for rig in 0..3 {
+        for fast in [false,true] {
+            let a = kairo.walker()
+            a.feet = scene.spawn_pos
+            assert kairo.enter_walk(mut a,w)
+            let previous = body_height(mut a,kit,rig)
+            let base = previous
+            for leg in 0..2 {
+                // Up two tiers beside the fountain, then back down to the deck.
+                let way = if leg == 0 { kairo.vec(-0.15,0.0,-1.0) } else { kairo.vec(0.15,0.0,1.0) }
+                for tick in 0..100 {
+                    kairo.walk(mut a,way,1,fast)
+                    let height = body_height(mut a,kit,rig)
+                    // Two centimetres of easing plus the running gait's own bob.
+                    assert (height-previous).abs() < 0.04
+                    if rig == 1 {
+                        // Neither sole may cut into a step while the body eases up.
+                        let skin = kairo.posed_skins(a.body)[0]
+                        for i in 0..2 {
+                            let j = (3+i*5)*16
+                            let sole = kairo.vec((i.to_f64()*2.0-1.0)*0.107+skin.palette[j+12],skin.palette[j+13],-0.05+skin.palette[j+14])
+                            let p = kairo.add(skin.pose.position,kairo.rotate(skin.pose.rotation,sole))
+                            let sink = kairo.floor_at(a,p.x,p.z)-p.y
+                            assert sink < 0.0001
+                        }
+                    }
+                    previous = height
+                }
+                for tick in 0..30 {
+                    kairo.walk(mut a,kairo.vec(0.0,0.0,0.0),1,false)
+                    previous = body_height(mut a,kit,rig)
+                }
+                // Standing still, the body rests exactly on its own tier.
+                assert (previous-base-a.feet.y).abs() < 0.001
+                if leg == 0 { assert a.feet.y > 0.37 } else { assert a.feet.y < 0.001 }
+            }
+        }
+    }
+}
+
+priv fn body_height(mut a: kairo.Walker, kit: kairo.Kit, rig: u64) -> f64 {
+    if rig == 1 {
+        kairo.dress_resident(mut a,kit.bevel)
+        return kairo.posed_skins(a.body)[0].pose.position.y
+    }
+    if rig == 0 {
+        kairo.resident(mut a,kit.ball)
+        return a.body.poses[0].position.y
+    }
+    let crowd: Vec<StreamedNpc> = [StreamedNpc { npc_id: "npc_test", name: "Test", appearance: kairo.player_appearance(), walker: a.clone(), path: [], waypoint: 0, pause_ticks: 0, spot_cursor: 0, stall_ticks: 0 }]
+    let body = kairo.world()
+    build_crowd_world(crowd,mut body,kit.ball,kit.pill)
+    return kairo.world_pose(body,0,0.0).position.y
+}

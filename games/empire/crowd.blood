@@ -84,7 +84,7 @@ pub fn build_crowd_world(crowd: Vec<StreamedNpc>, mut w: kairo.World, ball: kair
             let ankle = kairo.add(knee, bend_x(kairo.vec(0.0, -0.40, 0.0), shin))
             let shoe_local = kairo.add(ankle, kairo.vec(0.0, -0.026, -0.052))
             let shoe_world = kairo.add(base_hip, kairo.rotate(turn, shoe_local))
-            let floor = kairo.floor_at(npc.walker, shoe_world.x, shoe_world.z)
+            let floor = kairo.support_at(npc.walker, shoe_world.x, shoe_world.z)
             lift = std.num.max(lift, floor - (shoe_world.y - 0.063))
         }
         let hip = kairo.add(base_hip, kairo.vec(0.0, lift, 0.0))
