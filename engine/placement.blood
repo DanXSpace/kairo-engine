@@ -41,7 +41,7 @@ pub fn place_copy(mut w: World, source: Entity, ray: Ray) -> Entity {
         return source
     }
     for i in 0..w.slots.len() {
-        if !w.slots[i].hidden && is_solid(w, i) {
+        if is_solid(w, i) {
             let bounds = occupied(world_pose(w, i, 0.0), w.visuals[i].spin != 0.0)
             if intersects(candidate, bounds) {
                 return source

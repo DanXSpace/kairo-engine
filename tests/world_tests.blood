@@ -155,3 +155,24 @@ test "benchmark grid fits 1000 static and 100 spinning meshes at 16 by 9" {
     }
     assert w.active == 1100 && spinning == 100
 }
+
+test "cutaways hide walls without opening space for copies" {
+    let w = world()
+    let size = vec(1.0, 1.0, 1.0)
+    block(mut w, vec(0.0, 0.5, 0.0), size, size, 0.0)
+    block(mut w, vec(2.0, 0.5, 0.0), size, size, 0.0)
+    let ray = Ray { origin: vec(0.0, 3.0, 0.0), direction: vec(0.0, -1.0, 0.0) }
+    let source = pick(w, ray, 0.0)
+    ray.origin.x = 2.0
+    let wall = pick(w, ray, 0.0)
+    set_wall_side(mut w, wall, 1)
+    set_fixed(mut w, wall, true)
+    assert place_copy(mut w, source, ray).index == source.index
+    cutaway(mut w, vec(1.0, 0.0, 0.0))
+    assert !visible(w, wall.index)
+    assert place_copy(mut w, source, ray).index == source.index
+    assert w.active == 2
+    ray.origin.x = 4.0
+    assert place_copy(mut w, source, ray).index != source.index
+    assert w.active == 3
+}
