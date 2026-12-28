@@ -286,30 +286,14 @@ priv fn prevalidate_full_layout(w: World, kit: Kit, layout: SceneLayout) -> bool
     return true
 }
 
-priv fn restore_full_layout(mut w: World, kit: Kit, layout: SceneLayout) -> bool {
-    for idx in 0..w.groups.len() {
-        if w.groups[idx].alive && !w.groups[idx].kind.is_empty() {
-            let _ = remove_group(mut w, idx + 1)
-        }
-    }
-    let base_only = SceneLayout { version: layout.version, groups: layout.groups.clone(), spawned: [] }
-    if !apply_layout(mut w, base_only) {
-        return false
-    }
-    for sp in layout.spawned {
-        if !spawn_exact_prop(mut w, kit, sp) {
-            return false
-        }
-    }
-    return true
-}
-
 // Atomically reload built-in groups AND recreate editor-spawned props from a SceneLayout.
 pub fn apply_full_layout(mut w: World, kit: Kit, layout: SceneLayout) -> bool {
     if !prevalidate_full_layout(w, kit, layout) {
         return false
     }
-    let backup = export_layout(w)
+    // Restore the world itself on failure. Replaying the old layout would check
+    // placement again, and some furniture starts where a move may not put it.
+    let backup = w.clone()
     // Remove currently spawned props first so relocated built-in furniture can occupy freed space.
     for idx in 0..w.groups.len() {
         if w.groups[idx].alive && !w.groups[idx].kind.is_empty() {
@@ -318,14 +302,12 @@ pub fn apply_full_layout(mut w: World, kit: Kit, layout: SceneLayout) -> bool {
     }
     let base_only = SceneLayout { version: layout.version, groups: layout.groups.clone(), spawned: [] }
     if !apply_layout(mut w, base_only) {
-        let restored = restore_full_layout(mut w, kit, backup)
-        assert restored
+        w = move backup
         return false
     }
     for sp in layout.spawned {
         if !spawn_exact_prop(mut w, kit, sp) {
-            let restored = restore_full_layout(mut w, kit, backup)
-            assert restored
+            w = move backup
             return false
         }
     }

@@ -163,6 +163,43 @@ test "detailed furnishings keep every version one collider, group and rest point
     }
 }
 
+test "apartment colliders match the shapes published with version one layouts" {
+    let g = geometry()
+    for style in 0..2 {
+        let kit = if style == 0 { apartment_kit(mut g) } else { detailed_kit(mut g) }
+        let w = world()
+        let _ = apartment_with_kit(mut w,kit)
+        let count: i32 = 0
+        // Power sums identify the set of shapes in any order.
+        let sums = vec(0.0,0.0,0.0)
+        for i in 0..w.slots.len() {
+            if !has_collider(w,i) { continue }
+            count += 1
+            let b = occupied(world_pose(w,i,0.0),false)
+            let mark = dot(b.low,vec(3.1,5.7,7.3))+dot(b.high,vec(11.3,13.9,17.1))
+            sums = add(sums,vec(mark,mark*mark,mark*mark*mark))
+        }
+        // Recorded from the first public version, before detailed models.
+        assert count == 316
+        assert (sums.x-(175.9872055531504)).abs() < 0.001
+        assert (sums.y-2114024.416704793).abs() < 0.01
+        assert (sums.z-(122179598.42129023)).abs() < 1.0
+    }
+}
+
+test "a refused prop puts moved furniture back exactly" {
+    let g = geometry()
+    let kit = detailed_kit(mut g)
+    let w = world()
+    let _ = furnished_room(mut w,mut g,kit)
+    let before = w.clone()
+    // The lounge plant starts closer to the wall than a move may place it.
+    assert !decode_full_layout(mut w,kit,"{\"version\":1,\"groups\":[{\"id\":\"plant_lounge\",\"x\":-4.53,\"y\":0.2352,\"z\":2.93}],\"spawned\":[{\"id\":\"crate_1\",\"kind\":\"crate\",\"x\":-1.5,\"y\":0.26,\"z\":1.5}]}")
+    assert w.slots.len() == before.slots.len() && w.active == before.active
+    for i in 0..w.poses.len() { assert distance(w.poses[i].position,before.poses[i].position) == 0.0 }
+    for i in 0..w.groups.len() { assert distance(w.groups[i].anchor,before.groups[i].anchor) == 0.0 }
+}
+
 test "version one props still fit beside detailed chairs, plants and tables" {
     let props = [
         "\"id\":\"crate_1\",\"kind\":\"crate\",\"x\":-1.0,\"y\":0.26,\"z\":-0.5",
