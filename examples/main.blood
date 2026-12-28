@@ -53,8 +53,11 @@ priv fn run_demo() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
         cube(mut g)
         plane(mut g)
         if demo == 3 {
-            initial = apartment(mut items, mut g)
-            let kit = apartment_kit(mut g)
+            let .Some(kit) = room_kit(mut g) else { return 4 }
+            initial = if kit.sofa.count == 0 { apartment(mut items,mut g) } else { furnished_room(mut items,mut g,kit) }
+            if std.sys.Env.var("KAIRO_ROOM_VIEW") is .Some("1") {
+                initial = Camera { focus: vec(-2.31,0.61,1.38), yaw: -2.30, pitch: 0.34, radius: 3.43, goal: 3.43, orbit: true, ortho: false }
+            }
             rig = .Some(WalkerRig { mesh: sphere(mut g, 16, 10), pose: resident })
             sky = vec(0.12, 0.16, 0.20)
             let chosen = match std.sys.Env.var("KAIRO_LAYOUT") {

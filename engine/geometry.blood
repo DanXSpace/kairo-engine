@@ -5,6 +5,8 @@ pub struct Geometry {
     pub indices: Vec<u32>,
     pub tangents: Vec<f64> = [],
     pub parts: Vec<DrawPart> = [],
+    pub environment: Vec<u8> = [],
+    pub floor_id: i32 = 0,
     pub images: Vec<Vec<u8>> = [],
 }
 

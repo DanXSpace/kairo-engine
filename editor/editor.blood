@@ -580,8 +580,8 @@ pub fn run_editor() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
     triangle(mut g)
     cube(mut g)
     plane(mut g)
-    let initial = apartment(mut items, mut g)
-    let kit = apartment_kit(mut g)
+    let .Some(kit) = room_kit(mut g) else { return 4 }
+    let initial = furnished_room(mut items,mut g,kit)
     let rig_ball = sphere(mut g, 16, 10)
     let catalog = asset_catalog()
     // Register core meshes and materials in AssetRegistry.
@@ -631,10 +631,15 @@ pub fn run_editor() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
     let _ = upload_pbr_textures(pbr_tex)
     // Stream optional KAIRO_GLTF (.glb/.gltf) or KAIRO_OBJ mesh into GPU buffers via AssetRegistry + upload_geometry_update.
     if gltf_path_opt is .Some(gltf_path) {
+        let base = g.vertices.len()/9
         let .Some(gltf_asset) = load_gltf_file(mut g, gltf_path, .Box) else {
             Native.release()
             Native.close()
             return 2
+        }
+        // Lower short, wide assets onto the floor within the unit placement box.
+        for i in base..(g.vertices.len()/9) {
+            g.vertices[i*9+1] -= (1.0-gltf_asset.extent.y)*0.5
         }
         register_mesh(mut reg, "custom_gltf", gltf_asset.mesh)
         if !upload_geometry_update(g) {
@@ -661,6 +666,11 @@ pub fn run_editor() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
         }
         kit.custom = custom_mesh
         catalog.push(AssetDef { kind: "custom", title: "CUSTOM OBJ", tag: "OBJ", swatch: 0x7aa2f7 })
+    }
+    if !upload_scene_maps(g) {
+        Native.release()
+        Native.close()
+        return 4
     }
     if std.sys.Env.var("KAIRO_LAYOUT") is .Some(p) && !p.is_empty() {
         let exists = try { std.sys.Fs.exists(p)? } catch { std.sys.IoError { .. } => false }
@@ -899,7 +909,7 @@ pub fn run_editor() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
         cpu += Native.now() - now
 
         // Render directional shadow pass (including resident during Play Mode), then clear and draw 3D scene.
-        if !normals && !render_shadow_pass_with_body(items, a.body, ed.playing, cam.focus, render_time(clock), mut scratch) {
+        if !normals && !render_shadow_pass_with_body(items, g.parts, a.body, ed.playing, cam.focus, render_time(clock), mut scratch) {
             status = 5
             break
         }
@@ -917,7 +927,7 @@ pub fn run_editor() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
         Native.lights(scratch)
         stats.draws = 0
         stats.triangles = 0
-        if !draw_objects_culled(items, vp_mat, render_time(clock), mut scratch, normals, selection, mut stats) {
+        if !draw_objects_culled(items, g.parts, vp_mat, render_time(clock), mut scratch, normals, selection, mut stats) {
             status = 5
             break
         }

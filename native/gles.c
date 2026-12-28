@@ -1,5 +1,8 @@
 #include <GLES3/gl3.h>
 #include <stdint.h>
+#include <png.h>
+#include <turbojpeg.h>
+#include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -8,7 +11,8 @@ static GLuint mat_tex[3]; // 0=albedo, 1=normal, 2=orm
 static GLuint shadow_program, shadow_fbo, shadow_tex;
 static GLuint ui_program, ui_vbo, ui_vao;
 static GLuint ssao_program, bloom_extract_program, bloom_blur_program, composite_program, post_vao;
-static GLuint hdr_fbo, hdr_color, hdr_depth;
+static GLuint hdr_fbo, hdr_color, hdr_depth, hdr_surface;
+static float scene_vp[16], scene_inverse[16];
 static GLuint ssao_fbo, ssao_tex;
 static GLuint bloom_fbo[2], bloom_tex[2];
 static int hdr_w, hdr_h, hdr_ready, in_hdr_pass, has_mat_tex;
@@ -20,6 +24,133 @@ static GLint ssao_inv_loc, blur_dir_loc, comp_inv_loc, comp_enabled_loc;
 static float *ui_scratch, *inst_scratch;
 static size_t indices, ui_cap, inst_cap;
 static int in_shadow_pass, has_shadow;
+
+// One GPU texture per compressed image. Blood assigns IDs, resolves references,
+// selects the four maps per draw and owns the image/scene lifetime.
+static GLuint images[65], tangent_vbo, environment[3];
+static size_t vertex_count;
+
+static int decode_image(const uint8_t *src,size_t len,uint8_t **out,int *w,int *h) {
+    if (len<8 || len>33554432) return 0;
+    if (!png_sig_cmp(src,0,8)) {
+        png_image img={0};
+        img.version=PNG_IMAGE_VERSION;
+        if (!png_image_begin_read_from_memory(&img,src,len)) { png_image_free(&img); return 0; }
+        img.format=PNG_FORMAT_RGBA;
+        int ok=img.width<=4096 && img.height<=4096;
+        if (ok) {
+            *w=(int)img.width; *h=(int)img.height;
+            *out=malloc(PNG_IMAGE_SIZE(img));
+            ok=*out && png_image_finish_read(&img,NULL,*out,0,NULL);
+        }
+        png_image_free(&img);
+        return ok;
+    }
+    tjhandle decoder=tjInitDecompress();
+    if (!decoder) return 0;
+    int subsamp,space;
+    int ok=tjDecompressHeader3(decoder,src,len,w,h,&subsamp,&space)==0 &&
+           *w>0 && *h>0 && *w<=4096 && *h<=4096;
+    if (ok) {
+        *out=malloc((size_t)*w * *h * 4);
+        ok=*out && tjDecompress2(decoder,src,len,*out,*w,0,*h,TJPF_RGBA,TJFLAG_STOPONWARNING)==0;
+    }
+    tjDestroy(decoder);
+    return ok;
+}
+
+int32_t kairo_image(int32_t id,const uint8_t *src,size_t len) {
+    if (id<1 || id>64 || !src) return 0;
+    uint8_t *pixels=NULL;
+    int w,h;
+    if (!decode_image(src,len,&pixels,&w,&h)) { free(pixels); return 0; }
+    glActiveTexture(GL_TEXTURE0);
+    if (!images[id]) glGenTextures(1,&images[id]);
+    glBindTexture(GL_TEXTURE_2D,images[id]);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+    free(pixels);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+    glBindTexture(GL_TEXTURE_2D,texture);
+    return glGetError()==GL_NO_ERROR;
+}
+
+int32_t kairo_tangents(const double *data,size_t n) {
+    if (!n || n%4 || n>vertex_count*4) return 0;
+    float *f=calloc(vertex_count*4,sizeof(float));
+    if (!f) return 0;
+    for (size_t i=0;i<n;i++) f[i]=(float)data[i];
+    glBindVertexArray(vao);
+    if (!tangent_vbo) glGenBuffers(1,&tangent_vbo);
+    glBindBuffer(GL_ARRAY_BUFFER,tangent_vbo);
+    glBufferData(GL_ARRAY_BUFFER,vertex_count*4*sizeof(float),f,GL_STATIC_DRAW);
+    free(f);
+    glVertexAttribPointer(8,4,GL_FLOAT,GL_FALSE,0,NULL);
+    glEnableVertexAttribArray(8);
+    return glGetError()==GL_NO_ERROR;
+}
+
+void kairo_surface(const int32_t *ids,size_t count,const double *params,size_t n) {
+    GLuint prog=in_shadow_pass ? shadow_program : program;
+    GLint active=glGetUniformLocation(prog,"imported");
+    if (count!=5 || n!=9) {
+        glUniform1i(active,0);
+        if (!in_shadow_pass) glEnable(GL_CULL_FACE);
+        return;
+    }
+    for (int i=0;i<4;i++) {
+        if (ids[i]<0 || ids[i]>64) return;
+        glActiveTexture(GL_TEXTURE5+i);
+        glBindTexture(GL_TEXTURE_2D,images[ids[i]]);
+    }
+    glActiveTexture(GL_TEXTURE0);
+    if (!in_shadow_pass) {
+        if (ids[4]) glDisable(GL_CULL_FACE); else glEnable(GL_CULL_FACE);
+        glUniform4i(glGetUniformLocation(prog,"maps"),ids[0],ids[1],ids[2],ids[3]);
+        glUniform4f(glGetUniformLocation(prog,"factors"),params[4],params[5],params[6],params[7]);
+    }
+    glUniform1i(active,1);
+    glUniform4f(glGetUniformLocation(prog,"baseFactor"),params[0],params[1],params[2],params[3]);
+    glUniform1f(glGetUniformLocation(prog,"cutoff"),params[8]);
+    glUniform1i(glGetUniformLocation(prog,"colorMapped"),ids[0]!=0);
+}
+
+static void clamp_sampler(GLenum target,GLint filter) {
+    glTexParameteri(target,GL_TEXTURE_MIN_FILTER,filter);
+    glTexParameteri(target,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameteri(target,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+    glTexParameteri(target,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+}
+
+int32_t kairo_environment(const uint8_t *data,size_t len,int32_t floor_id) {
+    if (len!=6u*6u*(21845+32*32)+128u*128u*4 || floor_id<1 || floor_id>61) return 0;
+    glUseProgram(program);
+    glPixelStorei(GL_UNPACK_ALIGNMENT,1);
+    if (!environment[0]) glGenTextures(3,environment);
+    for (int cube=0;cube<2;cube++) {
+        glActiveTexture(GL_TEXTURE9+cube);
+        glBindTexture(GL_TEXTURE_CUBE_MAP,environment[cube]);
+        clamp_sampler(GL_TEXTURE_CUBE_MAP,cube?GL_LINEAR:GL_LINEAR_MIPMAP_LINEAR);
+        for (int i=0,side=cube?32:128;i<(cube?1:8);i++,side/=2) {
+            for (int face=0;face<6;face++) {
+                glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X+face,i,GL_RGB16F,side,side,0,GL_RGB,GL_HALF_FLOAT,data);
+                data+=side*side*6;
+            }
+        }
+    }
+    glActiveTexture(GL_TEXTURE11);
+    glBindTexture(GL_TEXTURE_2D,environment[2]);
+    clamp_sampler(GL_TEXTURE_2D,GL_LINEAR);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RG16F,128,128,0,GL_RG,GL_HALF_FLOAT,data);
+    for (int i=0;i<4;i++) {
+        glActiveTexture(GL_TEXTURE12+i);
+        glBindTexture(GL_TEXTURE_2D,images[floor_id+i]);
+    }
+    glPixelStorei(GL_UNPACK_ALIGNMENT,4);
+    glActiveTexture(GL_TEXTURE0);
+    glUniform1i(glGetUniformLocation(program,"hasEnvironment"),1);
+    return glGetError()==GL_NO_ERROR;
+}
 
 static GLuint shader(GLenum type, const char *path) {
     FILE *file=fopen(path,"rb");
@@ -62,6 +193,8 @@ static GLuint link_program(const char *vert_path, const char *frag_path, const c
 static void destroy_hdr_targets(void) {
     if (hdr_fbo) glDeleteFramebuffers(1,&hdr_fbo);
     if (hdr_color) glDeleteTextures(1,&hdr_color);
+    if (hdr_surface) glDeleteTextures(1,&hdr_surface);
+    hdr_surface=0;
     if (hdr_depth) glDeleteTextures(1,&hdr_depth);
     if (ssao_fbo) glDeleteFramebuffers(1,&ssao_fbo);
     if (ssao_tex) glDeleteTextures(1,&ssao_tex);
@@ -112,6 +245,14 @@ static void ensure_hdr_targets(int w, int h) {
     glBindFramebuffer(GL_FRAMEBUFFER,hdr_fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,hdr_color,0);
     glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,hdr_depth,0);
+    glGenTextures(1,&hdr_surface);
+    glBindTexture(GL_TEXTURE_2D,hdr_surface);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,NULL);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT1,GL_TEXTURE_2D,hdr_surface,0);
+    const GLenum targets[]={GL_COLOR_ATTACHMENT0,GL_COLOR_ATTACHMENT1};
+    glDrawBuffers(2,targets);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE) {
         glBindTexture(GL_TEXTURE_2D,hdr_color);
         glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,NULL);
@@ -123,7 +264,7 @@ static void ensure_hdr_targets(int w, int h) {
     }
 
     int bw=w>1 ? w/2 : 1, bh=h>1 ? h/2 : 1;
-    if (!create_color_fbo(&ssao_fbo,&ssao_tex,GL_R8,GL_RED,GL_UNSIGNED_BYTE,w,h)) {
+    if (!create_color_fbo(&ssao_fbo,&ssao_tex,GL_RGBA8,GL_RGBA,GL_UNSIGNED_BYTE,w,h)) {
         glBindFramebuffer(GL_FRAMEBUFFER,0);
         destroy_hdr_targets();
         return;
@@ -194,6 +335,12 @@ int32_t kairo_upload(const double *v,size_t nv,const uint32_t *ix,size_t ni,cons
     glUniform1i(glGetUniformLocation(program,"texNormal"),3);
     glUniform1i(glGetUniformLocation(program,"texOrm"),4);
 
+    const char *names[]={"baseMap","normalMap","mrMap","aoMap","envSpec","envDiffuse","brdfMap","woodColor","woodNormal","woodOrm","cityMap"};
+    for (int i=0;i<11;i++) glUniform1i(glGetUniformLocation(program,names[i]),5+i);
+    glUseProgram(shadow_program);
+    glUniform1i(glGetUniformLocation(shadow_program,"baseMap"),5);
+    glUseProgram(program);
+
     // Default 1x1 PBR material maps (white albedo, flat normal, full AO / 0.5 roughness / 0 metallic).
     init_default_mat_tex(0,255,255,255,255);
     init_default_mat_tex(1,128,128,255,255);
@@ -244,6 +391,8 @@ int32_t kairo_upload(const double *v,size_t nv,const uint32_t *ix,size_t ni,cons
 
     glUseProgram(ssao_program);
     glUniform1i(glGetUniformLocation(ssao_program,"depthMap"),0);
+    glUniform1i(glGetUniformLocation(ssao_program,"sceneColor"),1);
+    glUniform1i(glGetUniformLocation(ssao_program,"sceneSurface"),2);
     ssao_inv_loc=glGetUniformLocation(ssao_program,"invSize");
 
     glUseProgram(bloom_extract_program);
@@ -272,7 +421,7 @@ int32_t kairo_upload(const double *v,size_t nv,const uint32_t *ix,size_t ni,cons
     free(data);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,buffers[1]);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER,ni*sizeof(*ix),ix,GL_STATIC_DRAW);
-    indices=ni;
+    indices=ni; vertex_count=nv/9;
     for (uintptr_t i=0;i<3;i++) {
         glEnableVertexAttribArray((GLuint)i);
         glVertexAttribPointer((GLuint)i,3,GL_FLOAT,GL_FALSE,9*sizeof(float),(void*)(i*3*sizeof(float)));
@@ -317,7 +466,7 @@ int32_t kairo_reupload(const double *v,size_t nv,const uint32_t *ix,size_t ni) {
     free(data);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,buffers[1]);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER,ni*sizeof(*ix),ix,GL_STATIC_DRAW);
-    indices=ni;
+    indices=ni; vertex_count=nv/9;
     return glGetError()==GL_NO_ERROR;
 }
 
@@ -345,6 +494,12 @@ void kairo_release(void) {
     glDeleteVertexArrays(1,&vao);
     glDeleteVertexArrays(1,&post_vao);
     glDeleteBuffers(3,buffers);
+    glDeleteBuffers(1,&tangent_vbo);
+    tangent_vbo=0;
+    glDeleteTextures(65,images);
+    glDeleteTextures(3,environment);
+    memset(images,0,sizeof images);
+    memset(environment,0,sizeof environment);
     glDeleteTextures(1,&texture);
     glDeleteTextures(3,mat_tex);
     glDeleteTextures(1,&shadow_tex);
@@ -434,12 +589,21 @@ void kairo_post(int32_t enabled) {
     glBindVertexArray(post_vao);
 
     if (enabled) {
-        // 1. Depth-based SSAO pass
+        // Preserve the editor's sub-viewport for world position reconstruction.
+        GLint rect[4];
+        glGetIntegerv(GL_VIEWPORT,rect);
         glBindFramebuffer(GL_FRAMEBUFFER,ssao_fbo);
         glViewport(0,0,w,h);
         glUseProgram(ssao_program);
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D,hdr_depth);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D,hdr_color);
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D,hdr_surface);
+        glUniformMatrix4fv(glGetUniformLocation(ssao_program,"vp"),1,GL_FALSE,scene_vp);
+        glUniformMatrix4fv(glGetUniformLocation(ssao_program,"invVp"),1,GL_FALSE,scene_inverse);
+        glUniform4f(glGetUniformLocation(ssao_program,"rect"),rect[0],rect[1],rect[2],rect[3]);
         glUniform2f(ssao_inv_loc,1.0f/(float)w,1.0f/(float)h);
         glDrawArrays(GL_TRIANGLES,0,3);
 
@@ -464,7 +628,7 @@ void kairo_post(int32_t enabled) {
         glDrawArrays(GL_TRIANGLES,0,3);
     }
 
-    // 4. Composite HDR + SSAO + Bloom + ACES + FXAA to FBO 0
+    // 4. Composite HDR + screen-space effects + bloom + tone mapping + FXAA to FBO 0
     glBindFramebuffer(GL_FRAMEBUFFER,0);
     glViewport(0,0,w,h);
     glUseProgram(composite_program);
@@ -477,6 +641,7 @@ void kairo_post(int32_t enabled) {
     glActiveTexture(GL_TEXTURE3);
     glBindTexture(GL_TEXTURE_2D,bloom_tex[0]);
     glUniform2f(comp_inv_loc,1.0f/(float)w,1.0f/(float)h);
+    glUniform1i(glGetUniformLocation(composite_program,"useAgX"),environment[0]!=0);
     glUniform1i(comp_enabled_loc,enabled ? 1 : 0);
     glDrawArrays(GL_TRIANGLES,0,3);
 
@@ -504,7 +669,7 @@ void kairo_begin(int32_t depth,double r,double g,double b) {
     glDisable(GL_BLEND);
     glDisable(GL_POLYGON_OFFSET_FILL);
     glCullFace(GL_BACK);
-    // depth == 1: render 3D into HDR FBO for SSAO + Bloom + ACES + FXAA.
+    // depth == 1: render 3D into HDR FBO for screen-space effects + bloom + tone mapping + FXAA.
     // depth == 0 (2D triangle) or depth == 2 (raw normals debug): render directly to FBO 0.
     if (depth==1) {
         ensure_hdr_targets(w,h);
@@ -583,6 +748,8 @@ void kairo_matrix(int32_t slot,const double *m,size_t n) {
         if (slot) glUniformMatrix4fv(shadow_model_loc,1,GL_FALSE,f);
         return;
     }
+    if (slot==2) { memcpy(scene_inverse,f,sizeof f); return; }
+    if (!slot) memcpy(scene_vp,f,sizeof f);
     glUniformMatrix4fv(slot ? model : vp,1,GL_FALSE,f);
 }
 
@@ -663,3 +830,4 @@ void kairo_lights(const double *data,size_t n) {
     glUniform1i(light_count,(GLint)(n/4));
     if (n) glUniform4fv(lights,(GLsizei)(n/4),packed);
 }
+int32_t kairo_scene_maps(void) { return 1; }

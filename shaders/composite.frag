@@ -2,7 +2,8 @@
 precision highp float;
 in vec2 v_uv;
 uniform sampler2D hdrMap;
-uniform sampler2D depthMap;
+uniform highp sampler2D depthMap;
+uniform bool useAgX;
 uniform sampler2D ssaoMap;
 uniform sampler2D bloomMap;
 uniform vec2 invSize;
@@ -18,7 +19,22 @@ vec3 acesFilmic(vec3 x) {
     return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
 }
 
+// Compact AgX approximation. Compress the primaries, fit the log exposure
+// range to the display sigmoid, then expand back to the display gamut.
+vec3 agx(vec3 rgb) {
+    const mat3 inset = mat3(
+        0.842479, 0.042328, 0.042375,
+        0.078434, 0.878469, 0.078434,
+        0.079224, 0.079166, 0.879142);
+    vec3 x = clamp((log2(max(inset*rgb,vec3(0.00001)))+12.47393)/16.5,0.0,1.0);
+    vec3 x2 = x*x, x4 = x2*x2;
+    vec3 y = 15.5*x4*x2-40.14*x4*x+31.96*x4-6.868*x2*x+0.4298*x2+0.1191*x-0.00232;
+    y = (y-0.42)*1.22+0.42;
+    return clamp(inverse(inset)*y,0.0,1.0);
+}
+
 vec3 toneMap(vec3 hdr) {
+    if (useAgX) return agx(hdr*1.19);
     // Calibrated exposure so ACES preserves Kairo's warm palette while adding rich highlight rolloff.
     vec3 mapped = acesFilmic(hdr * 1.05);
     return pow(mapped, vec3(1.0 / 2.2));
@@ -37,18 +53,18 @@ vec3 sampleProcessed(vec2 uv) {
         return clamp(hdr + bloom * 0.20, 0.0, 1.0);
     }
     // Depth-aware 5-tap SSAO smooth filter.
-    float ao = texture(ssaoMap, uv).r;
+    vec4 indirect = texture(ssaoMap,uv);
     float wsum = 1.0;
     const vec2 offs[4] = vec2[4](vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0));
     for (int i = 0; i < 4; i++) {
         vec2 suv = clamp(uv + offs[i] * invSize * 1.5, vec2(0.001), vec2(0.999));
         float sd = texture(depthMap, suv).r;
         float w = (abs(sd - d) < 0.0025) ? 0.75 : 0.0;
-        ao += texture(ssaoMap, suv).r * w;
+        indirect += texture(ssaoMap,suv)*w;
         wsum += w;
     }
-    ao /= wsum;
-    vec3 lit = hdr * mix(1.0, ao, 0.52) + bloom * 0.30;
+    indirect /= wsum;
+    vec3 lit = (hdr+indirect.gba) * mix(1.0, indirect.r, 0.72) + bloom * 0.30;
     return toneMap(lit);
 }
 

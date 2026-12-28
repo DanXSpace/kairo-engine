@@ -1662,3 +1662,19 @@ void kairo_stats(int32_t frames, double elapsed, double update, double simulatio
     puts(line);
     if (window) SDL_SetWindowTitle(window, line);
 }
+
+// The SDL3 probe is a basic forward path. Keep the ABI linkable while
+// advertising no support for the GLES scene material pipeline.
+int32_t kairo_image(int32_t id,const uint8_t *src,size_t len) {
+    (void)id; (void)src; (void)len; return 0;
+}
+int32_t kairo_environment(const uint8_t *data,size_t len,int32_t floor_id) {
+    (void)data; (void)len; (void)floor_id; return 0;
+}
+int32_t kairo_tangents(const double *data,size_t n) {
+    (void)data; (void)n; return 0;
+}
+void kairo_surface(const int32_t *ids,size_t count,const double *params,size_t n) {
+    (void)ids; (void)count; (void)params; (void)n;
+}
+int32_t kairo_scene_maps(void) { return 0; }

@@ -7,7 +7,7 @@ Package {
         linux: Link {
             c_sources: ["native/platform.c", "native/gles.c"]
             c_flags: ["-std=c11", "-Wall", "-Wextra"]
-            libs: ["X11", "EGL", "GLESv2"]
+            libs: ["X11", "EGL", "GLESv2", "png", "turbojpeg"]
         }
     }
 }

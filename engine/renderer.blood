@@ -71,6 +71,17 @@ pub fn submit_matrix(slot: i32, m: Mat4, mut buffer: Vec<f64>) needs { Native } 
     column(mut buffer, m.c)
     column(mut buffer, m.d)
     Native.matrix(slot, buffer)
+    if slot == 0 && Native.scene_maps() != 0 {
+        let inv = m.clone()
+        if invert(m,mut inv) {
+            buffer.clear()
+            column(mut buffer,inv.a)
+            column(mut buffer,inv.b)
+            column(mut buffer,inv.c)
+            column(mut buffer,inv.d)
+            Native.matrix(2,buffer)
+        }
+    }
 }
 
 // Select up to 8 closest visible local lights around `focus` at render `time`.
@@ -138,7 +149,7 @@ pub fn shadow_matrix(focus: Vec3, span: f64) -> Mat4 {
     return multiply(orthographic(span, 1.0, 1.0, 48.0), view)
 }
 
-pub fn render_shadow_pass(w: World, focus: Vec3, time: f64, mut scratch: Vec<f64>) -> bool needs { Native } {
+pub fn render_shadow_pass(w: World, parts: Vec<DrawPart>, focus: Vec3, time: f64, mut scratch: Vec<f64>) -> bool needs { Native } {
     let lvp = shadow_matrix(focus, 18.0)
     scratch.clear()
     column(mut scratch, lvp.a)
@@ -146,12 +157,12 @@ pub fn render_shadow_pass(w: World, focus: Vec3, time: f64, mut scratch: Vec<f64
     column(mut scratch, lvp.c)
     column(mut scratch, lvp.d)
     Native.shadow_begin(scratch)
-    let ok = draw_shadow_casters(w, time)
+    let ok = draw_shadow_casters(w, parts, time)
     Native.shadow_end()
     return ok
 }
 
-pub fn render_shadow_pass_with_body(w: World, body: World, has_body: bool, focus: Vec3, time: f64, mut scratch: Vec<f64>) -> bool needs { Native } {
+pub fn render_shadow_pass_with_body(w: World, parts: Vec<DrawPart>, body: World, has_body: bool, focus: Vec3, time: f64, mut scratch: Vec<f64>) -> bool needs { Native } {
     let lvp = shadow_matrix(focus, 18.0)
     scratch.clear()
     column(mut scratch, lvp.a)
@@ -159,15 +170,35 @@ pub fn render_shadow_pass_with_body(w: World, body: World, has_body: bool, focus
     column(mut scratch, lvp.c)
     column(mut scratch, lvp.d)
     Native.shadow_begin(scratch)
-    let ok = draw_shadow_casters(w, time)
+    let ok = draw_shadow_casters(w, parts, time)
     if ok && has_body {
-        ok = draw_shadow_casters(body, time)
+        ok = draw_shadow_casters(body, [], time)
     }
     Native.shadow_end()
     return ok
 }
 
-pub fn draw_shadow_casters(w: World, time: f64) -> bool needs { Native } {
+// A logical mesh remains a single entity for placement, picking and collision.
+// Only submission splits it at the imported material boundaries.
+priv fn submit_batch(b: MeshBatch, parts: Vec<DrawPart>) -> i32 needs { Native } {
+    let draws: i32 = 0
+    for p in parts {
+        if p.owner != b.first { continue }
+        let ids: Vec<i32> = [p.color_map,p.normal_map,p.mr_map,p.ao_map,if p.sided { 1 } else { 0 }]
+        let params = [p.base.x,p.base.y,p.base.z,p.base.w,p.metal,p.rough,p.normal_scale,p.ao_strength,p.cutoff]
+        Native.surface(ids,params)
+        if Native.draw_instanced(p.first,p.count,b.instances) == 0 {
+            Native.surface([],[])
+            return 0
+        }
+        draws += 1
+    }
+    if draws == 0 { return Native.draw_instanced(b.first,b.count,b.instances) }
+    Native.surface([],[])
+    return draws
+}
+
+pub fn draw_shadow_casters(w: World, parts: Vec<DrawPart>, time: f64) -> bool needs { Native } {
     let batches: Vec<MeshBatch> = []
     for i in 0..w.slots.len() {
         if !visible(w, i) {
@@ -188,7 +219,7 @@ pub fn draw_shadow_casters(w: World, time: f64) -> bool needs { Native } {
         }
     }
     for b in batches {
-        if Native.draw_instanced(b.first, b.count, b.instances) == 0 {
+        if submit_batch(b, parts) == 0 {
             return false
         }
     }
@@ -204,9 +235,9 @@ pub fn submit_camera(eye_pos: Vec3, time: f64, mut buffer: Vec<f64>) needs { Nat
     Native.camera(buffer)
 }
 
-pub fn render(w: World, vp: Mat4, focus: Vec3, eye_pos: Vec3, time: f64, mut scratch: Vec<f64>, normals: bool, selection: Entity, sky: Vec3, mut stats: FrameStats) -> bool needs { Native } {
+pub fn render(w: World, parts: Vec<DrawPart>, vp: Mat4, focus: Vec3, eye_pos: Vec3, time: f64, mut scratch: Vec<f64>, normals: bool, selection: Entity, sky: Vec3, mut stats: FrameStats) -> bool needs { Native } {
     if !normals {
-        if !render_shadow_pass(w, focus, time, mut scratch) {
+        if !render_shadow_pass(w, parts, focus, time, mut scratch) {
             return false
         }
     }
@@ -217,16 +248,16 @@ pub fn render(w: World, vp: Mat4, focus: Vec3, eye_pos: Vec3, time: f64, mut scr
     Native.lights(scratch)
     stats.draws = 0
     stats.triangles = 0
-    let ok = draw_objects_culled(w, vp, time, mut scratch, normals, selection, mut stats)
+    let ok = draw_objects_culled(w, parts, vp, time, mut scratch, normals, selection, mut stats)
     if !normals {
         Native.post(1)
     }
     return ok
 }
 
-pub fn render_with_body(w: World, body: World, vp: Mat4, focus: Vec3, eye_pos: Vec3, time: f64, mut scratch: Vec<f64>, flags: RenderFlags, selection: Entity, sky: Vec3, mut stats: FrameStats) -> bool needs { Native } {
+pub fn render_with_body(w: World, parts: Vec<DrawPart>, body: World, vp: Mat4, focus: Vec3, eye_pos: Vec3, time: f64, mut scratch: Vec<f64>, flags: RenderFlags, selection: Entity, sky: Vec3, mut stats: FrameStats) -> bool needs { Native } {
     if !flags.normals {
-        if !render_shadow_pass_with_body(w, body, flags.draw_body, focus, time, mut scratch) {
+        if !render_shadow_pass_with_body(w, parts, body, flags.draw_body, focus, time, mut scratch) {
             return false
         }
     }
@@ -237,7 +268,7 @@ pub fn render_with_body(w: World, body: World, vp: Mat4, focus: Vec3, eye_pos: V
     Native.lights(scratch)
     stats.draws = 0
     stats.triangles = 0
-    if !draw_objects_culled(w, vp, time, mut scratch, flags.normals, selection, mut stats) {
+    if !draw_objects_culled(w, parts, vp, time, mut scratch, flags.normals, selection, mut stats) {
         return false
     }
     if flags.draw_body && !draw_objects(body, time, mut scratch, flags.normals, selection, mut stats) {
@@ -288,7 +319,7 @@ pub fn draw_objects(w: World, time: f64, mut scratch: Vec<f64>, normals: bool, s
     return true
 }
 
-pub fn draw_objects_culled(w: World, vp: Mat4, time: f64, mut scratch: Vec<f64>, normals: bool, selection: Entity, mut stats: FrameStats) -> bool needs { Native } {
+pub fn draw_objects_culled(w: World, parts: Vec<DrawPart>, vp: Mat4, time: f64, mut scratch: Vec<f64>, normals: bool, selection: Entity, mut stats: FrameStats) -> bool needs { Native } {
     let frustum = frustum_from_vp(vp)
     let batches: Vec<MeshBatch> = []
     for i in 0..w.slots.len() {
@@ -327,10 +358,11 @@ pub fn draw_objects_culled(w: World, vp: Mat4, time: f64, mut scratch: Vec<f64>,
     }
     let _ = scratch.len()
     for b in batches {
-        if Native.draw_instanced(b.first, b.count, b.instances) == 0 {
+        let count = submit_batch(b,parts)
+        if count == 0 {
             return false
         }
-        stats.draws += 1
+        stats.draws += count
     }
     return true
 }

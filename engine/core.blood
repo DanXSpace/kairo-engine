@@ -20,7 +20,7 @@ pub fn run(config: Config, mut items: World, g: Geometry, pixels: Vec<u8>, mut c
             Native.close()
             return 3
         }
-        if Native.upload(g.vertices, g.indices, pixels) == 0 {
+        if Native.upload(g.vertices, g.indices, pixels) == 0 || !upload_scene_maps(g) {
             Native.release()
             Native.close()
             return 4
@@ -143,7 +143,7 @@ pub fn run(config: Config, mut items: World, g: Geometry, pixels: Vec<u8>, mut c
                         }
                     }
                 }
-                if !render_with_body(items, a.body, vp, cam.focus, eye(cam), render_time(clock), mut scratch, RenderFlags { normals, draw_body: a.active }, selection, config.sky, mut stats) {
+                if !render_with_body(items, g.parts, a.body, vp, cam.focus, eye(cam), render_time(clock), mut scratch, RenderFlags { normals, draw_body: a.active }, selection, config.sky, mut stats) {
                     status = 5
                     break
                 }

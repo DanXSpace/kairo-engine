@@ -144,3 +144,11 @@ pub fn upload_pbr_textures(tex: PbrTextureSet) -> bool needs { Native } {
     }
     return true
 }
+
+pub fn upload_scene_maps(g: Geometry) -> bool needs { Native } {
+    if !g.tangents.is_empty() && Native.tangents(g.tangents) == 0 { return false }
+    for i in 0..g.images.len() {
+        if Native.image((i+1).to_i32(), g.images[i]) == 0 { return false }
+    }
+    return g.environment.is_empty() || Native.environment(g.environment,g.floor_id) != 0
+}

@@ -67,6 +67,7 @@ priv fn parse_lot_env(raw: str) -> Option<LotKind> {
 }
 
 priv fn render_empire_scene(
+    parts: Vec<kairo.DrawPart>,
     items: kairo.World,
     player_body: kairo.World,
     draw_player: bool,
@@ -91,12 +92,12 @@ priv fn render_empire_scene(
         kairo.column(mut scratch, lvp.c)
         kairo.column(mut scratch, lvp.d)
         kairo.Native.shadow_begin(scratch)
-        let ok = kairo.draw_shadow_casters(items, time)
+        let ok = kairo.draw_shadow_casters(items, parts, time)
         if ok && draw_player {
-            ok = kairo.draw_shadow_casters(player_body, time)
+            ok = kairo.draw_shadow_casters(player_body, [], time)
         }
         if ok && draw_crowd {
-            ok = kairo.draw_shadow_casters(crowd_world, time)
+            ok = kairo.draw_shadow_casters(crowd_world, [], time)
         }
         kairo.Native.shadow_end()
         if !ok {
@@ -110,7 +111,7 @@ priv fn render_empire_scene(
     kairo.Native.lights(scratch)
     stats.draws = 0
     stats.triangles = 0
-    if !kairo.draw_objects_culled(items, vp_mat, time, mut scratch, normals, none, mut stats) {
+    if !kairo.draw_objects_culled(items, parts, vp_mat, time, mut scratch, normals, none, mut stats) {
         return false
     }
     if draw_player && !kairo.draw_objects(player_body, time, mut scratch, normals, none, mut stats) {
@@ -224,7 +225,7 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
     kairo.triangle(mut g)
     kairo.cube(mut g)
     kairo.plane(mut g)
-    let kit = kairo.apartment_kit(mut g)
+    let .Some(kit) = kairo.room_kit(mut g) else { return 4 }
     let rig_ball = kairo.sphere(mut g, 16, 10)
 
     let items = kairo.world()
@@ -243,7 +244,7 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
         kairo.Native.close()
         return 3
     }
-    if kairo.Native.upload(g.vertices, g.indices, pixels) == 0 {
+    if kairo.Native.upload(g.vertices, g.indices, pixels) == 0 || !kairo.upload_scene_maps(g) {
         kairo.Native.release()
         kairo.Native.close()
         return 4
@@ -565,6 +566,7 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
         let aspect = win_w / std.num.max(1.0, win_h)
         let vp_mat = kairo.camera_matrix(cam, aspect)
         if !render_empire_scene(
+            g.parts,
             items, a.body, visual_loaded, crowd_world, !crowd.is_empty(), vp_mat, cam.focus, kairo.eye(cam),
             kairo.render_time(clock), mut scratch, normals, scene.sky, mut stats,
         ) {

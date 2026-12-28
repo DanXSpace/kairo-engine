@@ -11,7 +11,16 @@ uniform sampler2D texOrm;
 uniform highp int lightCount, shadowEnabled, hasMaterialTex;
 uniform vec4 lights[8];
 uniform vec4 camTime; // xyz = camera world eye, w = elapsed time
-out vec4 pixel;
+in vec4 frameT;
+uniform sampler2D baseMap, normalMap, mrMap, aoMap, woodColor, woodNormal, woodOrm, cityMap;
+uniform highp samplerCube envSpec, envDiffuse;
+uniform highp sampler2D brdfMap;
+uniform vec4 baseFactor, factors;
+uniform float cutoff;
+uniform highp ivec4 maps;
+uniform bool imported, colorMapped, hasEnvironment;
+layout(location=0) out vec4 pixel;
+layout(location=1) out vec4 surfaceData;
 
 const float PI = 3.14159265359;
 
@@ -112,7 +121,17 @@ float shadowFactor(vec3 n, vec3 sunDir) {
         vec2(-0.24188840,  0.99706507), vec2(-0.81409955,  0.91437590),
         vec2( 0.19984126,  0.78641367), vec2( 0.14383161, -0.14100790)
     );
-    vec2 spread = vec2(1.75 / 2048.0);
+    // Directional PCSS. Orthographic shadow depth spans 47 world units.
+    float gap = 0.0, blockers = 0.0;
+    for (int i=0; i<8; ++i) {
+        float d = texture(shadowMap,proj.xy + rot*poisson[i]*(5.0/2048.0)).r;
+        if (d < proj.z-bias) {
+            gap += proj.z-d;
+            blockers += 1.0;
+        }
+    }
+    float separation = 47.0*gap/max(blockers,1.0);
+    vec2 spread = vec2(clamp(1.05+separation*3.4,1.05,8.0)/2048.0);
     float lit = 0.0;
     for (int i = 0; i < 16; i++) {
         vec2 off = rot * poisson[i] * spread;
@@ -181,6 +200,15 @@ vec3 pbrAmbient(vec3 N, vec3 V, vec3 baseLin, float roughness, float metallic, v
     vec3 kD = (1.0 - F) * (1.0 - metallic);
     vec3 hemi = mix(groundTint, skyTint, N.y * 0.5 + 0.5);
     vec3 R = reflect(-V, N);
+    if (hasEnvironment) {
+        vec3 irradiance = texture(envDiffuse,N).rgb;
+        vec3 radiance = textureLod(envSpec,R,roughness*7.0).rgb;
+        // Limit isolated bright windows in the low-resolution probe.
+        radiance /= 1.0+max(max(radiance.r,radiance.g),radiance.b)/16.0;
+        vec2 lut = texture(brdfMap,vec2(NdotV,roughness)).rg;
+        vec3 whiteBalance = vec3(0.87,0.80,0.65);
+        return (kD*baseLin*irradiance + radiance*(F0*lut.x+lut.y))*whiteBalance;
+    }
     vec3 envRefl = mix(groundTint * 0.85, skyTint * 1.45, smoothstep(-0.2, 0.85, R.y));
     vec3 sunDir = normalize(vec3(-0.45, 1.0, 0.46));
     envRefl += vec3(1.1, 0.98, 0.82) * pow(max(dot(R, sunDir), 0.0), mix(48.0, 4.0, roughness)) * (1.0 - roughness);
@@ -191,6 +219,13 @@ vec3 pbrAmbient(vec3 N, vec3 V, vec3 baseLin, float roughness, float metallic, v
 vec3 finishPBR(vec3 nIn, vec3 V) {
     if (v_mode == 20) return physicalSky(normalize(world - camTime.xyz), camTime.w);
     if (v_mode == 11) {
+        if (hasEnvironment) {
+            // Treat each window as a crop of the panorama with a small view-dependent offset.
+            vec2 st = vec2(0.592,0.442)+vec2(local.x*0.172,-local.y*0.124)+V.xy*0.024;
+            vec3 city = toLinear(texture(cityMap,st).rgb);
+            vec3 reflected = textureLod(envSpec,reflect(-V,nIn),1.6).rgb;
+            return city*0.91+0.024*min(reflected,vec3(3.0));
+        }
         vec3 sky = skyline(local.xy + 0.5);
         float fres = pow(1.0 - max(dot(nIn, V), 0.0), 4.0);
         return sky + toLinear(vec3(0.65, 0.78, 0.92)) * fres * 0.28;
@@ -225,7 +260,33 @@ vec3 finishPBR(vec3 nIn, vec3 V) {
     float matAo = 1.0;
     vec2 uv = world.xz;
 
-    if (v_mode == 19 && hasMaterialTex != 0) {
+    vec3 linearBase = vec3(1.0);
+    if (imported) {
+        vec2 st = albedo.xy;
+        linearBase = baseFactor.rgb;
+        if (colorMapped) linearBase *= toLinear(texture(baseMap,st).rgb);
+        vec2 mr = maps.z > 0 ? texture(mrMap,st).bg : vec2(1.0);
+        metallic = clamp(factors.x*mr.x,0.0,1.0);
+        roughness = clamp(factors.y*mr.y,0.06,1.0);
+        if (maps.w > 0) matAo = mix(1.0,texture(aoMap,st).r,factors.w);
+        vec3 T = frameT.xyz-N*dot(N,frameT.xyz);
+        if (maps.y > 0 && dot(T,T)>1e-10) {
+            T = normalize(T);
+            vec3 B = cross(N,T)*frameT.w;
+            vec3 tn = texture(normalMap,st).rgb*2.0-1.0;
+            tn.xy *= factors.z;
+            N = normalize(mat3(T,B,N)*tn);
+        }
+    } else if (v_mode == 7 && hasEnvironment && N.y > 0.9) {
+        vec2 st = world.xz*vec2(1.0,-1.0)/3.4;
+        baseSrgb = texture(woodColor,st).rgb;
+        vec3 packedOrm = texture(woodOrm,st).rgb;
+        matAo = packedOrm.r;
+        roughness = clamp(packedOrm.g,0.22,0.85);
+        metallic = packedOrm.b;
+        vec3 tn = texture(woodNormal,st).rgb*2.0-1.0;
+        N = normalize(vec3(tn.x,tn.z,-tn.y));
+    } else if (v_mode == 19 && hasMaterialTex != 0) {
         // Real 2D PBR texture pipeline (albedo + tangent normal + ORM).
         vec2 tuv = (abs(albedo.x - 1.0) > 0.0001 || abs(albedo.y - 1.0) > 0.0001) ? albedo.xy : (local.xy + 0.5);
         vec3 texCol = texture(texAlbedo, tuv).rgb;
@@ -253,7 +314,7 @@ vec3 finishPBR(vec3 nIn, vec3 V) {
             bumpH -= seam * 1.2;
             N = perturbNormal(N, bumpH, 0.022);
         } else {
-            N = perturbNormal(N, bumpH, 0.012);
+            N = perturbNormal(N, bumpH, 0.002);
         }
     } else if (v_mode == 13) {
         // Satin stone/ceramic tile with recessed matte grout normals.
@@ -267,9 +328,9 @@ vec3 finishPBR(vec3 nIn, vec3 V) {
         float trim = max(abs(local.x), abs(local.z));
         if (trim > 0.44 && trim < 0.47) baseSrgb *= vec3(0.64, 0.62, 0.54);
         float weave = hash(floor(uv * 110.0));
-        baseSrgb *= 0.94 + 0.10 * weave;
+        baseSrgb *= 0.84 + 0.09 * weave;
         roughness = 0.88;
-        N = perturbNormal(N, weave, 0.018);
+        N = perturbNormal(N, weave, 0.0009);
     } else if (v_mode == 17) {
         // Anisotropic brushed metal (faucets, copper espresso machine, stove trim, frames).
         float streak = sin(world.x * 110.0 + world.z * 110.0 + fbm(world.xz * 5.0) * 3.5) * 0.5 + 0.5;
@@ -290,10 +351,13 @@ vec3 finishPBR(vec3 nIn, vec3 V) {
         float micro = fbm(world.xz * 14.0 + world.y * 11.0);
         baseSrgb *= 0.97 + 0.05 * micro;
         roughness = 0.62 + 0.12 * micro;
-        N = perturbNormal(N, micro, 0.012);
+        N = perturbNormal(N, micro, 0.00065);
     }
 
-    vec3 baseLin = toLinear(clamp(baseSrgb, 0.0, 1.0));
+    vec3 baseLin = imported ? linearBase : toLinear(clamp(baseSrgb, 0.0, 1.0));
+    float coat = (v_mode == 7 || v_mode == 9 || v_mode == 19) ? 0.32 : 0.0;
+    float gloss = max(1.0-smoothstep(0.12,0.56,roughness),coat);
+    surfaceData = vec4(N*0.5+0.5,gloss);
     vec3 sunDir = normalize(vec3(-0.45, 1.0, 0.46));
     float sf = shadowFactor(N, sunDir);
     vec3 sunRad = toLinear(vec3(1.0, 0.95, 0.86)) * 2.15 * mix(0.22, 1.0, sf);
@@ -327,15 +391,35 @@ vec3 finishPBR(vec3 nIn, vec3 V) {
         ao *= mix(dimLin, 1.0, smoothstep(0.0, 0.3, world.y));
         ao *= 0.92 + 0.08 * smoothstep(-0.5, -0.15, local.y);
     }
-    return color + amb * ao;
+    vec3 result = color + amb * ao;
+    float nv = clamp(dot(N,V),0.001,1.0);
+    if (coat > 0.0) {
+        float fresnel = 0.04+0.96*pow(1.0-nv,5.0);
+        vec3 layer = pbrDirect(N,V,sunDir,sunRad,vec3(0.0),0.19,0.0);
+        if (hasEnvironment) layer += min(textureLod(envSpec,reflect(-V,N),1.35).rgb,vec3(12.0))*fresnel*ao;
+        result = result*(1.0-coat*fresnel)+coat*layer;
+    }
+    if (v_mode == 12 || (imported && v_mode == 22)) {
+        // Charlie microfiber distribution with the Ashikhmin visibility approximation.
+        float nh = clamp(dot(normalize(V+sunDir),N),0.0,1.0);
+        float nl = max(dot(N,sunDir),0.0);
+        float invR = 1.0/max(roughness,0.25);
+        float D = (2.0+invR)*pow(max(1.0-nh*nh,0.0),0.5*invR)/(2.0*PI);
+        result += 0.22*sqrt(baseLin)*sunRad*D*nl/(4.0*(nl+nv-nl*nv));
+    }
+    if (v_mode == 7 || v_mode == 12 || v_mode == 13) result *= mix(0.52,1.0,dimLin);
+    return result;
 }
 
 void main() {
+    surfaceData = vec4(0.0);
+    if (imported && cutoff >= 0.0 && baseFactor.a*(colorMapped ? texture(baseMap,albedo.xy).a : 1.0) < cutoff) discard;
     if (v_mode == 0) {
         pixel = vec4(albedo, 1.0);
         return;
     }
     vec3 n = normalize(surface);
+    if (imported && !gl_FrontFacing) n = -n;
     if (v_mode == 3) {
         pixel = vec4(n * 0.5 + 0.5, 1.0);
         return;

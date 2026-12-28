@@ -2,12 +2,16 @@ namespace kairo
 
 // Small material palette. 7 oak planks, 8 matte, 9 wood, 10 emissive,
 // 11 city glazing, 12 fabric, 13 tile, 14 paper lantern.
-@derive(Copy)
 pub struct Kit {
     pub ball: Mesh,
     pub drum: Mesh,
     pub bevel: Mesh = Mesh { first: 3, count: 36 },
     pub pill: Mesh = Mesh { first: 3, count: 36 },
+    pub tea: Mesh = Mesh { first: 0, count: 0 },
+    pub coffee: Mesh = Mesh { first: 0, count: 0 },
+    pub chair: Mesh = Mesh { first: 0, count: 0 },
+    pub sofa: Mesh = Mesh { first: 0, count: 0 },
+    pub plant: Mesh = Mesh { first: 0, count: 0 },
     pub custom: Mesh = Mesh { first: 0, count: 0 },
 }
 
@@ -18,6 +22,48 @@ pub fn apartment_kit(mut g: Geometry) -> Kit {
         bevel: beveled_box(mut g, 0.08),
         pill: capsule(mut g, 16, 4),
     }
+}
+
+// Fit normalized imports to the same unit box as the procedural kit. Apply the
+// inverse transpose to normals so the final placement scale cancels this fit.
+priv fn fitted_model(mut g: Geometry, path: str) -> Option<Mesh> needs { std.sys.Fs } {
+    let start = g.vertices.len()/9
+    let .Some(asset) = load_gltf_file(mut g,path,.Box) else { return .None }
+    let extent = asset.extent
+    if std.num.min(extent.x,std.num.min(extent.y,extent.z)) < 0.001 { return .None }
+    let axes = [extent.x,extent.y,extent.z]
+    for i in start..(g.vertices.len()/9) {
+        for k in 0..axes.len() {
+            g.vertices[9*i+k] /= axes[k]
+            g.vertices[9*i+k+3] *= axes[k]
+            g.tangents[4*i+k] /= axes[k]
+        }
+    }
+    return .Some(asset.mesh)
+}
+
+pub fn room_kit(mut g: Geometry) -> Option<Kit> needs { std.sys.Fs, std.sys.Env, Native } {
+    let kit = apartment_kit(mut g)
+    if Native.scene_maps() == 0 || std.sys.Env.var("KAIRO_SIMPLE") is .Some("1") { return .Some(kit) }
+    let .Some(sofa) = fitted_model(mut g,"assets/sofa.glb") else { return .None }
+    let .Some(plant) = fitted_model(mut g,"assets/plant.glb") else { return .None }
+    let .Some(coffee) = fitted_model(mut g,"assets/coffee_table_round_01_1k.glb") else { return .None }
+    let .Some(chair) = fitted_model(mut g,"assets/dining_chair_02_1k.glb") else { return .None }
+    let .Some(tea) = fitted_model(mut g,"assets/tea_set_01_1k.glb") else { return .None }
+    kit.tea = tea
+    kit.coffee = coffee
+    kit.chair = chair
+    kit.sofa = sofa
+    kit.plant = plant
+    g.floor_id = (g.images.len()+1).to_i32()
+    for name in ["diff","nor_gl","arm"] {
+        let data = try { std.sys.Fs.read("assets/herringbone_parquet_${name}_2k.jpg")? } catch { std.sys.IoError { .. } => return .None }
+        g.images.push(data)
+    }
+    let sky = try { std.sys.Fs.read("assets/shanghai.jpg")? } catch { std.sys.IoError { .. } => return .None }
+    g.images.push(sky)
+    g.environment = try { std.sys.Fs.read("assets/interior.ibl")? } catch { std.sys.IoError { .. } => return .None }
+    return .Some(kit)
 }
 
 priv fn bevel_panel(mut w: World, kit: Kit, x: f64, y: f64, z: f64, sx: f64, sy: f64, sz: f64, color: u32, mode: i32) {
@@ -61,6 +107,12 @@ priv fn wall_parts(mut w: World, start: u64, side: i32) {
 
 priv fn pot(mut w: World, kit: Kit, x: f64, z: f64, s: f64, id: str) {
     let first = w.slots.len()
+    if kit.plant.count > 0 {
+        piece(mut w, kit.plant, transform(vec(x,0.58*s,z),scale(vec(0.79,1.16,0.76),s),0.0),0xffffff,23)
+        bundle_parts(mut w,first,id)
+        w.groups[w.groups.len()-1].anchor.y = 0.21*s
+        return
+    }
     piece(mut w, kit.drum, transform(vec(x, 0.21*s, z), vec(0.57*s, 0.42*s, 0.57*s), 0.0), 0xf1ddbd, 8)
     piece(mut w, kit.drum, transform(vec(x, 0.42*s, z), vec(0.5*s, 0.02*s, 0.5*s), 0.0), 0x463224, 8)
     piece(mut w, kit.drum, transform(vec(x, 0.72*s, z), vec(0.04*s, 0.64*s, 0.04*s), 0.0), 0x574c2f, 8)
@@ -169,9 +221,14 @@ priv fn dining(mut w: World, kit: Kit) {
         let x = center.x - 0.51 + (i%2).to_f64()*1.02
         let side = (i/2).to_f64()*2.0 - 1.0
         let z = center.z + side*0.74
-        legs(mut w, x, z, 0.38, 0.38, 0.43, 0x765135)
-        bevel_panel(mut w, kit, x, 0.47, z, 0.51, 0.09, 0.51, 0x64847a, 8)
-        bevel_panel(mut w, kit, x, 0.73, z+side*0.23, 0.51, 0.49, 0.064, 0x895d3b, 9)
+        if kit.chair.count > 0 {
+            let yaw = if side > 0.0 { 3.141593 } else { 0.0 }
+            piece(mut w,kit.chair,transform(vec(x,0.49,z),vec(0.46,0.98,0.55),yaw),0xffffff,23)
+        } else {
+            legs(mut w, x, z, 0.38, 0.38, 0.43, 0x765135)
+            bevel_panel(mut w, kit, x, 0.47, z, 0.51, 0.09, 0.51, 0x64847a, 8)
+            bevel_panel(mut w, kit, x, 0.73, z+side*0.23, 0.51, 0.49, 0.064, 0x895d3b, 9)
+        }
         piece(mut w, kit.drum, transform(vec(x, 0.82, center.z + side*0.23), vec(0.31, 0.025, 0.31), 0.0), 0xf6f1e3, 8)
     }
     bundle_parts(mut w, start, "dining_set")
@@ -193,7 +250,12 @@ pub fn apartment_with_kit(mut w: World, kit: Kit) -> Camera {
 }
 
 pub fn apartment(mut w: World, mut g: Geometry) -> Camera {
-    let cam = apartment_with_kit(mut w, apartment_kit(mut g))
+    let kit = apartment_kit(mut g)
+    return furnished_room(mut w,mut g,kit)
+}
+
+pub fn furnished_room(mut w: World, mut g: Geometry, kit: Kit) -> Camera {
+    let cam = apartment_with_kit(mut w,kit)
     // Turned ceramic accent vase on the kitchen island edge / media console via lathe().
     let vase_profile: Vec<Vec2> = [
         Vec2 { x: 0.0, y: -0.50 }, Vec2 { x: 0.30, y: -0.50 }, Vec2 { x: 0.44, y: -0.25 }, Vec2 { x: 0.48, y: 0.05 },
@@ -208,31 +270,50 @@ priv fn lounge(mut w: World, kit: Kit) {
     // Woven rug and a low three-cushion sofa facing the timber slats.
     panel(mut w, -3.03, 0.015, 1.41, 3.29, 0.025, 3.10, 0xede1c8, 12)
     let start = w.slots.len()
-    panel(mut w, -1.53, 0.18, 1.46, 1.10, 0.32, 3.07, 0x71503c, 9)
-    w.rests.push(RestPoint { approach: vec(-0.80, -0.18, 0.0), hip: vec(-0.19, 0.45, 0.0), yaw: 1.570796, posture: .Sitting })
-    w.slots[start].rest = w.rests.len()
-    panel(mut w, -1.07, 0.62, 1.46, 0.26, 0.72, 3.10, 0xd9c6a7, 8)
-    for i in 0..3 {
-        let z = 0.55 + i.to_f64()*0.91
-        bevel_panel(mut w, kit, -1.63, 0.43, z, 0.88, 0.22, 0.895, 0xf6e8cf, 8)
-        bevel_panel(mut w, kit, -1.28, 0.78, z, 0.24, 0.55, 0.89, 0xe7d8c2, 8)
-    }
-    bevel_panel(mut w, kit, -1.57, 0.46, 0.01, 1.1, 0.58, 0.18, 0xe5d4b9, 8)
-    bevel_panel(mut w, kit, -1.57, 0.46, 2.91, 1.1, 0.58, 0.18, 0xe5d4b9, 8)
-    for i in 0..2 {
-        let pillow = transform(vec(-1.57, 0.76, 0.43+i.to_f64()*2.06), vec(0.25, 0.50, 0.49), 0.0)
-        pillow.rotation = axis_angle(vec(0.0, 0.0, 1.0), -0.32)
-        let tint: u32 = if i == 0 { 0x527569 } else { 0xc16c42 }
-        piece(mut w, kit.bevel, pillow, tint, 8)
+    if kit.sofa.count > 0 {
+        piece(mut w,kit.sofa,transform(vec(-1.53,0.58,1.46),vec(3.06,1.11,1.04),-1.570796),0xffffff,22)
+        w.rests.push(RestPoint { approach: vec(-0.80,-0.58,0.0), hip: vec(-0.19,0.05,0.0), yaw: 1.570796, posture: .Sitting })
+        w.slots[start].rest = w.rests.len()
+    } else {
+        panel(mut w, -1.53, 0.18, 1.46, 1.10, 0.32, 3.07, 0x71503c, 9)
+        w.rests.push(RestPoint { approach: vec(-0.80, -0.18, 0.0), hip: vec(-0.19, 0.45, 0.0), yaw: 1.570796, posture: .Sitting })
+        w.slots[start].rest = w.rests.len()
+        panel(mut w, -1.07, 0.62, 1.46, 0.26, 0.72, 3.10, 0xd9c6a7, 8)
+        for i in 0..3 {
+            let z = 0.55 + i.to_f64()*0.91
+            bevel_panel(mut w, kit, -1.63, 0.43, z, 0.88, 0.22, 0.895, 0xf6e8cf, 8)
+            bevel_panel(mut w, kit, -1.28, 0.78, z, 0.24, 0.55, 0.89, 0xe7d8c2, 8)
+        }
+        bevel_panel(mut w, kit, -1.57, 0.46, 0.01, 1.1, 0.58, 0.18, 0xe5d4b9, 8)
+        bevel_panel(mut w, kit, -1.57, 0.46, 2.91, 1.1, 0.58, 0.18, 0xe5d4b9, 8)
+        for i in 0..2 {
+            let pillow = transform(vec(-1.57, 0.76, 0.43+i.to_f64()*2.06), vec(0.25, 0.50, 0.49), 0.0)
+            pillow.rotation = axis_angle(vec(0.0, 0.0, 1.0), -0.32)
+            let tint: u32 = if i == 0 { 0x527569 } else { 0xc16c42 }
+            piece(mut w, kit.bevel, pillow, tint, 8)
+        }
     }
     bundle_parts(mut w, start, "sofa")
+    // Retain the original saved layout pivot even when the visual center changes.
+    w.groups[w.groups.len()-1].anchor.y = 0.18
     start = w.slots.len()
-    piece(mut w, kit.drum, transform(vec(-3.45, 0.41, 1.47), vec(1.31, 0.09, 1.31), 0.0), 0xb07c53, 9)
-    piece(mut w, kit.drum, transform(vec(-3.45, 0.18, 1.47), vec(0.71, 0.36, 0.71), 0.0), 0x6d4530, 9)
-    panel(mut w, -3.62, 0.49, 1.65, 0.30, 0.065, 0.38, 0xe4d2b3, 8)
-    panel(mut w, -3.60, 0.54, 1.65, 0.30, 0.035, 0.37, 0x476560, 8)
-    piece(mut w, kit.drum, transform(vec(-3.23, 0.54, 1.34), vec(0.16, 0.17, 0.16), 0.0), 0xfaf0d7, 8)
+    if kit.coffee.count > 0 {
+        piece(mut w,kit.coffee,transform(vec(-3.45,0.242,1.47),vec(1.31,0.43,1.31),0.0),0xffffff,23)
+    } else {
+        piece(mut w, kit.drum, transform(vec(-3.45, 0.41, 1.47), vec(1.31, 0.09, 1.31), 0.0), 0xb07c53, 9)
+        piece(mut w, kit.drum, transform(vec(-3.45, 0.18, 1.47), vec(0.71, 0.36, 0.71), 0.0), 0x6d4530, 9)
+    }
+    if kit.tea.count > 0 {
+        piece(mut w,kit.tea,transform(vec(-3.34,0.526,1.41),vec(0.76,0.138,0.40),1.570796),0xffffff,23)
+        bevel_panel(mut w,kit,-3.72,0.478,1.59,0.29,0.042,0.37,0xe4d2b3,8)
+        bevel_panel(mut w,kit,-3.72,0.502,1.59,0.30,0.012,0.38,0x355450,8)
+    } else {
+        panel(mut w, -3.62, 0.49, 1.65, 0.30, 0.065, 0.38, 0xe4d2b3, 8)
+        panel(mut w, -3.60, 0.54, 1.65, 0.30, 0.035, 0.37, 0x476560, 8)
+        piece(mut w, kit.drum, transform(vec(-3.23, 0.54, 1.34), vec(0.16, 0.17, 0.16), 0.0), 0xfaf0d7, 8)
+    }
     bundle_parts(mut w, start, "coffee_table")
+    w.groups[w.groups.len()-1].anchor.y = 0.41
     start = w.slots.len()
     panel(mut w, -5.42, 0.29, 1.44, 0.61, 0.55, 2.86, 0x996748, 9)
     panel(mut w, -5.42, 0.76, 1.44, 0.09, 0.45, 0.25, 0x201c1a, 8)

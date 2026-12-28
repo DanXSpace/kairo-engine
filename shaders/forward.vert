@@ -7,6 +7,8 @@ layout(location=4) in vec4 inst_m1;
 layout(location=5) in vec4 inst_m2;
 layout(location=6) in vec4 inst_m3;
 layout(location=7) in vec4 inst_cm;
+layout(location=8) in vec4 tangent;
+out vec4 frameT;
 uniform mat4 model, vp, lightVp;
 uniform vec3 color;
 uniform highp int mode, instanced;
@@ -18,6 +20,7 @@ void main() {
     highp int m = instanced != 0 ? int(inst_cm.w + 0.5) : mode;
     v_color = instanced != 0 ? inst_cm.rgb : color;
     v_mode = m;
+    frameT = vec4(mat3(M)*tangent.xyz,tangent.w);
     albedo = tint;
     local = position;
     world = (M * vec4(position, 1.0)).xyz;
