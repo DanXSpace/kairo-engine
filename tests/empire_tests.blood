@@ -639,8 +639,9 @@ test "owed waiting distance stays bounded on multi-step climbs" {
     let east = kairo.vec(1.0,0.0,0.0)
     let north = kairo.vec(0.0,0.0,-1.0)
     let south = kairo.vec(0.0,0.0,1.0)
+    let west = kairo.vec(-1.0,0.0,0.0)
     // Run into the plaza terrace, then reverse at walking pace (up to 4 ticks
-    // owed plus up to 4 ticks lifting for the new direction).
+    // owed plus up to 4 wait ticks lifting for the new direction).
     let (_, p) = plaza()
     for climb in [2i32,3,6,15,28] {
         let a = walker_at(p,-1.9,0.0,2.46)
@@ -654,19 +655,46 @@ test "owed waiting distance stays bounded on multi-step climbs" {
         }
         assert moved_south
     }
-    // Three 28 cm steps in a row: reversing stays bounded within 12 ticks
-    // (capped owed distance plus shoe lift on the stairs), and walking
-    // straight on for half a second drops all owed distance.
+    // A 90-degree turn on the plaza clears owed distance within 11 consecutive moving ticks.
+    let q = walker_at(p,-1.9,0.0,2.40)
+    kairo.walk(mut q,east,20,true)
+    kairo.walk(mut q,north,2,true)
+    let moved: i32 = 0
+    for tick in 0..30 {
+        let before = q.feet
+        kairo.walk(mut q,west,1,false)
+        if kairo.distance(q.feet,before) > 0.0001 { moved += 1 } else { moved = 0 }
+        if moved == 11 { break }
+    }
+    assert moved == 11
+    let q_stop = q.feet
+    kairo.walk(mut q,STILL,1,false)
+    assert kairo.distance(q.feet,q_stop) < 0.0101
+    // Single 28 cm step: at most 4 owed ticks + 6 lift wait ticks, moving by tick 11.
+    let s = kairo.world()
+    put_ground_step(mut s,0.0,0.14,-1.0,4.0,0.28,2.0,0,13)
+    let r = walker_at(s,-1.0,0.0,0.22)
+    kairo.walk(mut r,east,20,true)
+    kairo.walk(mut r,north,3,true)
+    let r_south = false
+    for tick in 0..11 {
+        let before = r.feet.z
+        kairo.walk(mut r,south,1,false)
+        if r.feet.z > before + 0.0001 { r_south = true }
+    }
+    assert r_south
+    // Three 28 cm steps in a row: reversing stays bounded (vs 21 ticks uncapped),
+    // and walking straight on for half a second drops all owed distance.
     let w = kairo.world()
     put_ground_step(mut w,0.0,0.14,-1.0,4.0,0.28,2.0,0,13)
     put_ground_step(mut w,0.0,0.28,-1.4,4.0,0.56,2.0,0,13)
     put_ground_step(mut w,0.0,0.42,-1.8,4.0,0.84,2.0,0,13)
-    for (up_fast, back_fast, climb) in [(false,false,32i32),(true,true,22),(true,false,22),(true,false,29)] {
-        let a = walker_at(w,-1.0,0.0,0.22)
+    for (up_fast, back_fast, climb, z0) in [(false,false,32i32,0.22f64),(true,true,22,0.22),(true,false,22,0.22),(true,false,29,0.22),(true,false,27,0.14)] {
+        let a = walker_at(w,-1.0,0.0,z0)
         kairo.walk(mut a,east,20,up_fast)
         kairo.walk(mut a,north,climb,up_fast)
         let moved_south = false
-        for tick in 0..12 {
+        for tick in 0..13 {
             let before = a.feet.z
             kairo.walk(mut a,south,1,back_fast)
             if a.feet.z > before + 0.0001 { moved_south = true }

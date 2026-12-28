@@ -213,9 +213,9 @@ pub fn walk(mut a: Walker, input: Vec3, steps: i32, fast: bool) {
             a.owed = if size > OWED_LIMIT { scale(owed,OWED_LIMIT/size) } else { owed }
             continue
         }
-        // Walking straight on forgets it within about half a second.
+        // Continued movement forgets owed distance within 11 moving ticks.
         let left = magnitude(a.owed)
-        if dot(delta,a.owed) > 0.9*magnitude(delta)*left { a.owed = scale(a.owed,std.num.max(0.0,1.0-0.01/left)) }
+        if magnitude(delta) > 0.0 && left > 0.0 { a.owed = scale(a.owed,std.num.max(0.0,1.0-0.01/left)) }
         let motion = vec(a.feet.x-was.feet.x,0.0,a.feet.z-was.feet.z)
         // Lower before a drop. Ten ticks at this rate cover a 20 cm step.
         let carry = std.num.min(standing_floor(a,a.feet),standing_floor(a,add(a.feet,scale(motion,10.0))))
@@ -304,8 +304,9 @@ priv const PHASE_RATE: f64 = 5.0
 priv const SHOE_RATE: f64 = 0.04
 // A shuffle looks this many 1 cm steps ahead.
 priv const SHUFFLE_STEPS: i32 = 60
-// Most waiting distance kept at once: four walking ticks, so owed distance
-// drains within four ticks of a turn and half a second of straight walking.
+// Most waiting distance kept at once: four walking ticks (11 cm), so a
+// reversal cancels it within four ticks and continued movement drops it
+// within 11 moving ticks.
 priv const OWED_LIMIT: f64 = 0.11
 
 priv fn moving_stride(stride: f64, travel: f64) -> f64 {
