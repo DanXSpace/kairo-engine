@@ -44,7 +44,7 @@ priv struct GltfAccessor {
 
 // Recognized only so that files relying on it can be refused.
 @derive(Copy, std.Json)
-priv struct GltfSparse { priv count: u64 = 0 }
+priv struct GltfSparse {}
 
 @derive(std.Json)
 priv struct GltfAssetInfo { priv version: str = "", priv minVersion: str = "2.0" }
@@ -56,9 +56,10 @@ priv struct GltfAttributes {
     priv NORMAL: i64 = -1,
     priv _KAIRO_BIND: i64 = -1,
     priv TEXCOORD_0: i64 = -1,
+    priv COLOR_0: i64 = -1,
 }
 
-@derive(Copy, std.Json)
+@derive(std.Json)
 priv struct GltfPrimitive {
     priv attributes: GltfAttributes = GltfAttributes {},
     priv indices: i64 = -1,
@@ -69,6 +70,7 @@ priv struct GltfPrimitive {
 @derive(std.Json)
 priv struct GltfMeshDef {
     priv primitives: Vec<GltfPrimitive> = [],
+    priv weights: Vec<f64> = [],
 }
 
 @derive(Copy, std.Json)
@@ -95,12 +97,15 @@ priv struct GltfMaterialDef {
     priv alphaMode: str = "OPAQUE",
     priv alphaCutoff: f64 = 0.5,
     priv doubleSided: bool = false,
+    priv emissiveFactor: Vec<f64> = [],
     priv pbrMetallicRoughness: GltfPbrMr = GltfPbrMr {},
 }
 
 @derive(std.Json)
 priv struct GltfNode {
     priv mesh: i64 = -1,
+    priv skin: i64 = -1,
+    priv weights: Vec<f64> = [],
     priv children: Vec<u64> = [],
     priv translation: Vec<f64> = [],
     priv rotation: Vec<f64> = [],
@@ -314,6 +319,33 @@ priv fn read_uv_accessor(doc: GltfDoc, bin: Vec<u8>, acc_idx: i64) -> Option<Vec
     return .Some(out)
 }
 
+// Exporters often write white vertex colors, which change nothing. Any other
+// color would be lost, because this loader has no vertex color channel.
+priv fn all_white(doc: GltfDoc, bin: Vec<u8>, id: i64, count: u64) -> bool {
+    if id < 0 || id.to_u64() >= doc.accessors.len() { return false }
+    let acc = doc.accessors[id.to_u64()]
+    if acc.count != count || acc.bufferView < 0 || acc.bufferView.to_u64() >= doc.bufferViews.len() { return false }
+    let channels: u64 = match acc.kind { "VEC3" => 3, "VEC4" => 4, _ => return false }
+    let width: u64 = match acc.componentType { 5121 => 1, 5123 => 2, 5126 => 4, _ => return false }
+    let bv = doc.bufferViews[acc.bufferView.to_u64()]
+    let stride = if bv.byteStride > 0 { bv.byteStride } else { channels*width }
+    if !fits_view(bv,acc,stride,channels*width) { return false }
+    for i in 0..count {
+        for channel in 0..channels {
+            let at = bv.byteOffset+acc.byteOffset+i*stride+channel*width
+            if width == 4 {
+                let .Some(value) = read_f32_le(bin,at) else { return false }
+                if value < 0.999 { return false }
+            } else {
+                for byte in 0..width {
+                    if at+byte >= bin.len() || bin[at+byte] != 255 { return false }
+                }
+            }
+        }
+    }
+    return true
+}
+
 priv fn read_index_accessor(doc: GltfDoc, bin: Vec<u8>, acc_idx: i64, vert_count: u64) -> Option<Vec<u64>> {
     if acc_idx < 0 || acc_idx.to_u64() >= doc.accessors.len() {
         return .None
@@ -392,6 +424,7 @@ priv fn material_part(doc: GltfDoc, prim: GltfPrimitive, first: u32, count: u32,
         if prim.material < 0 || prim.material.to_u64() >= doc.materials.len() { return .None }
         mat = doc.materials[prim.material.to_u64()].clone()
     }
+    if !all_zero(mat.emissiveFactor) { return .None }
     let pbr = mat.pbrMetallicRoughness
     let c = pbr.baseColorFactor
     let base = v4(1.0,1.0,1.0,1.0)
@@ -440,10 +473,11 @@ priv fn append_primitive(mut stage: Geometry, doc: GltfDoc, bin: Vec<u8>, prim: 
     if prim.mode != 4 || stage.parts.len() >= 4096 { return false }
     let attr = prim.attributes
     // Sparse data replaces values this loader reads. Unread accessors may keep it.
-    for id in [attr.POSITION,attr.NORMAL,attr.TEXCOORD_0,attr.TANGENT,attr._KAIRO_BIND,prim.indices] {
+    for id in [attr.POSITION,attr.NORMAL,attr.TEXCOORD_0,attr.TANGENT,attr._KAIRO_BIND,attr.COLOR_0,prim.indices] {
         if id >= 0 && id.to_u64() < doc.accessors.len() && doc.accessors[id.to_u64()].sparse is .Some(_) { return false }
     }
     let .Some(pos) = read_vec3_accessor(doc, bin, attr.POSITION) else { return false }
+    if attr.COLOR_0 != -1 && !all_white(doc,bin,attr.COLOR_0,pos.len()) { return false }
     let normals: Vec<Vec3> = []
     if attr.NORMAL != -1 {
         let .Some(n) = read_vec3_accessor(doc,bin,attr.NORMAL) else { return false }
@@ -537,6 +571,9 @@ priv fn visit_node(mut stage: Geometry, doc: GltfDoc, bin: Vec<u8>, id: u64, par
     let mesh = doc.nodes[id].mesh
     if mesh != -1 {
         if mesh < 0 || mesh.to_u64() >= doc.meshes.len() { return false }
+        // A skinned or morphed mesh would draw in the wrong shape.
+        let weights = if doc.nodes[id].weights.is_empty() { doc.meshes[mesh.to_u64()].weights.clone() } else { doc.nodes[id].weights.clone() }
+        if doc.nodes[id].skin != -1 || !all_zero(weights) { return false }
         for prim in doc.meshes[mesh.to_u64()].primitives {
             if !append_primitive(mut stage,doc,bin,prim,m,offset) { return false }
         }
@@ -551,6 +588,13 @@ priv fn visit_node(mut stage: Geometry, doc: GltfDoc, bin: Vec<u8>, id: u64, par
 // extensions (extensionsUsed alone) have a core fallback and stay acceptable.
 priv fn supported(doc: GltfDoc) -> bool {
     return doc.asset.version.starts_with("2.") && doc.asset.minVersion == "2.0" && doc.extensionsRequired.is_empty()
+}
+
+priv fn all_zero(values: Vec<f64>) -> bool {
+    for value in values {
+        if value != 0.0 { return false }
+    }
+    return true
 }
 
 pub fn parse_gltf_mesh(mut g: Geometry, json_text: str, bin_bytes: Vec<u8>, shape: Shape) -> Option<GltfAsset> {
@@ -573,6 +617,7 @@ pub fn parse_gltf_mesh(mut g: Geometry, json_text: str, bin_bytes: Vec<u8>, shap
     let identity = model_matrix(transform(vec(0.0,0.0,0.0),vec(1.0,1.0,1.0),0.0))
     if doc.nodes.is_empty() {
         for mesh in doc.meshes {
+            if !all_zero(mesh.weights) { return .None }
             for prim in mesh.primitives {
                 if !append_primitive(mut stage,doc,bin,prim,identity,offset) { return .None }
             }
