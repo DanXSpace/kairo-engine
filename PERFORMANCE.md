@@ -9,11 +9,11 @@ Measured on an AMD Radeon RX 9070 XT, Mesa 26.3.1-arch1.3, OpenGL ES 3.2, Arch L
 | Workload | Resolution | Draws | Triangles | Mean wall ms/iteration |
 |---|---|---:|---:|---:|
 | 10,000 entities integrating velocity | Headless | 0 | 0 | 0.014 |
-| Triangle | 960×540 | 1 | 1 | 0.100 |
-| First 3D scene | 960×540 | 2 | 110 | 0.352 |
-| Sandbox | 1920×1080 | 4 | 7,118 | 0.879 |
-| Apartment | 1920×1080 | 51 | 547,963 | 1.452 |
-| Grid (1,100 objects) | 1920×1080 | 1 | 13,200 | 0.801 |
+| Triangle | 960×540 | 1 | 1 | 0.094 |
+| First 3D scene | 960×540 | 2 | 110 | 0.336 |
+| Sandbox | 1920×1080 | 4 | 7,118 | 0.869 |
+| Apartment | 1920×1080 | 51 | 547,963 | 1.444 |
+| Grid (1,100 objects) | 1920×1080 | 1 | 13,200 | 0.775 |
 
 ## Prior baseline · Static glTF room and screen-space lighting
 
