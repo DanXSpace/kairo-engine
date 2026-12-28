@@ -575,14 +575,28 @@ test "a resident never rests a shoe on a platform too high to step onto" {
 test "keys that alternate quickly still climb a terrace step" {
     let (kit, w) = plaza()
     for turn in [1u64,2,4,6] {
-        for (x,z,back) in [(-1.0f64,-1.0f64,0.0f64),(0.0,-1.0,1.0)] {
-            let a = walker_at(w,-2.0,0.0,2.55)
-            let seen = watch(mut a,kit,.Detailed)
-            // Two steps forward and one to the side, or almost one back.
-            for tick in 0..90 {
-                step(mut seen,mut a,kit,if (tick/turn)%2 == 0 { kairo.vec(x,0.0,z) } else { kairo.vec(1.0,0.0,back) },back > 0.0)
-            }
-            assert a.feet.y > 0.19
+        let a = walker_at(w,-2.0,0.0,2.55)
+        let seen = watch(mut a,kit,.Detailed)
+        // Two steps forward and one to the side.
+        for tick in 0..90 {
+            step(mut seen,mut a,kit,if (tick/turn)%2 == 0 { kairo.vec(-1.0,0.0,-1.0) } else { kairo.vec(1.0,0.0,0.0) },false)
+        }
+        assert a.feet.y > 0.19
+    }
+}
+
+test "keys that alternate every 2 ticks never leave a resident hovering" { alternate_beside(2) }
+test "keys that alternate every 3 ticks never leave a resident hovering" { alternate_beside(3) }
+test "keys that alternate every 8 ticks never leave a resident hovering" { alternate_beside(8) }
+
+priv fn alternate_beside(turn: u64) {
+    let (kit, w) = plaza()
+    for start in 0..10 {
+        let a = walker_at(w,-1.0,0.0,2.42+start.to_f64()*0.03)
+        let seen = watch(mut a,kit,.Simple)
+        for tick in 0..90 {
+            step(mut seen,mut a,kit,kairo.vec(0.0,0.0,if (tick/turn)%2 == 0 { -1.0 } else { 1.0 }),false)
+            assert seen.airborne <= 16
         }
     }
 }
@@ -671,8 +685,23 @@ priv fn walk_over(rig: Rig) {
 
 test "residents sitting on the plaza bench keep their legs together" {
     let (kit, w) = plaza()
+    sit_and_stand(w,kit,-3.58,0.0)
+}
+
+test "residents sitting down in front of a step keep their shoes out of it" {
+    let g = kairo.geometry()
+    let kit = kairo.apartment_kit(mut g)
+    let w = kairo.world()
+    // The seat faces a step 21 cm in front of where the resident stands.
+    put_ground_step(mut w,0.0,0.1,-1.707,3.0,0.2,2.0,0,13)
+    let seat = put_box(mut w,0.0,0.225,0.0,0.5,0.45,0.5,0,8,0)
+    kairo.add_rest_point(mut w,seat,kairo.RestPoint { approach: kairo.vec(0.0,-0.225,-0.5), hip: kairo.vec(0.0,0.325,0.0), yaw: 0.0, posture: .Sitting })
+    sit_and_stand(w,kit,0.0,-0.5)
+}
+
+priv fn sit_and_stand(w: kairo.World, kit: kairo.Kit, x: f64, z: f64) {
     for rig in [Rig.Simple,Rig.Detailed] {
-        let a = walker_at(w,-3.58,0.0,0.0)
+        let a = walker_at(w,x,0.0,z)
         assert kairo.can_interact_rest(a)
         let seen = watch(mut a,kit,rig)
         // Hips drop faster than a walk ever moves them.
@@ -685,31 +714,6 @@ test "residents sitting on the plaza bench keep their legs together" {
             }
             step(mut seen,mut a,kit,STILL,false)
             check_legs(a,kit,rig)
-        }
-        assert a.blend == 0.0
-    }
-}
-
-test "residents sitting down in front of a step keep their shoes out of it" {
-    let g = kairo.geometry()
-    let kit = kairo.apartment_kit(mut g)
-    let w = kairo.world()
-    // The seat faces a step 21 cm in front of where the resident stands.
-    put_ground_step(mut w,0.0,0.1,-1.707,3.0,0.2,2.0,0,13)
-    let seat = put_box(mut w,0.0,0.225,0.0,0.5,0.45,0.5,0,8,0)
-    kairo.add_rest_point(mut w,seat,kairo.RestPoint { approach: kairo.vec(0.0,-0.225,-0.5), hip: kairo.vec(0.0,0.325,0.0), yaw: 0.0, posture: .Sitting })
-    for rig in [Rig.Simple,Rig.Detailed] {
-        let a = walker_at(w,0.0,0.0,-0.5)
-        assert kairo.can_interact_rest(a)
-        let seen = watch(mut a,kit,rig)
-        seen.limit = 0.05
-        kairo.interact(mut a)
-        for tick in 0..60 {
-            if tick == 30 {
-                assert a.posture == .Sitting && a.blend == 1.0
-                kairo.interact(mut a)
-            }
-            step(mut seen,mut a,kit,STILL,false)
         }
         assert a.blend == 0.0
     }

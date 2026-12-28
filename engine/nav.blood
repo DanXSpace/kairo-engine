@@ -18,7 +18,7 @@ priv fn top_floor_at(a: Walker, x: f64, z: f64) -> f64 {
             height = std.num.max(height, surface.high.y)
         }
     }
-    return if height > 0.05 { height } else { 0.0 }
+    return if height > RUG_LIMIT { height } else { 0.0 }
 }
 
 pub fn build_nav_grid(w: World, cell_size: f64) -> NavGrid {
