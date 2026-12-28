@@ -12,7 +12,6 @@ priv fn desk_center(w: kairo.World) -> kairo.Vec3 {
 priv fn desk_study_target(w: kairo.World) -> kairo.Vec3 {
     if kairo.find_group_by_id(w, "desk_set") is .Some(gnum) {
         if kairo.group_bounds(w, gnum) is .Some(b) {
-            // Stand comfortably clear in front of the desk on its room-facing side.
             return kairo.vec(b.low.x - 0.55, 0.0, (b.low.z + b.high.z) * 0.5)
         }
     }
@@ -24,21 +23,103 @@ priv fn near_desk(w: kairo.World, p: kairo.Vec3) -> bool {
     return kairo.distance(kairo.vec(p.x, 0.0, p.z), dc) < 1.55
 }
 
-priv fn proximity_prompt(state: EmpireState, w: kairo.World, a: kairo.Walker) -> str {
+priv fn proximity_prompt(state: EmpireState, scene: LotScene, w: kairo.World, a: kairo.Walker, nearby_name: str) -> str {
     if !resident_at_home(state) {
         return "AT WORK - CLICK +2H OR WAIT TO RETURN"
     }
     if a.posture != .Standing {
         return "PRESS F TO STAND UP"
     }
-    let p = a.feet
-    if p.x < -1.2 && p.z < -1.5 {
-        return "NEAR KITCHEN - PRESS F TO COOK"
+    if !nearby_name.is_empty() {
+        return "NEAR $nearby_name - PRESS F TO CHAT"
     }
-    if near_desk(w, p) {
-        return "NEAR DESK - PRESS F TO STUDY"
+    let p = a.feet
+    if state.active_lot == .HomeStudio {
+        if p.x < -1.2 && p.z < -1.5 {
+            return "NEAR KITCHEN - PRESS F TO COOK"
+        }
+        if near_desk(w, p) {
+            return "NEAR DESK - PRESS F TO STUDY"
+        }
+    } else if !scene.poi_label.is_empty() && kairo.distance(kairo.vec(p.x, 0.0, p.z), kairo.vec(scene.poi_pos.x, 0.0, scene.poi_pos.z)) < 1.75 {
+        return scene.poi_label.clone()
     }
     return "WASD WALK / F INTERACT / V CAMERA"
+}
+
+priv fn parse_lot_env(raw: str) -> Option<LotKind> {
+    if raw == "studio" || raw == "0" {
+        return .Some(.HomeStudio)
+    }
+    if raw == "cafe" || raw == "1" {
+        return .Some(.RoasteryCafe)
+    }
+    if raw == "labs" || raw == "2" {
+        return .Some(.KurodaLabs)
+    }
+    if raw == "plaza" || raw == "3" {
+        return .Some(.SakuraPlaza)
+    }
+    return .None
+}
+
+priv fn render_empire_scene(
+    items: kairo.World,
+    player_body: kairo.World,
+    draw_player: bool,
+    crowd: Vec<StreamedNpc>,
+    vp_mat: kairo.Mat4,
+    focus: kairo.Vec3,
+    time: f64,
+    mut scratch: Vec<f64>,
+    normals: bool,
+    sky: kairo.Vec3,
+    mut stats: kairo.FrameStats,
+) -> bool needs { kairo.Native } {
+    let none = kairo.Entity { index: 0, generation: 0 }
+    if !normals {
+        let lvp = kairo.shadow_matrix(focus, 18.0)
+        scratch.clear()
+        kairo.column(mut scratch, lvp.a)
+        kairo.column(mut scratch, lvp.b)
+        kairo.column(mut scratch, lvp.c)
+        kairo.column(mut scratch, lvp.d)
+        kairo.Native.shadow_begin(scratch)
+        let ok = kairo.draw_shadow_casters(items, time)
+        if ok && draw_player {
+            ok = kairo.draw_shadow_casters(player_body, time)
+        }
+        if ok {
+            for npc in crowd {
+                if !kairo.draw_shadow_casters(npc.walker.body, time) {
+                    ok = false
+                    break
+                }
+            }
+        }
+        kairo.Native.shadow_end()
+        if !ok {
+            return false
+        }
+    }
+    kairo.Native.begin(1, sky.x, sky.y, sky.z)
+    kairo.submit_matrix(0, vp_mat, mut scratch)
+    kairo.select_lights(items, focus, time, mut scratch)
+    kairo.Native.lights(scratch)
+    stats.draws = 0
+    stats.triangles = 0
+    if !kairo.draw_objects_culled(items, vp_mat, time, mut scratch, normals, none, mut stats) {
+        return false
+    }
+    if draw_player && !kairo.draw_objects(player_body, time, mut scratch, normals, none, mut stats) {
+        return false
+    }
+    for npc in crowd {
+        if !kairo.draw_objects(npc.walker.body, time, mut scratch, normals, none, mut stats) {
+            return false
+        }
+    }
+    return true
 }
 
 pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
@@ -62,24 +143,6 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
         frames = 1
     }
 
-    let items = kairo.world()
-    let g = kairo.geometry()
-    kairo.triangle(mut g)
-    kairo.cube(mut g)
-    kairo.plane(mut g)
-    let initial_overview = kairo.apartment(mut items, mut g)
-    let kit = kairo.apartment_kit(mut g)
-    let overview = initial_overview
-    let rig_ball = kairo.sphere(mut g, 16, 10)
-
-    // Optionally apply a full apartment lot layout edited in kairo-editor (including spawned props).
-    if std.sys.Env.var("KAIRO_LAYOUT") is .Some(lp) && !lp.is_empty() {
-        let exists = try { std.sys.Fs.exists(lp)? } catch { std.sys.IoError { .. } => false }
-        if exists && !kairo.load_full_layout(mut items, kit, lp) {
-            return 2
-        }
-    }
-
     let state = new_empire()
     let save_path = match std.sys.Env.var("KAIRO_EMPIRE_SAVE") {
         .Some(p) => if p.is_empty() { "build/empire-save.json" } else { p },
@@ -91,6 +154,30 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
             return 2
         }
     }
+    if std.sys.Env.var("KAIRO_LOT") is .Some(raw_lot) && !raw_lot.is_empty() {
+        let .Some(chosen_lot) = parse_lot_env(raw_lot) else {
+            return 2
+        }
+        state.active_lot = chosen_lot
+        sync_npc_schedules(mut state)
+    }
+
+    let layout_opt = std.sys.Env.var("KAIRO_LAYOUT")
+    let g = kairo.geometry()
+    kairo.triangle(mut g)
+    kairo.cube(mut g)
+    kairo.plane(mut g)
+    let kit = kairo.apartment_kit(mut g)
+    let rig_ball = kairo.sphere(mut g, 16, 10)
+
+    let items = kairo.world()
+    let built = build_lot(state.active_lot, mut items, kit, layout_opt)
+    let .Ok(scene) = built else {
+        return 2
+    }
+    let loaded_lot = state.active_lot
+    let initial_overview = scene.overview
+    let overview = initial_overview
 
     let pixels: Vec<u8> = []
     kairo.bake_contacts(items, mut pixels)
@@ -109,6 +196,7 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
     let cam = overview
     let desired = kairo.walk_camera()
     let a = kairo.walker()
+    a.feet = scene.spawn_pos
     let nav = kairo.build_nav_grid(items, 0.25)
     let auto_path: Vec<kairo.Vec3> = []
     let auto_wp: u64 = 0
@@ -118,13 +206,14 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
         kairo.resident(mut a, rig_ball)
         visual_loaded = true
     }
+    let crowd: Vec<StreamedNpc> = []
+    sync_crowd(mut crowd, state, scene, items, rig_ball)
 
     let clock = kairo.timeline()
     let sim_accum: f64 = 0.0
     let scratch: Vec<f64> = []
     let canvas = kairo.ui_canvas()
     let stats = kairo.FrameStats { draws: 0, triangles: 0 }
-    let sky = kairo.vec(0.11, 0.15, 0.20)
     let status: u8 = 0
     let last = kairo.Native.now()
     let start = last
@@ -160,6 +249,16 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
         if kairo.Native.key(51) != 0 {
             normals = !normals
         }
+        // Quick travel hotkeys 1, 2, 3 (matching platform keycodes 60, 61, 62)
+        if kairo.Native.key(60) != 0 {
+            let _ = travel_to_lot(mut state, .HomeStudio)
+        }
+        if kairo.Native.key(61) != 0 {
+            let _ = travel_to_lot(mut state, .RoasteryCafe)
+        }
+        if kairo.Native.key(62) != 0 {
+            let _ = travel_to_lot(mut state, .KurodaLabs)
+        }
 
         // Advance Empire game clock (1 game minute per real second at 1x).
         let was_sleeping = state.resident.activity == .Sleeping
@@ -181,13 +280,54 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
         let my = kairo.Native.axis(3)
         let clicked = kairo.Native.key(54) != 0
 
-        // Draw HUD and handle button actions before syncing visual resident presence.
+        let nearby_id = ""
+        let nearby_name = ""
+        if visual_loaded && nearest_npc(crowd, a.feet, 1.55) is .Some((nid, nname)) {
+            nearby_id = nid
+            nearby_name = nname
+        }
+
+        // Draw HUD and handle button actions before syncing active lot and visual residents.
         let prev_act = state.resident.activity
         canvas.verts.clear()
-        let prompt = proximity_prompt(state, items, a)
-        let hit_ui = draw_empire_hud(mut state, mut ctrl, save_path, prompt, win_w, win_h, mx, my, clicked, mut canvas)
+        let prompt = proximity_prompt(state, scene, items, a, nearby_name)
+        let hit_ui = draw_empire_hud(
+            mut state, mut ctrl, save_path, prompt, crowd.len().to_i32(), nearby_id,
+            win_w, win_h, mx, my, clicked, mut canvas,
+        )
 
-        // When player clicks COOK or STUDY from the HUD, stand up if resting and autonomously pathfind via A*.
+        // If player traveled to a new lot (or loaded a save on another lot), swap 3D lot cleanly.
+        if state.active_lot != loaded_lot {
+            let rebuilt = build_lot(state.active_lot, mut items, kit, layout_opt)
+            if rebuilt is .Ok(next_scene) {
+                scene = next_scene
+                loaded_lot = state.active_lot
+                initial_overview = scene.overview
+                overview = initial_overview
+                let map: Vec<u8> = []
+                kairo.bake_contacts(items, mut map)
+                kairo.Native.texture(map)
+                nav = kairo.build_nav_grid(items, 0.25)
+                auto_path.clear()
+                auto_wp = 0
+                auto_stall = 0
+                crowd.clear()
+                a = kairo.walker()
+                a.feet = scene.spawn_pos
+                visual_loaded = false
+                if resident_at_home(state) && kairo.enter_walk(mut a, items) {
+                    kairo.resident(mut a, rig_ball)
+                    visual_loaded = true
+                }
+                sync_crowd(mut crowd, state, scene, items, rig_ball)
+            }
+        }
+
+        // Stream NPCs in or out live as the shared city schedule changes.
+        sync_crowd(mut crowd, state, scene, items, rig_ball)
+        tick_crowd(mut crowd, scene, nav, steps, rig_ball)
+
+        // When player clicks COOK or STUDY/PAIR CODE from the HUD, stand up if resting and pathfind via A*.
         if prev_act != state.resident.activity && visual_loaded {
             if state.resident.activity == .Cooking || state.resident.activity == .Studying {
                 if a.posture != .Standing {
@@ -195,6 +335,8 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
                 }
                 let goal = if state.resident.activity == .Cooking {
                     kairo.vec(-2.6, 0.0, -2.0)
+                } else if state.active_lot == .KurodaLabs {
+                    scene.poi_pos
                 } else {
                     desk_study_target(items)
                 }
@@ -213,9 +355,10 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
             kairo.interact(mut a)
         }
 
-        // Spawn or release the visual resident based on persistent household presence.
+        // Spawn or release Ren's visual representation based on persistent household presence.
         let at_home = resident_at_home(state)
         if at_home && !visual_loaded {
+            a.feet = scene.spawn_pos
             if kairo.enter_walk(mut a, items) {
                 kairo.resident(mut a, rig_ball)
                 visual_loaded = true
@@ -259,20 +402,32 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
             }
             if ctrl.follow_cam {
                 let prev_posture = a.posture
-                let follow_view = if steered {
-                    if kairo.Native.key(57) != 0 {
-                        kairo.interact(mut a)
-                    }
+                let f_pressed = kairo.Native.key(57) != 0
+                let chat_claimed = false
+                if f_pressed && prev_posture == .Standing && !nearby_id.is_empty() {
+                    chat_claimed = chat_with_npc(mut state, nearby_id)
+                }
+                let follow_view = if steered || chat_claimed {
                     kairo.follow_walker_camera(mut a, mut desired, dt)
                 } else {
                     kairo.control_walker(mut a, mut desired, dt, steps, false)
                 }
-                // Only fire kitchen/desk F triggers when furniture interact did not claim the press.
-                if kairo.Native.key(57) != 0 && prev_posture == .Standing && a.posture == .Standing {
-                    if a.feet.x < -1.2 && a.feet.z < -1.5 {
-                        let _ = start_cook(mut state)
-                    } else if near_desk(items, a.feet) {
-                        let _ = start_study(mut state)
+                // Fire lot-specific F triggers when neither NPC chat nor furniture rest claimed the press.
+                if f_pressed && !chat_claimed && prev_posture == .Standing && a.posture == .Standing {
+                    if state.active_lot == .HomeStudio {
+                        if a.feet.x < -1.2 && a.feet.z < -1.5 {
+                            let _ = start_cook(mut state)
+                        } else if near_desk(items, a.feet) {
+                            let _ = start_study(mut state)
+                        }
+                    } else if kairo.distance(kairo.vec(a.feet.x, 0.0, a.feet.z), kairo.vec(scene.poi_pos.x, 0.0, scene.poi_pos.z)) < 1.75 {
+                        if state.active_lot == .RoasteryCafe {
+                            let _ = buy_espresso(mut state)
+                        } else if state.active_lot == .KurodaLabs {
+                            let _ = start_study(mut state)
+                        } else if state.active_lot == .SakuraPlaza {
+                            let _ = relax_plaza(mut state)
+                        }
                     }
                 }
                 sync_posture_activity(mut state, a.posture)
@@ -290,8 +445,17 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
             cam = overview
         }
         if clicked && hit_ui {
+            let next_nid = ""
+            let next_nname = ""
+            if visual_loaded && nearest_npc(crowd, a.feet, 1.55) is .Some((nid, nname)) {
+                next_nid = nid
+                next_nname = nname
+            }
             canvas.verts.clear()
-            let _ = draw_empire_hud(mut state, mut ctrl, save_path, proximity_prompt(state, items, a), win_w, win_h, mx, my, false, mut canvas)
+            let _ = draw_empire_hud(
+                mut state, mut ctrl, save_path, proximity_prompt(state, scene, items, a, next_nname),
+                crowd.len().to_i32(), next_nid, win_w, win_h, mx, my, false, mut canvas,
+            )
         }
         kairo.cutaway(mut items, kairo.backward(cam))
 
@@ -299,7 +463,10 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
 
         let aspect = win_w / std.num.max(1.0, win_h)
         let vp_mat = kairo.camera_matrix(cam, aspect)
-        if !kairo.render_with_body(items, a.body, vp_mat, cam.focus, kairo.render_time(clock), mut scratch, kairo.RenderFlags { normals, draw_body: visual_loaded }, kairo.Entity { index: 0, generation: 0 }, sky, mut stats) {
+        if !render_empire_scene(
+            items, a.body, visual_loaded, crowd, vp_mat, cam.focus,
+            kairo.render_time(clock), mut scratch, normals, scene.sky, mut stats,
+        ) {
             status = 5
             break
         }

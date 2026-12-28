@@ -6,6 +6,9 @@ pub enum Activity { Idle, Working, Studying, Cooking, Resting, Sleeping }
 @derive(Copy, Eq, std.Json)
 pub enum JobTier { Barista, JuniorDev, LeadEngineer, Founder }
 
+@derive(Copy, Eq, std.Json)
+pub enum LotKind { HomeStudio, RoasteryCafe, KurodaLabs, SakuraPlaza }
+
 @derive(Copy, std.Json)
 pub struct Needs {
     pub energy: f64,
@@ -49,9 +52,33 @@ pub struct CityHousehold {
 }
 
 @derive(std.Json)
+pub struct NpcResident {
+    pub id: str,
+    pub name: str,
+    pub household_id: str,
+    pub role: str,
+    pub shirt_color: u32,
+    pub pants_color: u32,
+    pub hair_color: u32,
+    pub skin_color: u32,
+    pub current_lot: LotKind,
+    pub morning_lot: LotKind,
+    pub work_lot: LotKind,
+    pub evening_lot: LotKind,
+    pub work_start: i32,
+    pub work_end: i32,
+    pub evening_end: i32,
+    pub off_lot_night: bool,
+    pub present_in_district: bool,
+    pub mood: f64,
+    pub relationship: i32,
+}
+
+@derive(std.Json)
 pub struct EmpireState {
     pub version: i32 = 1,
     pub household_id: str,
+    pub active_lot: LotKind = .HomeStudio,
     pub day: i32,
     pub minute_of_day: i32,
     pub cash: i64,
@@ -61,14 +88,144 @@ pub struct EmpireState {
     pub business: Business,
     pub resident: ResidentRecord,
     pub city: Vec<CityHousehold>,
+    pub npcs: Vec<NpcResident> = [],
     pub total_earned: i64,
     pub last_event: str,
 }
 
+pub fn lot_name(lot: LotKind) -> str {
+    return match lot {
+        .HomeStudio => "KAIRO STUDIO",
+        .RoasteryCafe => "ROASTERY CAFE",
+        .KurodaLabs => "KURODA TECH HUB",
+        .SakuraPlaza => "SAKURA PLAZA",
+    }
+}
+
+pub fn lot_short_name(lot: LotKind) -> str {
+    return match lot {
+        .HomeStudio => "STUDIO",
+        .RoasteryCafe => "CAFE",
+        .KurodaLabs => "LABS",
+        .SakuraPlaza => "PLAZA",
+    }
+}
+
+pub fn default_npcs() -> Vec<NpcResident> {
+    return [
+        NpcResident {
+            id: "npc_hana",
+            name: "HANA SATO",
+            household_id: "hh_sato",
+            role: "DESIGNER",
+            shirt_color: 0xd96b52,
+            pants_color: 0x2f3b4c,
+            hair_color: 0x2a1f24,
+            skin_color: 0xe2a984,
+            current_lot: .RoasteryCafe,
+            morning_lot: .RoasteryCafe,
+            work_lot: .KurodaLabs,
+            evening_lot: .SakuraPlaza,
+            work_start: 600,
+            work_end: 1020,
+            evening_end: 1290,
+            off_lot_night: true,
+            present_in_district: true,
+            mood: 84.0,
+            relationship: 30,
+        },
+        NpcResident {
+            id: "npc_kenji",
+            name: "KENJI MORI",
+            household_id: "hh_mori",
+            role: "HEAD ROASTER",
+            shirt_color: 0x3b6e5c,
+            pants_color: 0x3a322c,
+            hair_color: 0x1f1b1d,
+            skin_color: 0xd59672,
+            current_lot: .RoasteryCafe,
+            morning_lot: .RoasteryCafe,
+            work_lot: .RoasteryCafe,
+            evening_lot: .SakuraPlaza,
+            work_start: 390,
+            work_end: 900,
+            evening_end: 1170,
+            off_lot_night: true,
+            present_in_district: true,
+            mood: 80.0,
+            relationship: 35,
+        },
+        NpcResident {
+            id: "npc_mei",
+            name: "MEI KURODA",
+            household_id: "hh_kuroda",
+            role: "FOUNDER",
+            shirt_color: 0x465d8a,
+            pants_color: 0x202736,
+            hair_color: 0x1c171c,
+            skin_color: 0xe0a886,
+            current_lot: .RoasteryCafe,
+            morning_lot: .RoasteryCafe,
+            work_lot: .KurodaLabs,
+            evening_lot: .SakuraPlaza,
+            work_start: 540,
+            work_end: 1110,
+            evening_end: 1260,
+            off_lot_night: true,
+            present_in_district: true,
+            mood: 78.0,
+            relationship: 25,
+        },
+        NpcResident {
+            id: "npc_taro",
+            name: "TARO HAYASHI",
+            household_id: "hh_sato",
+            role: "ENGINEER",
+            shirt_color: 0xc9933b,
+            pants_color: 0x2b3647,
+            hair_color: 0x352520,
+            skin_color: 0xd4926c,
+            current_lot: .SakuraPlaza,
+            morning_lot: .SakuraPlaza,
+            work_lot: .KurodaLabs,
+            evening_lot: .RoasteryCafe,
+            work_start: 510,
+            work_end: 990,
+            evening_end: 1230,
+            off_lot_night: true,
+            present_in_district: true,
+            mood: 81.0,
+            relationship: 20,
+        },
+        NpcResident {
+            id: "npc_yuki",
+            name: "YUKI TANAKA",
+            household_id: "hh_mori",
+            role: "NEIGHBOR",
+            shirt_color: 0x855a8f,
+            pants_color: 0x2d3444,
+            hair_color: 0x2f2128,
+            skin_color: 0xe6b18f,
+            current_lot: .SakuraPlaza,
+            morning_lot: .SakuraPlaza,
+            work_lot: .RoasteryCafe,
+            evening_lot: .KurodaLabs,
+            work_start: 780,
+            work_end: 1080,
+            evening_end: 1230,
+            off_lot_night: true,
+            present_in_district: true,
+            mood: 86.0,
+            relationship: 40,
+        },
+    ]
+}
+
 pub fn new_empire() -> EmpireState {
-    return EmpireState {
+    let s = EmpireState {
         version: 1,
         household_id: "hh_takahashi",
+        active_lot: .HomeStudio,
         day: 1,
         minute_of_day: 450,
         cash: 850,
@@ -90,9 +247,22 @@ pub fn new_empire() -> EmpireState {
             CityHousehold { id: "hh_mori", name: "MORI BAKERY", cash: 3600, daily_net: 210, properties: 1 },
             CityHousehold { id: "hh_kuroda", name: "KURODA LABS", cash: 4400, daily_net: 310, properties: 2 },
         ],
+        npcs: default_npcs(),
         total_earned: 0,
         last_event: "WELCOME TO KAIRO STUDIO",
     }
+    sync_npc_schedules(mut s)
+    return s
+}
+
+pub fn npc_count_at_lot(s: EmpireState, lot: LotKind) -> i32 {
+    let count: i32 = 0
+    for npc in s.npcs {
+        if npc.present_in_district && npc.current_lot == lot {
+            count += 1
+        }
+    }
+    return count
 }
 
 pub fn skill_level(xp: i32) -> i32 {
@@ -196,7 +366,7 @@ pub fn resident_at_home(s: EmpireState) -> bool {
 
 pub fn activity_label(a: Activity) -> str {
     return match a {
-        .Idle => "AT HOME",
+        .Idle => "PRESENT",
         .Working => "AT WORK (UNLOADED)",
         .Studying => "STUDYING",
         .Cooking => "COOKING",

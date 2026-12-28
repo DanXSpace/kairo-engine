@@ -88,6 +88,28 @@ try:
     assert saved["cash"] > 850, saved["cash"]
     assert saved["resident"]["activity"] == "Idle", saved["resident"]
     assert saved["total_earned"] > 100
+    assert saved["active_lot"] == "HomeStudio", saved["active_lot"]
+    assert len(saved["npcs"]) == 5, len(saved["npcs"])
+
+    # Travel across the persistent neighborhood lots via the right-side Neighborhood panel (1280x720 -> x=1170):
+    # CAFE button at y=135, LABS button at y=168, PLAZA button at y=201.
+    action("travel to Roastery Cafe", "mousemove", 1170, 135, "click", 1)
+    time.sleep(0.18)
+    grab().save("build/empire_cafe.png")
+
+    action("travel to Kuroda Labs", "mousemove", 1170, 168, "click", 1)
+    time.sleep(0.18)
+    grab().save("build/empire_labs.png")
+
+    action("travel to Sakura Plaza", "mousemove", 1170, 201, "click", 1)
+    time.sleep(0.18)
+    grab().save("build/empire_plaza.png")
+
+    # Save again at Sakura Plaza and verify active_lot persisted.
+    xdo("key", "k")
+    time.sleep(0.10)
+    saved2 = json.loads(save_file.read_text())
+    assert saved2["active_lot"] == "SakuraPlaza", saved2["active_lot"]
 
     xdo("key", "Escape")
     assert app.wait(timeout=5) == 0

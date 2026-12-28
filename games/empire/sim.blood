@@ -4,6 +4,26 @@ priv fn clamp_need(v: f64) -> f64 {
     return kairo.limit(v, 0.0, 100.0)
 }
 
+// Evaluate every persistent city resident's daily schedule based on the shared city clock.
+pub fn sync_npc_schedules(mut s: EmpireState) {
+    let m = s.minute_of_day
+    for npc in mut s.npcs {
+        if m < 390 || m >= npc.evening_end {
+            npc.present_in_district = !npc.off_lot_night
+            npc.current_lot = npc.morning_lot
+        } else if m < npc.work_start {
+            npc.present_in_district = true
+            npc.current_lot = npc.morning_lot
+        } else if m < npc.work_end {
+            npc.present_in_district = true
+            npc.current_lot = npc.work_lot
+        } else {
+            npc.present_in_district = true
+            npc.current_lot = npc.evening_lot
+        }
+    }
+}
+
 priv fn step_city_day(mut s: EmpireState) {
     for hh in mut s.city {
         hh.cash += hh.daily_net
@@ -12,6 +32,9 @@ priv fn step_city_day(mut s: EmpireState) {
             hh.properties += 1
             hh.daily_net += 85
         }
+    }
+    for npc in mut s.npcs {
+        npc.mood = clamp_need(npc.mood + 2.0)
     }
 }
 
@@ -58,7 +81,7 @@ pub fn tick_empire(mut s: EmpireState, minutes: i32) {
                 s.last_event = "PAID RENT -$$${s.weekly_rent}"
             }
         }
-        // Daily business payout at 18:00.
+        // Daily business payout at 18:00 (boosted slightly by active neighborhood regulars).
         if s.minute_of_day == 1080 && s.business.level > 0 {
             let bonus = skill_level(s.resident.skills.business).to_i64() * 20
             let rev = s.business.daily_income + bonus
@@ -87,11 +110,12 @@ pub fn tick_empire(mut s: EmpireState, minutes: i32) {
                 n.energy -= 0.070
                 n.hunger -= 0.055
                 n.comfort -= 0.020
+                let hub_bonus = if s.active_lot == .KurodaLabs { 1 } else { 0 }
                 if s.resident.activity_minutes % 2 == 0 {
-                    s.resident.skills.coding += 2
+                    s.resident.skills.coding += 2 + hub_bonus
                 }
                 if s.resident.activity_minutes % 3 == 0 {
-                    s.resident.skills.business += 1
+                    s.resident.skills.business += 1 + hub_bonus
                 }
                 s.resident.activity_minutes -= 1
                 if s.resident.activity_minutes <= 0 {
@@ -136,6 +160,76 @@ pub fn tick_empire(mut s: EmpireState, minutes: i32) {
             s.last_event = "WELL RESTED"
         }
     }
+    sync_npc_schedules(mut s)
+}
+
+pub fn travel_to_lot(mut s: EmpireState, lot: LotKind) -> bool {
+    if s.active_lot == lot {
+        return false
+    }
+    if s.resident.activity == .Cooking || s.resident.activity == .Studying {
+        s.last_event = "FINISH ACTIVITY BEFORE TRAVEL"
+        return false
+    }
+    if s.resident.activity == .Resting || s.resident.activity == .Sleeping {
+        s.resident.activity = .Idle
+        s.resident.activity_minutes = 0
+    }
+    s.active_lot = lot
+    sync_npc_schedules(mut s)
+    s.last_event = "ARRIVED AT ${lot_name(lot)}"
+    return true
+}
+
+pub fn chat_with_npc(mut s: EmpireState, npc_id: str) -> bool {
+    if !resident_at_home(s) {
+        s.last_event = "FINISH WORK SHIFT FIRST"
+        return false
+    }
+    for npc in mut s.npcs {
+        if npc.id == npc_id && npc.present_in_district && npc.current_lot == s.active_lot {
+            let next_rel = npc.relationship + 8
+            npc.relationship = if next_rel > 100 { 100 } else { next_rel }
+            npc.mood = clamp_need(npc.mood + 6.0)
+            s.resident.needs.mood = clamp_need(s.resident.needs.mood + 10.0)
+            s.resident.needs.comfort = clamp_need(s.resident.needs.comfort + 4.0)
+            s.resident.skills.business += 12
+            s.last_event = "CHATTED WITH ${npc.name} (REL ${npc.relationship})"
+            return true
+        }
+    }
+    s.last_event = "NO ONE NEARBY TO CHAT"
+    return false
+}
+
+pub fn buy_espresso(mut s: EmpireState) -> bool {
+    if !resident_at_home(s) || s.active_lot != .RoasteryCafe {
+        s.last_event = "VISIT ROASTERY CAFE FIRST"
+        return false
+    }
+    let cost: i64 = if s.business.level > 0 { 0 } else { 6 }
+    if s.cash < cost {
+        s.last_event = "NEED $$6 FOR ESPRESSO"
+        return false
+    }
+    s.cash -= cost
+    s.resident.needs.energy = clamp_need(s.resident.needs.energy + 18.0)
+    s.resident.needs.hunger = clamp_need(s.resident.needs.hunger + 10.0)
+    s.resident.needs.mood = clamp_need(s.resident.needs.mood + 10.0)
+    s.last_event = if cost == 0 { "OWNER ESPRESSO +ENERGY" } else { "ESPRESSO -$$6 +ENERGY" }
+    return true
+}
+
+pub fn relax_plaza(mut s: EmpireState) -> bool {
+    if !resident_at_home(s) || s.active_lot != .SakuraPlaza {
+        s.last_event = "VISIT SAKURA PLAZA FIRST"
+        return false
+    }
+    s.resident.needs.comfort = clamp_need(s.resident.needs.comfort + 16.0)
+    s.resident.needs.mood = clamp_need(s.resident.needs.mood + 14.0)
+    s.resident.needs.energy = clamp_need(s.resident.needs.energy + 6.0)
+    s.last_event = "RELAXED BY SAKURA FOUNTAIN"
+    return true
 }
 
 pub fn start_work(mut s: EmpireState) -> bool {
@@ -158,6 +252,10 @@ pub fn start_study(mut s: EmpireState) -> bool {
         s.last_event = "RETURN HOME FIRST"
         return false
     }
+    if s.active_lot != .HomeStudio && s.active_lot != .KurodaLabs {
+        s.last_event = "VISIT STUDIO OR LABS TO STUDY"
+        return false
+    }
     if s.resident.activity == .Studying {
         s.last_event = "ALREADY STUDYING"
         return false
@@ -172,13 +270,17 @@ pub fn start_study(mut s: EmpireState) -> bool {
     }
     s.resident.activity = .Studying
     s.resident.activity_minutes = 60
-    s.last_event = "STUDYING AT DESK"
+    s.last_event = if s.active_lot == .KurodaLabs { "PAIR CODING AT LABS (+50% XP)" } else { "STUDYING AT DESK" }
     return true
 }
 
 pub fn start_cook(mut s: EmpireState) -> bool {
     if !resident_at_home(s) {
         s.last_event = "RETURN HOME FIRST"
+        return false
+    }
+    if s.active_lot != .HomeStudio {
+        s.last_event = "RETURN TO STUDIO KITCHEN"
         return false
     }
     if s.resident.activity == .Cooking {

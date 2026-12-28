@@ -1,0 +1,236 @@
+namespace kairo.empire
+
+// Live visual representation of a persistent NpcResident currently streamed into the active lot.
+pub struct StreamedNpc {
+    pub npc_id: str,
+    pub name: str,
+    pub shirt_color: u32,
+    pub pants_color: u32,
+    pub hair_color: u32,
+    pub skin_color: u32,
+    pub walker: kairo.Walker,
+    pub parts: Vec<kairo.Entity>,
+    pub path: Vec<kairo.Vec3>,
+    pub waypoint: u64,
+    pub pause_ticks: i32,
+    pub spot_cursor: u64,
+    pub stall_ticks: i32,
+}
+
+priv fn npc_rgb(color: u32) -> kairo.Vec3 {
+    return kairo.vec((color / 65536).to_f64() / 255.0, (color / 256 % 256).to_f64() / 255.0, (color % 256).to_f64() / 255.0)
+}
+
+priv fn bend_x(p: kairo.Vec3, angle: f64) -> kairo.Vec3 {
+    return kairo.rotate(kairo.axis_angle(kairo.vec(1.0, 0.0, 0.0), angle), p)
+}
+
+priv fn update_part(
+    mut w: kairo.World,
+    mut parts: Vec<kairo.Entity>,
+    slot_i: u64,
+    hip: kairo.Vec3,
+    turn: kairo.Quaternion,
+    center: kairo.Vec3,
+    size: kairo.Vec3,
+    angle: f64,
+    color: u32,
+    mesh: kairo.Mesh,
+) {
+    let p = kairo.add(hip, kairo.rotate(turn, bend_x(center, 0.0)))
+    let q = kairo.axis_angle(kairo.vec(1.0, 0.0, 0.0), angle)
+    let v = kairo.add(kairo.scale(q.v, turn.w), kairo.cross(turn.v, q.v))
+    let rotation = kairo.Quaternion { v: kairo.add(v, kairo.scale(turn.v, q.w)), w: turn.w * q.w }
+    let pose = kairo.Transform { position: p, size, rotation }
+    if slot_i == parts.len() {
+        let id = kairo.spawn(mut w, pose, kairo.vec(0.0, 0.0, 0.0))
+        let mat = kairo.Material { color: npc_rgb(color), mode: 8 }
+        let ok = kairo.attach(mut w, id, kairo.MeshRenderer { mesh, material: mat, spin: 0.0 })
+        assert ok
+        parts.push(id)
+    } else {
+        let _ = kairo.set_pose(mut w, parts[slot_i], pose)
+    }
+}
+
+// Pose a streamed neighborhood resident with distinct shirt, pants, hair and skin colors.
+pub fn pose_npc_rig(mut npc: StreamedNpc, ball: kairo.Mesh) {
+    let cube = kairo.Mesh { first: 3, count: 36 }
+    let feet = npc.walker.feet
+    let yaw = npc.walker.yaw
+    let phase = npc.walker.phase
+    let stride = npc.walker.stride
+    let swing = phase.sin() * stride
+    let hip = kairo.add(feet, kairo.vec(0.0, 0.909, 0.0))
+    let turn = kairo.axis_angle(kairo.vec(0.0, 1.0, 0.0), yaw)
+    let idx: u64 = 0
+    update_part(mut npc.walker.body, mut npc.parts, idx, hip, turn, kairo.vec(0.0, 0.02, 0.0), kairo.vec(0.35, 0.21, 0.24), 0.0, npc.pants_color, cube)
+    idx += 1
+    update_part(mut npc.walker.body, mut npc.parts, idx, hip, turn, kairo.vec(0.0, 0.30, 0.0), kairo.vec(0.37, 0.50, 0.25), 0.0, npc.shirt_color, cube)
+    idx += 1
+    update_part(mut npc.walker.body, mut npc.parts, idx, hip, turn, kairo.vec(0.0, 0.52, 0.0), kairo.vec(0.30, 0.11, 0.29), 0.0, 0xf0e6d2, cube)
+    idx += 1
+    update_part(mut npc.walker.body, mut npc.parts, idx, hip, turn, kairo.vec(0.0, 0.69, -0.02), kairo.vec(0.32, 0.36, 0.32), 0.0, npc.skin_color, ball)
+    idx += 1
+    update_part(mut npc.walker.body, mut npc.parts, idx, hip, turn, kairo.vec(0.0, 0.77, 0.01), kairo.vec(0.35, 0.25, 0.36), 0.0, npc.hair_color, ball)
+    idx += 1
+    update_part(mut npc.walker.body, mut npc.parts, idx, hip, turn, kairo.vec(0.0, 0.67, 0.08), kairo.vec(0.33, 0.27, 0.23), 0.0, npc.hair_color, ball)
+    idx += 1
+    for i in 0..2 {
+        let side = i.to_f64() * 2.0 - 1.0
+        let thigh = side * swing * 0.40
+        let shin = thigh - 0.46 * kairo.limit(side * phase.cos(), 0.0, 1.0) * stride
+        let joint = kairo.vec(0.097 * side, 0.0, 0.0)
+        let knee = kairo.add(joint, bend_x(kairo.vec(0.0, -0.42, 0.0), thigh))
+        let ankle = kairo.add(knee, bend_x(kairo.vec(0.0, -0.40, 0.0), shin))
+        update_part(mut npc.walker.body, mut npc.parts, idx, hip, turn, kairo.lerp(joint, knee, 0.5), kairo.vec(0.167, 0.45, 0.20), thigh, npc.pants_color, cube)
+        idx += 1
+        update_part(mut npc.walker.body, mut npc.parts, idx, hip, turn, kairo.lerp(knee, ankle, 0.5), kairo.vec(0.146, 0.43, 0.16), shin, npc.pants_color, cube)
+        idx += 1
+        update_part(mut npc.walker.body, mut npc.parts, idx, hip, turn, kairo.add(ankle, kairo.vec(0.0, -0.026, -0.052)), kairo.vec(0.16, 0.126, 0.285), 0.0, 0xf2e7d3, cube)
+        idx += 1
+        let arm = -side * swing * 0.38
+        let forearm = arm + 0.14
+        let shoulder = kairo.vec(0.245 * side, 0.468, 0.0)
+        let elbow = kairo.add(shoulder, bend_x(kairo.vec(0.0, -0.30, 0.0), arm))
+        let wrist = kairo.add(elbow, bend_x(kairo.vec(0.0, -0.25, 0.0), forearm))
+        update_part(mut npc.walker.body, mut npc.parts, idx, hip, turn, kairo.lerp(shoulder, elbow, 0.5), kairo.vec(0.14, 0.35, 0.20), arm, npc.shirt_color, cube)
+        idx += 1
+        update_part(mut npc.walker.body, mut npc.parts, idx, hip, turn, kairo.lerp(elbow, wrist, 0.5), kairo.vec(0.12, 0.27, 0.15), forearm, npc.shirt_color, cube)
+        idx += 1
+        update_part(mut npc.walker.body, mut npc.parts, idx, hip, turn, wrist, kairo.vec(0.116, 0.175, 0.13), forearm, npc.skin_color, ball)
+        idx += 1
+    }
+}
+
+// Stream visual NPC representations in or out of the active lot based on persistent city schedules.
+pub fn sync_crowd(mut crowd: Vec<StreamedNpc>, state: EmpireState, scene: LotScene, w: kairo.World, ball: kairo.Mesh) {
+    // Unload any streamed NPC who is no longer scheduled on the active lot (in-place swap-remove).
+    let k: u64 = 0
+    while k < crowd.len() {
+        let id = crowd[k].npc_id.clone()
+        let still_here = for rec in state.npcs {
+            if rec.id == id && rec.present_in_district && rec.current_lot == state.active_lot {
+                break true
+            }
+        } else {
+            false
+        }
+        if !still_here {
+            let last = crowd.len() - 1
+            if k < last {
+                crowd[k] = crowd[last].clone()
+            }
+            assert (try crowd.pop()).is_ok()
+        } else {
+            k += 1
+        }
+    }
+
+    // Spawn any persistent NPC scheduled on the active lot who is not yet streamed.
+    for idx in 0..state.npcs.len() {
+        let rec = state.npcs[idx]
+        if !rec.present_in_district || rec.current_lot != state.active_lot {
+            continue
+        }
+        let already = for item in crowd {
+            if item.npc_id == rec.id {
+                break true
+            }
+        } else {
+            false
+        }
+        if already {
+            continue
+        }
+        let wk = kairo.walker()
+        let spot_i = if scene.npc_spots.is_empty() { 0 } else { idx % scene.npc_spots.len() }
+        if !scene.npc_spots.is_empty() {
+            wk.feet = scene.npc_spots[spot_i]
+        }
+        if kairo.enter_walk(mut wk, w) {
+            let entry = StreamedNpc {
+                npc_id: rec.id.clone(),
+                name: rec.name.clone(),
+                shirt_color: rec.shirt_color,
+                pants_color: rec.pants_color,
+                hair_color: rec.hair_color,
+                skin_color: rec.skin_color,
+                walker: wk,
+                parts: [],
+                path: [],
+                waypoint: 0,
+                pause_ticks: 45 + (idx.to_i32() * 35),
+                spot_cursor: spot_i,
+                stall_ticks: 0,
+            }
+            pose_npc_rig(mut entry, ball)
+            crowd.push(move entry)
+        }
+    }
+}
+
+// Advance autonomous A* wandering and articulated poses for all streamed NPCs on the active lot.
+pub fn tick_crowd(mut crowd: Vec<StreamedNpc>, scene: LotScene, nav: kairo.NavGrid, steps: i32, ball: kairo.Mesh) {
+    if steps <= 0 || scene.npc_spots.is_empty() {
+        return
+    }
+    for npc in mut crowd {
+        if npc.path.is_empty() {
+            kairo.walk(mut npc.walker, kairo.vec(0.0, 0.0, 0.0), steps, false)
+            npc.pause_ticks -= steps
+            if npc.pause_ticks <= 0 && scene.npc_spots.len() >= 2 {
+                npc.spot_cursor = (npc.spot_cursor + 1) % scene.npc_spots.len()
+                let goal = scene.npc_spots[npc.spot_cursor]
+                npc.path = kairo.find_path(nav, npc.walker.feet, goal)
+                npc.waypoint = 0
+                npc.stall_ticks = 0
+                npc.pause_ticks = 140
+            }
+        } else {
+            let prev = npc.walker.feet
+            let route = npc.path.clone()
+            let wp = npc.waypoint
+            let reached = kairo.steer_path(mut npc.walker, route, mut wp, steps, false)
+            npc.waypoint = wp
+            if reached {
+                npc.path.clear()
+                npc.waypoint = 0
+                npc.stall_ticks = 0
+                npc.pause_ticks = 130
+            } else if kairo.distance(prev, npc.walker.feet) < 0.002 {
+                npc.stall_ticks += steps
+                if npc.stall_ticks > 24 {
+                    npc.path.clear()
+                    npc.waypoint = 0
+                    npc.stall_ticks = 0
+                    npc.pause_ticks = 90
+                }
+            } else {
+                npc.stall_ticks = 0
+            }
+        }
+        pose_npc_rig(mut npc, ball)
+    }
+}
+
+// Find the nearest streamed NPC within `max_dist` metres of `pos` on the XZ plane.
+pub fn nearest_npc(crowd: Vec<StreamedNpc>, pos: kairo.Vec3, max_dist: f64) -> Option<(str, str)> {
+    let best_d = max_dist
+    let found = false
+    let best_id = ""
+    let best_name = ""
+    for npc in crowd {
+        let d = kairo.distance(kairo.vec(pos.x, 0.0, pos.z), kairo.vec(npc.walker.feet.x, 0.0, npc.walker.feet.z))
+        if d < best_d {
+            best_d = d
+            best_id = npc.npc_id.clone()
+            best_name = npc.name.clone()
+            found = true
+        }
+    }
+    if !found {
+        return .None
+    }
+    return .Some((best_id, best_name))
+}

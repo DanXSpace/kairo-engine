@@ -25,6 +25,26 @@ pub fn validate_empire(s: EmpireState) -> bool {
             return false
         }
     }
+    for i in 0..s.npcs.len() {
+        let npc = s.npcs[i]
+        if npc.id.is_empty() || npc.name.is_empty() || npc.household_id.is_empty() {
+            return false
+        }
+        if !valid_need(npc.mood) || npc.relationship < 0 || npc.relationship > 100 {
+            return false
+        }
+        if npc.work_start < 0 || npc.work_start >= 1440 || npc.work_end < 0 || npc.work_end > 1440 || npc.evening_end < 0 || npc.evening_end > 1440 {
+            return false
+        }
+        if npc.work_start > npc.work_end || npc.work_end > npc.evening_end {
+            return false
+        }
+        for j in (i + 1)..s.npcs.len() {
+            if s.npcs[j].id == npc.id {
+                return false
+            }
+        }
+    }
     let n = s.resident.needs
     if !valid_need(n.energy) || !valid_need(n.hunger) || !valid_need(n.comfort) || !valid_need(n.mood) {
         return false
@@ -42,6 +62,10 @@ pub fn decode_empire(text: str) -> Option<EmpireState> {
     if !validate_empire(parsed) {
         return .None
     }
+    if parsed.npcs.is_empty() {
+        parsed.npcs = default_npcs()
+    }
+    sync_npc_schedules(mut parsed)
     return .Some(parsed)
 }
 

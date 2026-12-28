@@ -122,6 +122,33 @@ pub fn attach(mut w: World, id: Entity, renderer: MeshRenderer) -> bool {
     return true
 }
 
+pub fn set_pose(mut w: World, id: Entity, pose: Transform) -> bool {
+    if !valid(w, id) {
+        return false
+    }
+    w.poses[id.index] = pose.clone()
+    return true
+}
+
+pub fn set_fixed(mut w: World, id: Entity, fixed: bool) {
+    if valid(w, id) {
+        w.slots[id.index].fixed = fixed
+    }
+}
+
+pub fn set_wall_side(mut w: World, id: Entity, side: i32) {
+    if valid(w, id) {
+        w.slots[id.index].wall = side
+    }
+}
+
+pub fn add_rest_point(mut w: World, id: Entity, point: RestPoint) {
+    if valid(w, id) {
+        w.rests.push(point)
+        w.slots[id.index].rest = w.rests.len()
+    }
+}
+
 pub fn visible(w: World, i: u64) -> bool {
     return i < w.slots.len() && w.slots[i].alive && !w.slots[i].hidden && w.visuals[i].mesh.count > 0
 }

@@ -12,10 +12,11 @@
 | 6 · Standalone editor | Standalone `kairo-editor` binary with 2D Blood UI overlay and 5×7 bitmap font, scene hierarchy, property inspector (X/Z/Yaw/Scale/Focus/Delete), interactive 3D Move/Rotate/Scale gizmos, asset browser with 6 spawnable prefabs, JSON layout save/reload, and reversible full-viewport Play Mode. |
 | 7 · Empire prototype | Separate `kairo-empire` executable under `games/empire/` (`kairo.empire` namespace, zero Empire state in `engine/`): persistent household/resident identity, accounts, needs, skills, 4-tier career ladder, business ownership, studio buyout, daily background city households, visual resident spawn/unload when leaving for work, JSON save/load and Empire HUD. |
 | 7.5 · Engine upgrades | Instanced draw batching (`glDrawElementsInstanced`), 6-plane frustum culling, nearest-8 light selection, 2048×2048 3×3 PCF dynamic directional shadow map, parent-child transform hierarchy, 2D `SpatialGrid` broadphase, exact local-space OBB capsule collision, stepped floors, pure Blood A* `NavGrid` pathfinding (wired into Empire `COOK`/`STUDY`), `AssetRegistry` + Wavefront OBJ loader, full lot serialization with spawned props, 64-step editor undo/redo, and a drop-in SDL3 GPU Vulkan full-ABI backend (`native/sdl3_backend.c`). |
+| 8 · Empire neighborhood | Persistent 4-lot neighborhood (`Kairo Studio`, `Roastery Cafe`, `Kuroda Tech Hub`, `Sakura Plaza` with stepped stone terrace) under `games/empire/`, 5 persistent city residents with daily schedules streaming dynamically in/out of the active lot with autonomous A* wandering and distinct rigs, lot-contextual actions (`ESPRESSO`, `+50%` `PAIR CODE`, `RELAX`, `CHAT` relationships), Neighborhood HUD switcher (`1`–`3` / click / `KAIRO_LOT`), and full JSON persistence. |
 
 Linux acceptance used a real RTX 3070 Ti with Xvfb readback, a separate direct Xvfb Mesa run, and a Radeon RX 9070 XT (Mesa 26.3.1 GLES 3.2 and RADV Vulkan via SDL3 3.4.22). Apple Silicon remains open.
 
 ## Next work
 
-1. Milestone 8 expands Empire into a persistent neighborhood with multiple visitable lots, streamed visual residents, and richer city schedules.
-2. Verify the SDL3 GPU backend (`native/sdl3_backend.c`) with Metal/MSL on Apple Silicon when an Apple host is available.
+1. Verify the SDL3 GPU backend (`native/sdl3_backend.c`) with Metal/MSL on Apple Silicon when an Apple host is available.
+2. Expand Empire with purchasable commercial/residential lots across the district, multi-resident player households, and editable neighborhood lots saved from `kairo-editor`.

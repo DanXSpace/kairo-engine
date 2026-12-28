@@ -6,7 +6,7 @@ Kairo is an experimental 3D game engine written in [Blood](https://github.com/an
 
 ![Kairo apartment rendered on the Radeon RX 9070 XT](docs/captures/apartment.png)
 
-[Reverse view](docs/captures/reverse.png) · [Moved table](docs/captures/moved.png) · [Standalone editor](docs/captures/editor.png) · [Editor play mode](docs/captures/editor_play.png) · [Empire prototype](docs/captures/empire.png) · [Empire away at work](docs/captures/empire_away.png) · [SDL3 GPU scene](docs/captures/sdl3_scene.png) · [Triangle](docs/captures/triangle.png) · [Cubes](docs/captures/cube.png) · [Sandbox](docs/captures/sandbox.png) · [Normals](docs/captures/normals.png) · [Benchmark](docs/captures/grid.png)
+[Reverse view](docs/captures/reverse.png) · [Moved table](docs/captures/moved.png) · [Standalone editor](docs/captures/editor.png) · [Editor play mode](docs/captures/editor_play.png) · [Empire studio](docs/captures/empire.png) · [Empire cafe](docs/captures/empire_cafe.png) · [Empire tech hub](docs/captures/empire_labs.png) · [Empire plaza](docs/captures/empire_plaza.png) · [Empire away at work](docs/captures/empire_away.png) · [SDL3 GPU scene](docs/captures/sdl3_scene.png) · [Triangle](docs/captures/triangle.png) · [Cubes](docs/captures/cube.png) · [Sandbox](docs/captures/sandbox.png) · [Normals](docs/captures/normals.png) · [Benchmark](docs/captures/grid.png)
 
 ## Build and run
 
@@ -65,11 +65,11 @@ make MODE=release empire
 build/release/kairo-empire
 ```
 
-Manage Ren Takahashi's daily schedule, needs (energy, hunger, comfort, mood), skills (coding, cooking, business), career promotions, Roastery Cafe business upgrades, and studio buyout while unloaded city households evolve each day. Clicking **COOK** or **STUDY** autonomously routes Ren around furniture via the engine's A* `NavGrid` (manual `WASD` cancels autopilot); sending Ren to work unloads the 3D resident representation and switches to overview until the shift finishes. Save or reload progress with `K`/`L` or the HUD buttons (`KAIRO_EMPIRE_SAVE`), and optionally load custom furniture layouts with `KAIRO_LAYOUT`.
+Manage Ren Takahashi's daily schedule, needs (energy, hunger, comfort, mood), skills (coding, cooking, business), career promotions, Roastery Cafe business upgrades, and studio buyout across **4 visitable neighborhood lots** (**Kairo Studio**, **Roastery Cafe**, **Kuroda Tech Hub**, and **Sakura Plaza** with a stepped stone terrace) while **5 persistent city residents** follow daily schedules and stream dynamically in and out of the active lot with autonomous A* wandering. Travel via the **Neighborhood** panel (or keys `1`–`3` / `KAIRO_LOT`), chat with nearby neighbors (`F` / **CHAT**), grab espresso at the cafe, pair-code at Kuroda Tech Hub (`+50%` XP), or relax by the Sakura Plaza fountain. Clicking **COOK** or **STUDY** autonomously routes Ren via A* (`WASD` cancels autopilot); sending Ren to work unloads the 3D resident representation until the shift finishes. Save or reload progress with `K`/`L` or the HUD buttons (`KAIRO_EMPIRE_SAVE`), and optionally load custom studio layouts with `KAIRO_LAYOUT`.
 
 ![Empire prototype in Kairo studio](docs/captures/empire.png)
 
-[Resident away at work (visual unloaded)](docs/captures/empire_away.png)
+[Roastery Cafe](docs/captures/empire_cafe.png) · [Kuroda Tech Hub](docs/captures/empire_labs.png) · [Sakura Plaza](docs/captures/empire_plaza.png) · [Resident away at work (visual unloaded)](docs/captures/empire_away.png)
 
 ### Without a desktop
 

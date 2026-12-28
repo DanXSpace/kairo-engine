@@ -1,0 +1,348 @@
+namespace kairo.empire
+
+pub struct LotScene {
+    pub lot: LotKind,
+    pub overview: kairo.Camera,
+    pub sky: kairo.Vec3,
+    pub spawn_pos: kairo.Vec3,
+    pub npc_spots: Vec<kairo.Vec3>,
+    pub poi_pos: kairo.Vec3,
+    pub poi_label: str,
+}
+
+priv fn lot_rgb(color: u32) -> kairo.Vec3 {
+    return kairo.vec((color / 65536).to_f64() / 255.0, (color / 256 % 256).to_f64() / 255.0, (color % 256).to_f64() / 255.0)
+}
+
+priv fn put_piece(mut w: kairo.World, mesh: kairo.Mesh, pose: kairo.Transform, color: u32, mode: i32, wall: i32) -> kairo.Entity {
+    let id = kairo.spawn(mut w, pose, kairo.vec(0.0, 0.0, 0.0))
+    kairo.set_fixed(mut w, id, true)
+    if wall != 0 {
+        kairo.set_wall_side(mut w, id, wall)
+    }
+    let power: f64 = match mode {
+        14 => pose.size.x * 0.91,
+        15 => 0.30,
+        _ => 0.0,
+    }
+    let mat = kairo.Material { color: lot_rgb(color), mode, power }
+    let ok = kairo.attach(mut w, id, kairo.MeshRenderer { mesh, material: mat, spin: 0.0 })
+    assert ok
+    return id
+}
+
+priv fn put_box(mut w: kairo.World, x: f64, y: f64, z: f64, sx: f64, sy: f64, sz: f64, color: u32, mode: i32, wall: i32) -> kairo.Entity {
+    let shape = if mode == 7 || mode == 12 || mode == 13 || y < 0.0 { kairo.Shape.Ground } else { kairo.Shape.Box }
+    let mesh = kairo.Mesh { first: 3, count: 36, shape }
+    return put_piece(mut w, mesh, kairo.transform(kairo.vec(x, y, z), kairo.vec(sx, sy, sz), 0.0), color, mode, wall)
+}
+
+priv fn put_ground_step(mut w: kairo.World, x: f64, y: f64, z: f64, sx: f64, sy: f64, sz: f64, color: u32, mode: i32) {
+    let mesh = kairo.Mesh { first: 3, count: 36, shape: .Ground }
+    let _ = put_piece(mut w, mesh, kairo.transform(kairo.vec(x, y, z), kairo.vec(sx, sy, sz), 0.0), color, mode, 0)
+}
+
+priv fn put_tree(mut w: kairo.World, kit: kairo.Kit, x: f64, z: f64, foliage: u32, blossom: u32) {
+    let _ = put_piece(mut w, kit.drum, kairo.transform(kairo.vec(x, 0.95, z), kairo.vec(0.28, 1.9, 0.28), 0.0), 0x6b4b38, 9, 0)
+    let _ = put_piece(mut w, kit.ball, kairo.transform(kairo.vec(x, 2.25, z), kairo.vec(1.55, 1.35, 1.55), 0.0), foliage, 8, 0)
+    let _ = put_piece(mut w, kit.ball, kairo.transform(kairo.vec(x + 0.35, 2.55, z - 0.25), kairo.vec(1.05, 0.95, 1.05), 0.0), blossom, 8, 0)
+    let _ = put_piece(mut w, kit.ball, kairo.transform(kairo.vec(x - 0.38, 2.05, z + 0.32), kairo.vec(0.92, 0.85, 0.92), 0.0), blossom, 8, 0)
+}
+
+priv fn put_lamp_post(mut w: kairo.World, kit: kairo.Kit, x: f64, z: f64) {
+    let _ = put_piece(mut w, kit.drum, kairo.transform(kairo.vec(x, 0.08, z), kairo.vec(0.32, 0.16, 0.32), 0.0), 0x2f3740, 8, 0)
+    let _ = put_piece(mut w, kit.drum, kairo.transform(kairo.vec(x, 1.35, z), kairo.vec(0.10, 2.50, 0.10), 0.0), 0x38424d, 8, 0)
+    let _ = put_piece(mut w, kit.ball, kairo.transform(kairo.vec(x, 2.70, z), kairo.vec(0.42, 0.42, 0.42), 0.0), 0xffdfa0, 14, 0)
+}
+
+priv fn put_cafe_table(mut w: kairo.World, kit: kairo.Kit, x: f64, z: f64) {
+    let _ = put_piece(mut w, kit.drum, kairo.transform(kairo.vec(x, 0.74, z), kairo.vec(0.88, 0.06, 0.88), 0.0), 0xc58a54, 9, 0)
+    let _ = put_piece(mut w, kit.drum, kairo.transform(kairo.vec(x, 0.37, z), kairo.vec(0.12, 0.72, 0.12), 0.0), 0x352c28, 8, 0)
+    let _ = put_piece(mut w, kit.drum, kairo.transform(kairo.vec(x, 0.03, z), kairo.vec(0.46, 0.06, 0.46), 0.0), 0x352c28, 8, 0)
+    // Two coffee cups on top
+    let _ = put_piece(mut w, kit.drum, kairo.transform(kairo.vec(x - 0.18, 0.82, z - 0.10), kairo.vec(0.09, 0.10, 0.09), 0.0), 0xf3eadc, 8, 0)
+    let _ = put_piece(mut w, kit.drum, kairo.transform(kairo.vec(x + 0.20, 0.82, z + 0.12), kairo.vec(0.09, 0.10, 0.09), 0.0), 0x3d6e68, 8, 0)
+    // Two chairs on -X and +X sides
+    let _ = put_box(mut w, x - 0.68, 0.23, z, 0.40, 0.46, 0.40, 0x5c4333, 9, 0)
+    let _ = put_box(mut w, x - 0.85, 0.62, z, 0.06, 0.44, 0.40, 0x5c4333, 9, 0)
+    let _ = put_box(mut w, x + 0.68, 0.23, z, 0.40, 0.46, 0.40, 0x5c4333, 9, 0)
+    let _ = put_box(mut w, x + 0.85, 0.62, z, 0.06, 0.44, 0.40, 0x5c4333, 9, 0)
+}
+
+priv fn build_roastery_cafe(mut w: kairo.World, kit: kairo.Kit) -> LotScene {
+    w.half_width = 5.4
+    w.half_depth = 3.9
+    // Warm timber floor + front stone patio strip
+    let _ = put_box(mut w, 0.0, -0.08, 0.0, 11.2, 0.16, 8.2, 0xb87e4c, 7, 0)
+    put_ground_step(mut w, 0.0, 0.005, 2.95, 10.6, 0.01, 1.9, 0x9b9288, 13)
+    // Four cutaway walls with large city window on the north-east bay
+    let _ = put_box(mut w, -5.5, 1.50, 0.0, 0.20, 3.0, 8.2, 0xe8d9c5, 8, 2)
+    let _ = put_box(mut w, 5.5, 1.50, 0.0, 0.20, 3.0, 8.2, 0xe8d9c5, 8, 1)
+    let _ = put_box(mut w, 0.0, 1.50, 4.0, 11.2, 3.0, 0.20, 0xe8d9c5, 8, 3)
+    let _ = put_box(mut w, -2.5, 1.50, -4.0, 6.2, 3.0, 0.20, 0x7a483b, 8, 4)
+    let _ = put_box(mut w, 3.0, 0.45, -4.0, 4.8, 0.9, 0.20, 0x7a483b, 8, 4)
+    let _ = put_box(mut w, 3.0, 1.85, -3.95, 4.6, 1.9, 0.06, 0x3b5878, 11, 4)
+
+    // Espresso bar & pastry counter along north-west wall
+    let _ = put_box(mut w, -2.2, 0.50, -2.55, 4.6, 1.00, 0.85, 0x5c3c29, 9, 0)
+    let _ = put_box(mut w, -2.2, 1.03, -2.55, 4.7, 0.08, 0.92, 0xe9dfd0, 8, 0)
+    // Copper espresso machine & grinder
+    let _ = put_box(mut w, -3.3, 1.32, -2.60, 0.85, 0.50, 0.48, 0xc47943, 8, 0)
+    let _ = put_piece(mut w, kit.drum, kairo.transform(kairo.vec(-2.4, 1.28, -2.62), kairo.vec(0.22, 0.42, 0.22), 0.0), 0x2f2a29, 8, 0)
+    // Pastry glass display case
+    let _ = put_box(mut w, -0.8, 1.26, -2.55, 1.20, 0.40, 0.55, 0x9ec4c7, 8, 0)
+    // Menu board & shelving on back wall
+    let _ = put_box(mut w, -2.4, 2.05, -3.84, 3.2, 0.95, 0.08, 0x222930, 8, 4)
+    let _ = put_box(mut w, -2.4, 2.05, -3.79, 2.9, 0.72, 0.04, 0xd89f54, 16, 4)
+
+    // Three cafe seating tables across the floor
+    put_cafe_table(mut w, kit, -2.6, 0.9)
+    put_cafe_table(mut w, kit, 0.8, 0.9)
+    put_cafe_table(mut w, kit, 3.4, -0.9)
+
+    // Lounge bench along east wall (sittable!)
+    let bench = put_box(mut w, 4.75, 0.25, 1.4, 0.72, 0.50, 2.1, 0x3b6e5c, 8, 0)
+    let _ = put_box(mut w, 5.05, 0.68, 1.4, 0.14, 0.55, 2.1, 0x3b6e5c, 8, 0)
+    kairo.add_rest_point(mut w, bench, kairo.RestPoint {
+        approach: kairo.vec(-0.85, 0.0, 0.0),
+        hip: kairo.vec(-0.08, 0.50, 0.0),
+        yaw: 1.5707963267948966,
+        posture: .Sitting,
+    })
+
+    // Hanging warm lanterns (live local lights) and potted greenery
+    let _ = put_piece(mut w, kit.ball, kairo.transform(kairo.vec(-2.2, 2.38, -2.2), kairo.vec(0.42, 0.36, 0.42), 0.0), 0xffdb8e, 14, 0)
+    let _ = put_piece(mut w, kit.ball, kairo.transform(kairo.vec(0.8, 2.42, 0.6), kairo.vec(0.45, 0.38, 0.45), 0.0), 0xffdb8e, 14, 0)
+    let _ = put_piece(mut w, kit.ball, kairo.transform(kairo.vec(3.4, 2.40, -0.9), kairo.vec(0.42, 0.36, 0.42), 0.0), 0xffdb8e, 14, 0)
+    let _ = put_piece(mut w, kit.drum, kairo.transform(kairo.vec(-4.6, 0.25, 2.9), kairo.vec(0.55, 0.50, 0.55), 0.0), 0xbd6e4a, 8, 0)
+    let _ = put_piece(mut w, kit.ball, kairo.transform(kairo.vec(-4.6, 0.90, 2.9), kairo.vec(0.85, 0.85, 0.85), 0.0), 0x4d7d4c, 8, 0)
+    let _ = put_piece(mut w, kit.drum, kairo.transform(kairo.vec(4.6, 0.25, -3.1), kairo.vec(0.55, 0.50, 0.55), 0.0), 0xbd6e4a, 8, 0)
+    let _ = put_piece(mut w, kit.ball, kairo.transform(kairo.vec(4.6, 0.90, -3.1), kairo.vec(0.85, 0.85, 0.85), 0.0), 0x4d7d4c, 8, 0)
+
+    let cam = kairo.camera()
+    cam.focus = kairo.vec(0.0, 0.7, 0.0)
+    cam.yaw = 0.56
+    cam.pitch = 0.64
+    cam.radius = 12.6
+    cam.goal = 12.6
+    return LotScene {
+        lot: .RoasteryCafe,
+        overview: cam,
+        sky: kairo.vec(0.14, 0.13, 0.16),
+        spawn_pos: kairo.vec(-0.8, 0.0, -0.3),
+        npc_spots: [
+            kairo.vec(-2.0, 0.0, -1.35),
+            kairo.vec(0.6, 0.0, -1.35),
+            kairo.vec(2.1, 0.0, -0.1),
+            kairo.vec(-1.0, 0.0, 1.8),
+            kairo.vec(3.2, 0.0, 1.5),
+        ],
+        poi_pos: kairo.vec(-2.0, 0.0, -1.4),
+        poi_label: "NEAR ESPRESSO BAR - PRESS F FOR ESPRESSO",
+    }
+}
+
+priv fn put_workstation(mut w: kairo.World, x: f64, z: f64) {
+    let _ = put_box(mut w, x, 0.74, z, 1.55, 0.07, 0.76, 0xd8ccb8, 9, 0)
+    let _ = put_box(mut w, x - 0.68, 0.36, z, 0.08, 0.72, 0.66, 0x333c48, 8, 0)
+    let _ = put_box(mut w, x + 0.68, 0.36, z, 0.08, 0.72, 0.66, 0x333c48, 8, 0)
+    // Dual glowing code monitors
+    let _ = put_box(mut w, x - 0.34, 1.04, z - 0.18, 0.58, 0.36, 0.05, 0x1d2633, 8, 0)
+    let _ = put_box(mut w, x - 0.34, 1.04, z - 0.15, 0.50, 0.28, 0.02, 0x4fb8b2, 15, 0)
+    let _ = put_box(mut w, x + 0.34, 1.04, z - 0.18, 0.58, 0.36, 0.05, 0x1d2633, 8, 0)
+    let _ = put_box(mut w, x + 0.34, 1.04, z - 0.15, 0.50, 0.28, 0.02, 0x70a8e6, 15, 0)
+    // Office chair
+    let _ = put_box(mut w, x, 0.24, z + 0.78, 0.48, 0.44, 0.48, 0x394b63, 8, 0)
+    let _ = put_box(mut w, x, 0.66, z + 0.99, 0.48, 0.46, 0.08, 0x394b63, 8, 0)
+}
+
+priv fn build_kuroda_labs(mut w: kairo.World, kit: kairo.Kit) -> LotScene {
+    w.half_width = 5.8
+    w.half_depth = 3.9
+    // Cool slate tile floor + warm oak conference island rug
+    let _ = put_box(mut w, 0.0, -0.08, 0.0, 12.0, 0.16, 8.2, 0x7e8791, 13, 0)
+    put_ground_step(mut w, 2.8, 0.01, 0.5, 4.4, 0.02, 4.6, 0xc9a374, 7)
+
+    // Cutaway walls with panoramic city skyline glass
+    let _ = put_box(mut w, -5.9, 1.55, 0.0, 0.20, 3.1, 8.2, 0xd8dfe6, 8, 2)
+    let _ = put_box(mut w, 5.9, 1.55, 0.0, 0.20, 3.1, 8.2, 0xd8dfe6, 8, 1)
+    let _ = put_box(mut w, 0.0, 1.55, 4.0, 12.0, 3.1, 0.20, 0xd8dfe6, 8, 3)
+    let _ = put_box(mut w, -2.9, 1.55, -4.0, 6.2, 3.1, 0.20, 0x2d3744, 8, 4)
+    let _ = put_box(mut w, 3.0, 0.42, -4.0, 5.8, 0.84, 0.20, 0x2d3744, 8, 4)
+    let _ = put_box(mut w, 3.0, 1.90, -3.95, 5.6, 2.05, 0.06, 0x3b5878, 11, 4)
+
+    // Glowing server rack cabinets on north-west wall
+    for i in 0..3 {
+        let sx = -4.6 + i.to_f64() * 1.15
+        let _ = put_box(mut w, sx, 1.05, -3.35, 0.82, 2.10, 0.72, 0x242c37, 8, 0)
+        let _ = put_box(mut w, sx, 1.65, -2.97, 0.64, 0.10, 0.04, 0x37c4b8, 15, 0)
+        let _ = put_box(mut w, sx, 1.25, -2.97, 0.64, 0.10, 0.04, 0xe5a646, 15, 0)
+    }
+
+    // Two rows of dual-monitor developer workstations
+    put_workstation(mut w, -3.6, -0.8)
+    put_workstation(mut w, -1.2, -0.8)
+    put_workstation(mut w, -3.6, 1.7)
+    put_workstation(mut w, -1.2, 1.7)
+
+    // Oak conference table on east zone
+    let _ = put_box(mut w, 3.0, 0.75, 0.5, 2.5, 0.08, 1.25, 0xb8804e, 9, 0)
+    let _ = put_box(mut w, 2.0, 0.37, 0.5, 0.12, 0.74, 0.95, 0x2c3440, 8, 0)
+    let _ = put_box(mut w, 4.0, 0.37, 0.5, 0.12, 0.74, 0.95, 0x2c3440, 8, 0)
+    // Sittable lounge sofa near south-east corner
+    let sofa = put_box(mut w, 3.2, 0.24, 3.1, 2.2, 0.48, 0.82, 0x45607d, 8, 0)
+    let _ = put_box(mut w, 3.2, 0.66, 3.45, 2.2, 0.52, 0.16, 0x45607d, 8, 0)
+    kairo.add_rest_point(mut w, sofa, kairo.RestPoint {
+        approach: kairo.vec(0.0, 0.0, -0.92),
+        hip: kairo.vec(0.0, 0.48, -0.06),
+        yaw: 0.0,
+        posture: .Sitting,
+    })
+
+    // Overhead warm-white architectural pendants
+    let _ = put_piece(mut w, kit.ball, kairo.transform(kairo.vec(-2.4, 2.55, 0.4), kairo.vec(0.45, 0.35, 0.45), 0.0), 0xfff0cc, 14, 0)
+    let _ = put_piece(mut w, kit.ball, kairo.transform(kairo.vec(3.0, 2.55, 0.5), kairo.vec(0.48, 0.36, 0.48), 0.0), 0xfff0cc, 14, 0)
+
+    let cam = kairo.camera()
+    cam.focus = kairo.vec(0.0, 0.7, 0.0)
+    cam.yaw = -0.58
+    cam.pitch = 0.64
+    cam.radius = 13.0
+    cam.goal = 13.0
+    return LotScene {
+        lot: .KurodaLabs,
+        overview: cam,
+        sky: kairo.vec(0.10, 0.14, 0.21),
+        spawn_pos: kairo.vec(0.7, 0.0, -0.2),
+        npc_spots: [
+            kairo.vec(0.2, 0.0, -2.0),
+            kairo.vec(-2.2, 0.0, -2.1),
+            kairo.vec(1.5, 0.0, -1.6),
+            kairo.vec(4.6, 0.0, -1.0),
+            kairo.vec(1.0, 0.0, 1.8),
+        ],
+        poi_pos: kairo.vec(-1.2, 0.0, 0.4),
+        poi_label: "NEAR DEV WORKSTATIONS - PRESS F TO PAIR CODE (+50% XP)",
+    }
+}
+
+priv fn build_sakura_plaza(mut w: kairo.World, kit: kairo.Kit) -> LotScene {
+    w.half_width = 6.3
+    w.half_depth = 4.8
+    // Broad stone plaza deck
+    let _ = put_box(mut w, 0.0, -0.08, 0.0, 13.0, 0.16, 10.0, 0xbdb7aa, 13, 0)
+    // Two-tier stepped stone terrace in the center (exercising engine multi-height stepped floors!)
+    put_ground_step(mut w, 0.0, 0.10, 0.0, 5.6, 0.20, 4.4, 0xcac3b5, 13)
+    put_ground_step(mut w, 0.0, 0.19, 0.0, 3.6, 0.38, 2.8, 0xd9d2c4, 13)
+
+    // Central water fountain monument on top of the stepped terrace
+    let _ = put_piece(mut w, kit.drum, kairo.transform(kairo.vec(0.0, 0.60, 0.0), kairo.vec(1.75, 0.44, 1.75), 0.0), 0x8e959c, 8, 0)
+    let _ = put_piece(mut w, kit.drum, kairo.transform(kairo.vec(0.0, 0.78, 0.0), kairo.vec(1.48, 0.12, 1.48), 0.0), 0x4ca9c7, 8, 0)
+    let _ = put_piece(mut w, kit.drum, kairo.transform(kairo.vec(0.0, 1.12, 0.0), kairo.vec(0.32, 0.85, 0.32), 0.0), 0xaab0b5, 8, 0)
+    let _ = put_piece(mut w, kit.ball, kairo.transform(kairo.vec(0.0, 1.65, 0.0), kairo.vec(0.46, 0.46, 0.46), 0.0), 0x73d0ea, 15, 0)
+
+    // Perimeter low stone borders (no full enclosing walls -> sunlit open plaza!)
+    let _ = put_box(mut w, 0.0, 0.28, -4.95, 13.0, 0.56, 0.22, 0x8a8377, 8, 0)
+    let _ = put_box(mut w, -6.45, 0.28, 0.0, 0.22, 0.56, 10.0, 0x8a8377, 8, 0)
+    let _ = put_box(mut w, 6.45, 0.28, 0.0, 0.22, 0.56, 10.0, 0x8a8377, 8, 0)
+
+    // Blooming sakura and green plaza trees at the four corners
+    put_tree(mut w, kit, -4.8, -3.5, 0x5c8c58, 0xf2b5c4)
+    put_tree(mut w, kit, 4.8, -3.5, 0x5c8c58, 0xf5c2ce)
+    put_tree(mut w, kit, -4.8, 3.4, 0x4f7f4e, 0x74a369)
+    put_tree(mut w, kit, 4.8, 3.4, 0x5c8c58, 0xf2b5c4)
+
+    // Warm plaza lampposts
+    put_lamp_post(mut w, kit, -3.4, -2.5)
+    put_lamp_post(mut w, kit, 3.4, -2.5)
+    put_lamp_post(mut w, kit, -3.4, 2.6)
+    put_lamp_post(mut w, kit, 3.4, 2.6)
+
+    // Two sittable oak park benches facing the fountain
+    let b1 = put_box(mut w, -4.4, 0.24, 0.0, 0.64, 0.48, 1.9, 0xa87043, 9, 0)
+    let _ = put_box(mut w, -4.70, 0.64, 0.0, 0.10, 0.46, 1.9, 0xa87043, 9, 0)
+    kairo.add_rest_point(mut w, b1, kairo.RestPoint {
+        approach: kairo.vec(0.82, 0.0, 0.0),
+        hip: kairo.vec(0.06, 0.48, 0.0),
+        yaw: -1.5707963267948966,
+        posture: .Sitting,
+    })
+    let b2 = put_box(mut w, 4.4, 0.24, 0.0, 0.64, 0.48, 1.9, 0xa87043, 9, 0)
+    let _ = put_box(mut w, 4.70, 0.64, 0.0, 0.10, 0.46, 1.9, 0xa87043, 9, 0)
+    kairo.add_rest_point(mut w, b2, kairo.RestPoint {
+        approach: kairo.vec(-0.82, 0.0, 0.0),
+        hip: kairo.vec(-0.06, 0.48, 0.0),
+        yaw: 1.5707963267948966,
+        posture: .Sitting,
+    })
+
+    // Small market / tea kiosk along north border
+    let _ = put_box(mut w, 0.0, 0.52, -3.75, 2.6, 1.04, 0.90, 0x6b4733, 9, 0)
+    let _ = put_box(mut w, 0.0, 2.25, -3.75, 2.9, 0.16, 1.35, 0x3b6e68, 8, 0)
+    let _ = put_box(mut w, -1.2, 1.35, -3.75, 0.10, 1.70, 0.10, 0x4c3428, 9, 0)
+    let _ = put_box(mut w, 1.2, 1.35, -3.75, 0.10, 1.70, 0.10, 0x4c3428, 9, 0)
+
+    let cam = kairo.camera()
+    cam.focus = kairo.vec(0.0, 0.6, 0.0)
+    cam.yaw = 0.62
+    cam.pitch = 0.58
+    cam.radius = 14.2
+    cam.goal = 14.2
+    return LotScene {
+        lot: .SakuraPlaza,
+        overview: cam,
+        sky: kairo.vec(0.54, 0.72, 0.86),
+        spawn_pos: kairo.vec(0.0, 0.0, 3.4),
+        npc_spots: [
+            kairo.vec(-2.2, 0.20, 1.4),
+            kairo.vec(2.2, 0.20, 1.4),
+            kairo.vec(-2.2, 0.20, -1.4),
+            kairo.vec(2.2, 0.20, -1.4),
+            kairo.vec(0.0, 0.0, -2.6),
+            kairo.vec(-3.2, 0.0, 0.0),
+            kairo.vec(3.2, 0.0, 0.0),
+        ],
+        poi_pos: kairo.vec(0.0, 0.38, 1.2),
+        poi_label: "AT SAKURA FOUNTAIN - PRESS F TO RELAX",
+    }
+}
+
+// Pure builder for any visitable Empire lot using shared GPU primitives in `kit`.
+pub fn build_lot_scene(lot: LotKind, mut w: kairo.World, kit: kairo.Kit) -> LotScene {
+    w = kairo.world()
+    match lot {
+        .HomeStudio => {
+            let overview = kairo.apartment_with_kit(mut w, kit)
+            return LotScene {
+                lot: .HomeStudio,
+                overview,
+                sky: kairo.vec(0.11, 0.15, 0.20),
+                spawn_pos: kairo.vec(0.0, 0.0, 0.0),
+                npc_spots: [
+                    kairo.vec(-1.2, 0.0, 0.4),
+                    kairo.vec(0.6, 0.0, -0.6),
+                    kairo.vec(-2.4, 0.0, -1.6),
+                ],
+                poi_pos: kairo.vec(-2.6, 0.0, -2.0),
+                poi_label: "",
+            }
+        },
+        .RoasteryCafe => return build_roastery_cafe(mut w, kit),
+        .KurodaLabs => return build_kuroda_labs(mut w, kit),
+        .SakuraPlaza => return build_sakura_plaza(mut w, kit),
+    }
+}
+
+// Build a visitable lot and optionally apply a custom Studio layout JSON file.
+pub fn build_lot(lot: LotKind, mut w: kairo.World, kit: kairo.Kit, layout_path: Option<str>) -> Result<LotScene, str> needs { std.sys.Fs } {
+    let scene = build_lot_scene(lot, mut w, kit)
+    if lot == .HomeStudio {
+        if layout_path is .Some(lp) && !lp.is_empty() {
+            let exists = try { std.sys.Fs.exists(lp)? } catch { std.sys.IoError { .. } => false }
+            if exists && !kairo.load_full_layout(mut w, kit, lp) {
+                return .Err("invalid layout")
+            }
+        }
+    }
+    return .Ok(scene)
+}

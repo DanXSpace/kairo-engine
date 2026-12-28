@@ -14,7 +14,7 @@
 * Group placement, rotation and scaling validate destination overlap atomically using a 2D `SpatialGrid` broadphase, with no swept continuous collision. Some architectural items are fixed.
 * `AssetRegistry` supports procedural meshes and runtime ASCII Wavefront OBJ import (`parse_obj_mesh`, `KAIRO_OBJ`), without texture-mapped PBR material files, glTF, or skeletal animation playback. There is no rigid-body physics solver.
 * The walker supports exact local-space OBB capsule collision, multi-height stepped floors (up to 28 cm step-up), and pure Blood A* navigation (`engine/nav.blood`), though limbs can still clip near tight obstacles and only the middle sofa seat and left side of the bed have rest interaction points.
-* Empire currently runs a single playable apartment household with unloaded background city households; multi-lot neighborhood streaming is planned for Milestone 8.
+* Empire currently runs a single-resident player household across 4 visitable neighborhood lots with 5 scheduled city residents and 3 background households; multi-resident player households and editable non-studio lots remain future work.
 
 ## Exit status
 
