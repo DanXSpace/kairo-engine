@@ -27,4 +27,13 @@ make smoke
 * The native compilation step could not locate X11/Xutil.h with C_INCLUDE_PATH alone. On the original test server BLOOD_CC points to a local wrapper invoking clang-21 with -I and -L paths to extracted Ubuntu development files. Standard system installations should use normal Clang discovery.
 * [FFI](https://github.com/anomalyco/blood/blob/v0.0.25/docs/guide/ffi.md) works with an extern service, explicit symbol grants and platform Link. Native.upload takes three synchronous borrowed slices and passes three pointer and size_t pairs. The bridge never retains Blood addresses. Full rendering and pixel tests exercise this ABI.
 * [Language skill](https://github.com/anomalyco/blood/blob/v0.0.25/skills/blood/SKILL.md), [guide](https://github.com/anomalyco/blood/tree/v0.0.25/docs/guide), std/math.blood, std/vec.blood, pkg/pty and examples/c-host informed the implementation. Parameters borrow by default. Exclusive parameters and call sites use mut. Owned storage moves. Copies of larger value types warrant review with blood lint. Effects use needs, fails and root provide. The renderer stays on one thread. PoolTasks and deterministic VM scheduling have different semantics.
+* The VM test engine has a step budget. A test that exceeds it reports `the VM stopped without a verdict (trap 7)`, while the native engine passes. This test alone in a new package passes with 1,000,000 iterations and stops with 10,000,000. Split long tests instead of shortening them.
+
+  ```blood
+  test "loop" {
+      let n: u64 = 0
+      for i in 0..10000000 { n += i }
+      assert n > 0
+  }
+  ```
 * The initial temporary C++ translator was removed after genuine Blood verification. No current build uses it.

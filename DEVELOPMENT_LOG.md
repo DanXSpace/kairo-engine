@@ -156,7 +156,7 @@
 
 * The eased ground height from the previous entry was wrong away from a straight climb. Turning onto the plaza terrace put a shoe 18 cm inside the step, and stopping just short of it left both shoes 10 cm in the air. The body now eases towards the lowest floor under the standing soles, now and ten ticks ahead, and a shoe on higher ground bends its knee. The simple rig, the skinned rig and the simple crowd share one leg solve.
 * All 72 routes between plaza spots, and 8,000 ticks of random turns and stops per rig at both speeds, show no sole center below the floor. This checked only the center of each sole and too few resting places, see the next entry. While stepping down on a route the lower shoe leaves the floor by at most 4.1 cm. Sharp random turns off a step at a run reach 12 cm. The body moves at most 3.2 cm per tick walking and 4.7 cm running. The highest running value occurs when the fountain stops a run during a climb.
-* New tests cover turning onto a step, stopping short, stepping down and real routes. Each fails on the previous version. The route test uses three routes per spot because the VM stopped without a verdict on the full set.
+* New tests cover turning onto a step, stopping short, stepping down and real routes. Each fails on the previous version. The route test uses three routes per spot because the full set exceeds the VM engine's step budget, reproduced alone in BLOOD_NOTES.md.
 * The glTF loader refuses sparse accessors only where it reads them. Files whose unused data or morph targets are sparse load again.
 * Compared old and new frames of the skinned resident climbing and descending. Fixed room, editor and lot captures are pixel-identical, so none were refreshed.
 * Official Blood 0.0.25 (store #e480e909) passed all 86 tests in native debug, native release and the VM with zero lint findings. Debug and release smoke, X11 readback and the SDL3 Vulkan probe passed on Radeon RX 9070 XT with Mesa 26.3.1-arch1.3. Benchmarks were not rerun.
@@ -170,3 +170,15 @@
 * The glTF loader refuses drawn vertex colors other than white, emissive materials, skins and nonzero morph weights. They previously loaded and drew without them.
 * New tests cover knee direction, bone lengths, resting beside steps, seated shoes, sparse data in every attribute, layout rollback, and all 316 apartment colliders against values recorded from origin/main. Reversed knees, wrong bone lengths, a larger bathtub, ignored sparse data and a disabled shuffle each fail a test.
 * Official Blood 0.0.25 (store #e480e909) passed all 96 tests in native debug, native release and the VM with zero lint findings. Debug and release smoke, X11 readback and the SDL3 Vulkan probe passed on Radeon RX 9070 XT with Mesa 26.3.1-arch1.3. Benchmarks were not rerun.
+
+## 2026-12-28 · Gradual shoes on every turn and one shared leg model
+
+* A review showed that shoes could still jump 10 to 20 cm in one tick: on 5 of 9,170 random straight walks, 3 of 9,170 runs, some stops beside a step and most sharp turns onto one. The look-ahead held the stride constant although it grows and shrinks. It now follows the real stride. When a turn or stop still brings a shoe over a step without warning, the walker waits until that shoe is lifted, four ticks for a plaza step.
+* Repeating those walks gives no jumps. Over 72 plaza routes, 12 random walks and 500 random starts beside the terrace per rig (150 for the crowd), walking and running, no shoe moves more than 4.1 cm in a tick, the body no more than 4.1 cm, and no shoe overlaps a step. Both shoes are still more than 5 cm off the ground in about 1 percent of ticks.
+* A resident stopping at an outer terrace corner could keep a shoe over the edge, because the shuffle tried four directions within a short distance. It now tries eight within 40 cm. None of 27,648 stands around a corner of each tier overhang. 121 of the 13,824 on the lower tier did before.
+* `engine/legs.blood` replaces three copies of the leg posing steps and the proportions repeated in the walker.
+* White vertex colors with a low alpha load again on opaque materials, where alpha has no effect.
+* New tests cover steady walks, stops, corners, sitting on the plaza bench and vertex alpha. All but the bench test fail on the previous version. The bench test fails when seated knees bend backwards. The terrace tests share one check of body, shoe and sole movement.
+* Isolated the VM stop on long tests. It is a step budget, see BLOOD_NOTES.md.
+* Compared frames of the skinned resident turning onto a step. Fixed room, editor and lot captures match the previous commit, so none were refreshed.
+* Official Blood 0.0.25 (store #e480e909) passed all 104 tests in native debug, native release and the VM with zero lint findings. Debug and release smoke, X11 readback and the SDL3 Vulkan probe passed on Radeon RX 9070 XT with Mesa 26.3.1-arch1.3. Benchmarks were not rerun.
