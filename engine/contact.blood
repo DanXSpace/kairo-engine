@@ -6,7 +6,7 @@ pub fn bake_contacts(w: World, mut pixels: Vec<u8>) {
     pixels = Vec.filled(65536, 255)
     for i in 0..w.slots.len() {
         let shape = w.visuals[i].mesh.shape
-        if !w.slots[i].alive || w.visuals[i].mesh.count == 0 || shape is .Ground || w.visuals[i].material.mode == 20 {
+        if !is_solid(w, i) {
             continue
         }
         let t = world_pose(w, i, 0.0)

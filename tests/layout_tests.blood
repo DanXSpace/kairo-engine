@@ -92,3 +92,22 @@ test "fitted appliances preserve version one placements in the kitchen aisle" {
     assert decode_layout(mut fresh, "{\"version\":1,\"groups\":[{\"id\":\"nightstand\",\"x\":-3.2,\"y\":0.30,\"z\":-2.42}]}")
     assert !decode_layout(mut fresh, "{\"version\":1,\"groups\":[{\"id\":\"nightstand\",\"x\":-3.2,\"y\":0.30,\"z\":-2.8}]}")
 }
+
+test "kitchen layouts allow shades above the counter but block the counter itself" {
+    let lamp = "{\"version\":1,\"groups\":[],\"spawned\":[{\"id\":\"lamp_1\",\"kind\":\"lamp\",\"x\":-3.5,\"y\":0.04,\"z\":-2.59,\"yaw\":0.0,\"scale\":1.0}]}"
+    let angled = lamp.replace("-2.59","-2.5").replace("\"yaw\":0.0","\"yaw\":0.7853981634")
+    let plant = "{\"version\":1,\"groups\":[],\"spawned\":[{\"id\":\"plant_1\",\"kind\":\"plant\",\"x\":-3.5,\"y\":0.19,\"z\":-2.5,\"yaw\":0.0,\"scale\":1.0}]}"
+    let g = geometry()
+    let kit = apartment_kit(mut g)
+    for i in 0..2 {
+        if i == 1 {
+            kit.cooktop = kit.bevel
+            kit.fridge = kit.bevel
+        }
+        let w = world()
+        let _ = apartment_with_kit(mut w,kit)
+        assert decode_full_layout(mut w,kit,lamp)
+        assert decode_full_layout(mut w,kit,angled)
+        assert !decode_full_layout(mut w,kit,plant)
+    }
+}

@@ -91,7 +91,7 @@ priv fn group_clear(w: World, group: u64) -> bool {
     let sg = build_solid_grid(w, group)
     let hits: Vec<u64> = []
     for i in 0..w.slots.len() {
-        if w.slots[i].alive && w.slots[i].group == group && w.visuals[i].mesh.count > 0 {
+        if w.slots[i].group == group && has_collider(w, i) {
             let a = occupied(world_pose(w, i, 0.0), false)
             if a.low.x < -w.half_width || a.low.z < -w.half_depth || a.high.x > w.half_width || a.high.z > w.half_depth {
                 return false

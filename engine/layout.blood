@@ -95,7 +95,7 @@ pub fn apply_layout(mut w: World, layout: SceneLayout) -> bool {
     }
     for i in 0..w.slots.len() {
         let gi = w.slots[i].group
-        if !w.slots[i].alive || gi == 0 || w.visuals[i].mesh.count == 0 || w.visuals[i].mesh.shape is .Ground {
+        if gi == 0 || !is_solid(w, i) {
             continue
         }
         let di = deltas[gi - 1]
@@ -109,7 +109,7 @@ pub fn apply_layout(mut w: World, layout: SceneLayout) -> bool {
         }
         for j in 0..w.slots.len() {
             let gj = w.slots[j].group
-            if !w.slots[j].alive || gj == gi || w.visuals[j].mesh.count == 0 || w.visuals[j].mesh.shape is .Ground {
+            if gj == gi || !is_solid(w, j) {
                 continue
             }
             let b = occupied(moved_world_pose(w, j, deltas, turns), false)

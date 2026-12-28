@@ -41,7 +41,7 @@ pub fn place_copy(mut w: World, source: Entity, ray: Ray) -> Entity {
         return source
     }
     for i in 0..w.slots.len() {
-        if visible(w, i) && !(w.visuals[i].mesh.shape is .Ground) {
+        if !w.slots[i].hidden && is_solid(w, i) {
             let bounds = occupied(world_pose(w, i, 0.0), w.visuals[i].spin != 0.0)
             if intersects(candidate, bounds) {
                 return source
@@ -91,7 +91,7 @@ priv fn build_solid_grid(w: World, skip_group: u64) -> SolidGrid {
     let max_z = 0.0
     let have = false
     for j in 0..w.slots.len() {
-        if w.slots[j].alive && w.slots[j].group != skip_group && w.visuals[j].mesh.count > 0 && !(w.visuals[j].mesh.shape is .Ground) {
+        if w.slots[j].group != skip_group && is_solid(w, j) {
             let b = occupied(world_pose(w, j, 0.0), false)
             bounds.push(b)
             if !have {
@@ -138,7 +138,7 @@ pub fn translate_group(mut w: World, group: u64, delta: Vec3) -> bool {
     let sg = build_solid_grid(w, group)
     let hits: Vec<u64> = []
     for i in 0..w.slots.len() {
-        if w.slots[i].alive && w.slots[i].group == group && w.visuals[i].mesh.count > 0 {
+        if w.slots[i].group == group && has_collider(w, i) {
             let b = occupied(world_pose(w, i, 0.0), false)
             let a = Bounds { low: add(b.low, shift), high: add(b.high, shift) }
             if a.low.x < -w.half_width || a.low.z < -w.half_depth || a.high.x > w.half_width || a.high.z > w.half_depth {
@@ -183,7 +183,7 @@ pub fn rotate_group(mut w: World, group: u64, delta_yaw: f64) -> bool {
     let sg = build_solid_grid(w, group)
     let hits: Vec<u64> = []
     for i in 0..w.slots.len() {
-        if w.slots[i].alive && w.slots[i].group == group && w.visuals[i].mesh.count > 0 {
+        if w.slots[i].group == group && has_collider(w, i) {
             let wp = world_pose(w, i, 0.0)
             let p = add(anchor, rotate(dq, sub(wp.position, anchor)))
             let candidate = Transform { position: p, rotation: mul_quat(dq, wp.rotation), size: wp.size }
@@ -234,7 +234,7 @@ pub fn scale_group(mut w: World, group: u64, factor: f64) -> bool {
     let sg = build_solid_grid(w, group)
     let hits: Vec<u64> = []
     for i in 0..w.slots.len() {
-        if w.slots[i].alive && w.slots[i].group == group && w.visuals[i].mesh.count > 0 {
+        if w.slots[i].group == group && has_collider(w, i) {
             let wp = world_pose(w, i, 0.0)
             let p = add(base, scale(sub(wp.position, base), factor))
             let candidate = Transform { position: p, rotation: wp.rotation, size: scale(wp.size, factor) }
@@ -283,7 +283,7 @@ pub fn group_bounds(w: World, group: u64) -> Option<Bounds> {
     let low = vec(0.0, 0.0, 0.0)
     let high = vec(0.0, 0.0, 0.0)
     for i in 0..w.slots.len() {
-        if w.slots[i].alive && w.slots[i].group == group && w.visuals[i].mesh.count > 0 {
+        if w.slots[i].group == group && has_collider(w, i) {
             let b = occupied(world_pose(w, i, 0.0), false)
             if !found {
                 low = b.low

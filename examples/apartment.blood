@@ -216,30 +216,41 @@ priv fn shell(mut w: World) {
 }
 
 priv fn kitchen(mut w: World, kit: Kit) {
+    // The original parts define version 1 placement, contact and walking
+    // volumes, including the clear space above the countertop.
+    let start = w.slots.len()
+    kitchen_units(mut w,kit)
+    let fitted = kit.cooktop.count > 0
+    if fitted {
+        for i in start..w.slots.len() { w.slots[i].role = .CollisionOnly }
+    }
+    let upper = w.slots.len()
     for i in 0..6 {
         let x = -4.47 + i.to_f64()*0.62
-        if kit.cooktop.count == 0 {
-            panel(mut w, x, 0.44, -3.19, 0.605, 0.86, 0.78, 0x997054, 9)
-            panel(mut w, x, 0.77, -2.79, 0.33, 0.033, 0.044, 0x342f29, 8)
-        }
-        let upper = w.slots.len()
         panel(mut w, x, 2.07, -3.37, 0.606, 0.78, 0.44, 0xeedec0, 8)
-        if kit.cooktop.count > 0 {
+    }
+    panel(mut w, -2.92, 1.66, -3.23, 3.72, 0.05, 0.14, 0xffdd94, 15)
+    let models = w.slots.len()
+    if fitted {
+        for i in 0..6 {
+            let x = -4.47 + i.to_f64()*0.62
             bevel_panel(mut w,kit,x,1.76,-3.138,0.20,0.016,0.034,0x957751,17)
         }
-        wall_parts(mut w, upper, 4)
-    }
-    let strip = w.slots.len()
-    panel(mut w, -2.92, 1.66, -3.23, 3.72, 0.05, 0.14, 0xffdd94, 15)
-    if kit.cooktop.count > 0 {
         panel(mut w,-2.92,1.31,-3.586,3.76,0.74,0.042,0x97aca3,26)
     }
-    wall_parts(mut w, strip, 4)
-    if kit.cooktop.count > 0 {
-        // Keep the aisle clear up to the original cabinet faces for saved layouts.
+    wall_parts(mut w, upper, 4)
+    if fitted {
         piece(mut w,kit.cooktop,transform(vec(-2.92,0.725,-3.195),vec(3.70,1.45,0.79),0.0),0xffffff,23)
         piece(mut w,kit.fridge,transform(vec(-5.29,1.03,-3.16),vec(0.88,2.06,0.82),0.0),0xffffff,23)
-        return
+        for i in models..w.slots.len() { w.slots[i].role = .VisualOnly }
+    }
+}
+
+priv fn kitchen_units(mut w: World, kit: Kit) {
+    for i in 0..6 {
+        let x = -4.47 + i.to_f64()*0.62
+        panel(mut w, x, 0.44, -3.19, 0.605, 0.86, 0.78, 0x997054, 9)
+        panel(mut w, x, 0.77, -2.79, 0.33, 0.033, 0.044, 0x342f29, 8)
     }
     bevel_panel(mut w, kit, -2.92, 0.91, -3.18, 3.78, 0.10, 0.84, 0xf7f2e8, 19)
     bevel_panel(mut w, kit, -5.29, 1.03, -3.16, 0.88, 2.06, 0.82, 0x566363, 17)
