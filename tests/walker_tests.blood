@@ -355,6 +355,34 @@ test "both skinned soles clear the rug throughout sitting and standing up" {
     assert a.blend == 0.0
 }
 
+test "both rigs rest their shoes on the rug when seated on the sofa" {
+    let w = world()
+    let g = geometry()
+    let kit = apartment_kit(mut g)
+    let _ = apartment_with_kit(mut w,kit)
+    for skinned in [false,true] {
+        let a = walker()
+        assert enter_walk(mut a,w)
+        a.feet = vec(-2.33,0.0,1.46)
+        a.yaw = 1.570796
+        interact(mut a)
+        assert a.posture == .Sitting
+        walk(mut a,vec(0.0,0.0,0.0),20,false)
+        assert a.blend == 1.0
+        for foot in 0..2 {
+            let sole = vec(0.0,0.0,0.0)
+            if skinned {
+                dress_resident(mut a,kit.bevel)
+                sole = skin_sole(a.body.skins[0],foot)
+            } else {
+                resident(mut a,kit.ball)
+                sole = add(a.body.poses[9+foot*7].position,vec(0.0,-0.063,0.0))
+            }
+            assert (sole.y-floor_at(a,sole.x,sole.z)).abs() < 0.0001
+        }
+    }
+}
+
 test "posed skins cull outside the camera but retain crossing limbs and offscreen shadows" {
     let view: Option<Frustum> = .Some(frustum_from_vp(orthographic(2.0,1.0,0.1,10.0)))
     let a = walker()

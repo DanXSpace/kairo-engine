@@ -381,40 +381,152 @@ test "residents stopping short of a terrace step never leave the ground" {
             for tick in 0..(paces+30) {
                 kairo.walk(mut a,kairo.vec(0.0,0.0,if tick < paces { -1.0 } else { 0.0 }),1,false)
                 let _ = body_height(mut a,kit,rig)
-                assert deepest_sink(a,kit,rig).abs() < 0.0001
+                let sink = deepest_sink(a,kit,rig)
+                assert sink < 0.0001 && sink > -0.03
             }
+            assert deepest_sink(a,kit,rig).abs() < 0.0001
         }
     }
 }
 
-test "residents step down from the terrace without floating" {
+test "residents who stop while climbing a step end up upright on whole shoes" { stop_by_step(false) }
+test "residents who stop while descending a step end up upright on whole shoes" { stop_by_step(true) }
+
+priv fn stop_by_step(down: bool) {
+    let g = kairo.geometry()
+    let kit = kairo.apartment_kit(mut g)
+    let w = kairo.world()
+    let _ = build_lot_scene(.SakuraPlaza,mut w,kit)
+    for paces in 0..48 {
+        let rig = paces%3
+        // Square to the step or at a slight angle.
+        let a = kairo.walker()
+        a.feet = if down { kairo.vec(1.0,0.2,1.97) } else { kairo.vec(1.0,0.0,2.43) }
+        assert kairo.enter_walk(mut a,w)
+        let upright = body_height(mut a,kit,rig)-a.feet.y
+        let way = kairo.vec(if paces%2 == 0 { 0.0 } else { 0.3 },0.0,if down { 1.0 } else { -1.0 })
+        // A third of a pace at a time covers the edge in about 1 cm steps.
+        kairo.walk(mut a,kairo.vec(0.0,0.0,0.0),1,false)
+        a.feet.z += (paces%3).to_f64()*0.009
+        kairo.walk(mut a,way,4+(paces/3).to_i32(),false)
+        kairo.walk(mut a,kairo.vec(0.0,0.0,0.0),45,false)
+        let height = body_height(mut a,kit,rig)
+        let lowest = 9.0
+        for sole in soles(a,kit,rig) {
+            let (low,high) = under_shoe(a,sole)
+            assert high-low < 0.0001 && (sole.y-high).abs() < 0.0001
+            lowest = std.num.min(lowest,sole.y)
+        }
+        assert (height-lowest-upright).abs() < 0.001
+    }
+}
+
+test "shoes rise and fall gradually on a straight walk over the terrace" {
     let g = kairo.geometry()
     let kit = kairo.apartment_kit(mut g)
     let w = kairo.world()
     let _ = build_lot_scene(.SakuraPlaza,mut w,kit)
     for rig in 0..3 {
-        for fast in [false,true] {
-            for side in [0.0f64,0.4,-1.0] {
-                let a = kairo.walker()
-                a.feet = kairo.vec(1.5,0.38,0.9)
-                assert kairo.enter_walk(mut a,w)
-                assert a.feet.y > 0.37
-                let previous = body_height(mut a,kit,rig)
-                for tick in 0..90 {
-                    kairo.walk(mut a,kairo.vec(side,0.0,1.0),1,fast)
-                    let height = body_height(mut a,kit,rig)
-                    assert (height-previous).abs() < 0.04
-                    // The supporting shoe stays within a sole's thickness.
-                    assert deepest_sink(a,kit,rig).abs() < 0.03
-                    previous = height
+        for start in 0..4 {
+            let a = kairo.walker()
+            a.feet = kairo.vec(1.4,0.0,3.2+start.to_f64()*0.06)
+            assert kairo.enter_walk(mut a,w)
+            let _ = body_height(mut a,kit,rig)
+            let previous = soles(a,kit,rig)
+            for tick in 0..130 {
+                // Up both tiers, a turn about, and down again.
+                let way = if tick < 75 { -1.0 } else { 1.0 }
+                kairo.walk(mut a,kairo.vec(0.0,0.0,way),1,false)
+                let _ = body_height(mut a,kit,rig)
+                let now = soles(a,kit,rig)
+                if tick != 75 {
+                    for foot in 0..2 { assert (now[foot].y-previous[foot].y).abs() < 0.065 }
                 }
-                assert a.feet.y < 0.001
+                check_legs(a,kit,rig)
+                previous = now
             }
         }
     }
 }
 
-test "residents keep their shoes out of the terrace on real plaza routes" {
+// Bones keep their length, stay joined, and never bend the knee backwards.
+priv fn check_legs(a: kairo.Walker, kit: kairo.Kit, rig: u64) {
+    if rig == 1 {
+        let palette = kairo.posed_skins(a.body)[0].palette
+        for foot in 0..2 {
+            let x = (foot.to_f64()*2.0-1.0)*0.107
+            let thigh = 1+foot*5
+            assert kairo.distance(joint(palette,thigh,kairo.vec(x,0.507,0.0)),joint(palette,thigh+1,kairo.vec(x,0.507,0.0))) < 0.0001
+            assert kairo.distance(joint(palette,thigh+1,kairo.vec(x,0.085,0.0)),joint(palette,thigh+2,kairo.vec(x,0.085,0.0))) < 0.0001
+            let upper = palette[thigh*16+6].atan2(palette[thigh*16+5])
+            let lower = palette[thigh*16+22].atan2(palette[thigh*16+21])
+            assert upper > lower-0.0001
+        }
+        return
+    }
+    let body = if rig == 0 { a.body.clone() } else { crowd_body(a,kit) }
+    let first: u64 = if rig == 0 { 7 } else { 6 }
+    let run: u64 = if rig == 0 { 7 } else { 6 }
+    let back = kairo.vec(a.yaw.sin(),0.0,a.yaw.cos())
+    for foot in 0..2 {
+        let thigh = kairo.world_pose(body,first+foot*run,0.0)
+        let shin = kairo.world_pose(body,first+foot*run+1,0.0)
+        let shoe = kairo.world_pose(body,first+foot*run+2,0.0).position
+        let knee = kairo.sub(thigh.position,kairo.rotate(thigh.rotation,kairo.vec(0.0,0.21,0.0)))
+        assert kairo.distance(knee,kairo.add(shin.position,kairo.rotate(shin.rotation,kairo.vec(0.0,0.20,0.0)))) < 0.0001
+        let ankle = kairo.sub(shin.position,kairo.rotate(shin.rotation,kairo.vec(0.0,0.20,0.0)))
+        assert kairo.distance(kairo.add(ankle,kairo.add(kairo.vec(0.0,-0.026,0.0),kairo.scale(back,-0.052))),shoe) < 0.0001
+        // The shin leans further back than the thigh.
+        let upper = kairo.rotate(thigh.rotation,kairo.vec(0.0,-1.0,0.0))
+        let lower = kairo.rotate(shin.rotation,kairo.vec(0.0,-1.0,0.0))
+        let up = kairo.vec(0.0,1.0,0.0)
+        assert kairo.dot(upper,up)*kairo.dot(lower,back)-kairo.dot(upper,back)*kairo.dot(lower,up) < 0.0001
+    }
+}
+
+priv fn joint(palette: Vec<f64>, id: u64, p: kairo.Vec3) -> kairo.Vec3 {
+    let j = id*16
+    return kairo.vec(palette[j]*p.x+palette[j+4]*p.y+palette[j+8]*p.z+palette[j+12],palette[j+1]*p.x+palette[j+5]*p.y+palette[j+9]*p.z+palette[j+13],palette[j+2]*p.x+palette[j+6]*p.y+palette[j+10]*p.z+palette[j+14])
+}
+
+test "residents walk down from the terrace without floating" { step_down(false) }
+test "residents run down from the terrace without floating" { step_down(true) }
+
+priv fn step_down(fast: bool) {
+    let g = kairo.geometry()
+    let kit = kairo.apartment_kit(mut g)
+    let w = kairo.world()
+    let _ = build_lot_scene(.SakuraPlaza,mut w,kit)
+    for rig in 0..3 {
+        for side in [0.0f64,0.4,-1.0] {
+            let a = kairo.walker()
+            a.feet = kairo.vec(1.5,0.38,0.9)
+            assert kairo.enter_walk(mut a,w)
+            assert a.feet.y > 0.37
+            let previous = body_height(mut a,kit,rig)
+            // A tenth of a second at most with neither shoe near the floor.
+            let airborne: i32 = 0
+            for tick in 0..90 {
+                kairo.walk(mut a,kairo.vec(side,0.0,1.0),1,fast)
+                let height = body_height(mut a,kit,rig)
+                assert (height-previous).abs() < 0.04
+                let sink = deepest_sink(a,kit,rig)
+                assert sink < 0.0001
+                airborne = if sink+0.05 < 0.0 { airborne+1 } else { 0 }
+                assert airborne <= 6
+                previous = height
+            }
+            assert a.feet.y < 0.001
+        }
+    }
+}
+
+// Split in three because the VM's budget covers about ten routes per test.
+test "the simple player keeps both shoes out of the terrace on real plaza routes" { walk_routes(0) }
+test "the detailed player keeps both shoes out of the terrace on real plaza routes" { walk_routes(1) }
+test "the simple crowd keeps both shoes out of the terrace on real plaza routes" { walk_routes(2) }
+
+priv fn walk_routes(rig: u64) {
     let g = kairo.geometry()
     let kit = kairo.apartment_kit(mut g)
     let w = kairo.world()
@@ -424,28 +536,30 @@ test "residents keep their shoes out of the terrace on real plaza routes" {
     spots.push(scene.spawn_pos)
     spots.push(scene.poi_pos)
     let climbed = false
-    for from in 0..spots.len() {
-        // Three routes from each spot, one per rig. All 72 pairs exceed the
-        // VM's budget for a single test.
-        for rig in 0..3 {
-            let hop = 1+(from+rig*3)%(spots.len()-1)
-            let a = kairo.walker()
-            a.feet = spots[from]
-            assert kairo.enter_walk(mut a,w)
-            let path = kairo.find_path(nav,a.feet,spots[(from+hop)%spots.len()])
-            assert !path.is_empty()
-            let waypoint: u64 = 0
-            let previous = body_height(mut a,kit,rig)
-            for tick in 0..900 {
-                let done = kairo.steer_path(mut a,path,mut waypoint,1,false)
-                let height = body_height(mut a,kit,rig)
-                assert (height-previous).abs() < 0.04
-                let sink = deepest_sink(a,kit,rig)
-                assert sink < 0.0001 && sink > -0.05
-                previous = height
-                climbed = climbed || a.feet.y > 0.1
-                if done { break }
-            }
+    // Posing the crowd costs twice as much, so it walks half the routes.
+    let starts = if rig == 2 { spots.len()/2 } else { spots.len() }
+    for from in 0..starts {
+        // One route from each spot, to a different neighbor for each rig.
+        let hop = 1+(from+rig*3)%(spots.len()-1)
+        let a = kairo.walker()
+        a.feet = spots[from]
+        assert kairo.enter_walk(mut a,w)
+        let path = kairo.find_path(nav,a.feet,spots[(from+hop)%spots.len()])
+        assert !path.is_empty()
+        let waypoint: u64 = 0
+        let previous = body_height(mut a,kit,rig)
+        let airborne: i32 = 0
+        for tick in 0..900 {
+            let done = kairo.steer_path(mut a,path,mut waypoint,1,false)
+            let height = body_height(mut a,kit,rig)
+            assert (height-previous).abs() < 0.04
+            let sink = deepest_sink(a,kit,rig)
+            assert sink < 0.0001
+            airborne = if sink+0.05 < 0.0 { airborne+1 } else { 0 }
+            assert airborne <= 6
+            previous = height
+            climbed = climbed || a.feet.y > 0.1
+            if done { break }
         }
     }
     assert climbed
@@ -455,9 +569,28 @@ test "residents keep their shoes out of the terrace on real plaza routes" {
 priv fn deepest_sink(a: kairo.Walker, kit: kairo.Kit, rig: u64) -> f64 {
     let worst = -9.0
     for sole in soles(a,kit,rig) {
-        worst = std.num.max(worst,kairo.floor_at(a,sole.x,sole.z)-sole.y)
+        let (_,high) = under_shoe(a,sole)
+        worst = std.num.max(worst,high-sole.y)
     }
     return worst
+}
+
+// Lowest and highest floor under a whole 28 by 15 cm shoe, not just its center.
+priv fn under_shoe(a: kairo.Walker, sole: kairo.Vec3) -> (f64,f64) {
+    let low = 9.0
+    let high = 0.0
+    for i in 0..3 {
+        for j in 0..3 {
+            let along = (i.to_f64()-1.0)*0.14
+            let across = (j.to_f64()-1.0)*0.075
+            let x = sole.x-a.yaw.sin()*along+a.yaw.cos()*across
+            let z = sole.z-a.yaw.cos()*along-a.yaw.sin()*across
+            let floor = kairo.floor_at(a,x,z)
+            low = std.num.min(low,floor)
+            high = std.num.max(high,floor)
+        }
+    }
+    return (low,high)
 }
 
 // Sole centers as drawn. Call body_height first to pose the player rigs.

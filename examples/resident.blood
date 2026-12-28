@@ -15,9 +15,9 @@ pub fn swing_leg(hip: Vec3, thigh: f64, shin: f64, upper: f64, lower: f64) -> Le
     return Leg { hip, knee, ankle: add(knee,bend(vec(0.0,-lower,0.0),shin)), thigh, shin }
 }
 
-// Raise the ankle straight up by bending the knee forward. Bone lengths hold.
+// Move the ankle straight up or down by bending the knee. Bone lengths hold.
 pub fn raise_leg(mut leg: Leg, rise: f64, upper: f64, lower: f64) {
-    if rise < 0.000001 {
+    if rise.abs() < 0.000001 {
         return
     }
     let reach = sub(add(leg.ankle,vec(0.0,rise,0.0)),leg.hip)
@@ -27,6 +27,12 @@ pub fn raise_leg(mut leg: Leg, rise: f64, upper: f64, lower: f64) {
     let knee = bend(vec(0.0,-upper,0.0),thigh)
     let rest = sub(reach,knee)
     leg = swing_leg(leg.hip,thigh,(-rest.z).atan2(-rest.y),upper,lower)
+}
+
+// A sole below its floor always rises to it. Sitting down also reaches for the
+// floor when the seat is higher than the bent legs.
+priv fn sole_rise(gap: f64, sitting: f64) -> f64 {
+    return if gap < 0.0 { gap*sitting } else { gap }
 }
 
 // Allocate each part once, then update its pose in the same traversal order.
@@ -77,8 +83,7 @@ pub fn resident_rig(mut a: Walker, ball: Mesh, limb: Mesh) {
     let clearance = -1.0
     for i in 0..2 {
         let side = i.to_f64()*2.0 - 1.0
-        let walk_thigh = side*swing*0.40
-        let walk_shin = walk_thigh - 0.46*limit(side*a.phase.cos(), 0.0, 1.0)*a.stride
+        let (walk_thigh, walk_shin) = gait_pitch(a.phase, a.stride, side)
         let leg = swing_leg(vec(0.097*side, 0.0, 0.0), walk_thigh * (1.0 - s) + 1.570796 * sitting, walk_shin * (1.0 - s), 0.42, 0.40)
         let shoe_center = add(leg.ankle, shoe_offset)
         legs.push(move leg)
@@ -93,11 +98,11 @@ pub fn resident_rig(mut a: Walker, ball: Mesh, limb: Mesh) {
     if s < 1.0 {
         let shift = grounding_shift(lift, clearance, s)
         r.hip.y += shift
-        if sleeping == 0.0 {
-            for leg in mut legs {
-                let shoe = add(r.hip, rotate(r.turn, add(leg.ankle, shoe_offset)))
-                raise_leg(mut leg, floor_at(a, shoe.x, shoe.z) - (shoe.y - 0.063), 0.42, 0.40)
-            }
+    }
+    if sleeping == 0.0 {
+        for i in 0..2 {
+            let shoe = add(r.hip, rotate(r.turn, add(legs[i].ankle, shoe_offset)))
+            raise_leg(mut legs[i], sole_rise(shoe_floor_at(a, i, shoe.x, shoe.z) - (shoe.y - 0.063), sitting), 0.42, 0.40)
         }
     }
     let teal: u32 = 0x267775
@@ -180,9 +185,8 @@ pub fn add_resident(mut w: World, a: Walker, mesh: Mesh, appearance: ResidentApp
     let rotation = mul_quat(turn,axis_angle(vec(1.0,0.0,0.0),sleep*1.505796))
     for i in 0..2 {
         let side = i.to_f64()*2.0-1.0
-        let swing = side*a.phase.sin()*stride
-        let thigh = swing*0.40+sit*1.48
-        let shin = swing*0.40-0.46*limit(side*a.phase.cos(),0.0,1.0)*stride
+        let (walk_thigh,shin) = gait_pitch(a.phase,stride,side)
+        let thigh = walk_thigh+sit*1.48
         let leg = swing_leg(vec(side*0.107,root.y,0.0),thigh,shin,0.418,0.422)
         let sole = add(leg.ankle,SOLE)
         legs.push(move leg)
@@ -195,10 +199,10 @@ pub fn add_resident(mut w: World, a: Walker, mesh: Mesh, appearance: ResidentApp
         clearance = std.num.max(clearance,support_at(a,tilted.x,tilted.z)-std.num.min(heel,edge))
     }
     pelvis.y += grounding_shift(lift, clearance, s)
-    if s < 1.0 && sleep == 0.0 {
-        for leg in mut legs {
-            let foot = add(pelvis,rotate(turn,sub(add(leg.ankle,SOLE),root)))
-            raise_leg(mut leg,floor_at(a,foot.x,foot.z)-foot.y,0.418,0.422)
+    if sleep == 0.0 {
+        for i in 0..2 {
+            let foot = add(pelvis,rotate(turn,sub(add(legs[i].ankle,SOLE),root)))
+            raise_leg(mut legs[i],sole_rise(shoe_floor_at(a,i,foot.x,foot.z)-foot.y,sit),0.418,0.422)
         }
     }
     let palette: Vec<f64> = []
