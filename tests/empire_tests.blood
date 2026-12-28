@@ -269,7 +269,27 @@ test "streamed appearance follows the persistent NPC when the crowd is reordered
     let kit = kairo.apartment_kit(mut g)
     kit.person = kit.ball
     kit.neighbor = kit.bevel
-    assert crowd_mesh(kit,"npc_hana").first == kit.bevel.first
-    assert crowd_mesh(kit,"npc_kenji").first == kit.ball.first
-    assert crowd_mesh(kit,"other").first == kit.ball.first
+    let state = new_empire()
+    assert travel_to_lot(mut state,.RoasteryCafe)
+    let w = kairo.world()
+    let scene = build_lot_scene(.RoasteryCafe,mut w,kit)
+    let crowd: Vec<StreamedNpc> = []
+    assert sync_crowd(mut crowd,state,scene,w,scene.spawn_pos,true)
+    assert crowd.len() == 3 && crowd[1].npc_id == "npc_kenji"
+    let bodies = kairo.world()
+    dress_crowd(crowd,mut bodies,kit.ball,kit)
+    assert kairo.posed_skins(bodies)[1].mesh.first == kit.person.first
+    let shirt = kairo.posed_skins(bodies)[1].palette[192]
+
+    // Streaming Kenji out moves Mei into his slot. He returns at the end.
+    state.npcs[1].present_in_district = false
+    assert sync_crowd(mut crowd,state,scene,w,scene.spawn_pos,true)
+    state.npcs[1].present_in_district = true
+    assert sync_crowd(mut crowd,state,scene,w,scene.spawn_pos,true)
+    assert crowd[1].npc_id == "npc_mei" && crowd[2].npc_id == "npc_kenji"
+    dress_crowd(crowd,mut bodies,kit.ball,kit)
+    let skins = kairo.posed_skins(bodies)
+    assert skins.len() == 3
+    assert skins[1].mesh.first == kit.neighbor.first && skins[2].mesh.first == kit.person.first
+    assert skins[1].palette[192] != shirt && skins[2].palette[192] == shirt
 }

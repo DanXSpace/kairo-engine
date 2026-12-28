@@ -20,6 +20,10 @@ pub struct Skin { pub mesh: Mesh, pub pose: Transform, pub palette: Vec<f64> }
 // The free-list stores index + 1 so that zero always means empty.
 pub struct World { priv skins: Vec<Skin> = [], priv slots: Vec<Slot>, priv groups: Vec<SceneGroup>, priv rests: Vec<RestPoint>, priv poses: Vec<Transform>, priv velocity: Vec<Vec3>, priv visuals: Vec<MeshRenderer>, priv free_head: u64, pub active: i32, pub half_width: f64 = 75.0, pub half_depth: f64 = 75.0 }
 
+pub fn posed_skins(w: World) -> [Skin] {
+    return w.skins.view_of()
+}
+
 pub fn world() -> World {
     let slots: Vec<Slot> = []
     let poses: Vec<Transform> = []

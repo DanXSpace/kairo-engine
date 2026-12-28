@@ -94,9 +94,16 @@ pub fn pose_resident(mut a: Walker, ball: Mesh, kit: Kit) {
     }
 }
 
+@derive(Copy)
+pub struct ResidentAppearance { pub shirt: u32, pub pants: u32, pub skin: u32, pub hair: u32 }
+
+pub fn player_appearance() -> ResidentAppearance {
+    return ResidentAppearance { shirt: 0x439f9d, pants: 0x40557a, skin: 0xffddc7, hair: 0x49332a }
+}
+
 pub fn dress_resident(mut a: Walker, mesh: Mesh) {
     let body = world()
-    add_resident(mut body,a,mesh,0x439f9d,0x40557a,0xffddc7,0x49332a)
+    add_resident(mut body,a,mesh,player_appearance())
     a.body = move body
 }
 
@@ -110,7 +117,7 @@ priv fn bone(mut palette: Vec<f64>, pivot: Vec3, target: Vec3, angle: f64) {
     column(mut palette,m.d)
 }
 
-pub fn add_resident(mut w: World, a: Walker, mesh: Mesh, shirt: u32, pants: u32, skin: u32, hair: u32) {
+pub fn add_resident(mut w: World, a: Walker, mesh: Mesh, appearance: ResidentAppearance) {
     let s = smoothstep(a.blend)
     let sit = if a.pose_posture == .Sitting { s } else { 0.0 }
     let sleep = if a.pose_posture == .Sleeping { s } else { 0.0 }
@@ -146,11 +153,11 @@ pub fn add_resident(mut w: World, a: Walker, mesh: Mesh, shirt: u32, pants: u32,
     // The last joint follows the upper-lid closure weights on the player.
     bone(mut palette,root,add(root,vec(0.0,-0.032*sleep,-0.003*sleep)),0.0)
     // The final matrix holds four per-person material tints.
-    let dye = rgb(shirt)
+    let dye = rgb(appearance.shirt)
     column(mut palette,homogeneous(vec(dye.x*dye.x,dye.y*dye.y,dye.z*dye.z),1.0))
-    column(mut palette,homogeneous(scale(rgb(pants),2.0),1.0))
-    column(mut palette,homogeneous(rgb(skin),1.0))
-    column(mut palette,homogeneous(scale(rgb(hair),3.0),1.0))
+    column(mut palette,homogeneous(scale(rgb(appearance.pants),2.0),1.0))
+    column(mut palette,homogeneous(rgb(appearance.skin),1.0))
+    column(mut palette,homogeneous(scale(rgb(appearance.hair),3.0),1.0))
     // Ground the supporting foot after blending. Release contact when lying down.
     if sleep == 0.0 {
         pelvis.y += if sit > 0.0 { std.num.max(0.0,lift) } else { lift }

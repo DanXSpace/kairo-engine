@@ -26,7 +26,7 @@ priv fn room_view(mut items: World, kit: Kit, view: str, initial: Camera) -> Cam
         walk(mut subject,vec(0.0,0.0,0.0),24,false)
         cam = if view == "6" { room_camera(vec(-1.89,0.77,1.46),-2.18,0.29,2.56) } else { room_camera(vec(4.05,0.86,0.79),-0.93,0.78,2.79) }
     }
-    add_resident(mut items,subject,kit.person,0x439f9d,0x40557a,0xffddc7,0x49332a)
+    add_resident(mut items,subject,kit.person,player_appearance())
     return cam
 }
 
