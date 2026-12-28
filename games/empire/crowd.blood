@@ -45,6 +45,13 @@ priv fn emit_part(
     assert ok
 }
 
+priv fn crowd_mesh(kit: kairo.Kit, id: str) -> kairo.Mesh {
+    if kit.neighbor.count > 0 && (id == "npc_hana" || id == "npc_mei" || id == "npc_yuki") {
+        return kit.neighbor
+    }
+    return kit.person
+}
+
 pub fn dress_crowd(crowd: Vec<StreamedNpc>, mut w: kairo.World, ball: kairo.Mesh, kit: kairo.Kit) {
     if kit.person.count == 0 {
         build_crowd_world(crowd,mut w,ball,kit.pill)
@@ -52,7 +59,7 @@ pub fn dress_crowd(crowd: Vec<StreamedNpc>, mut w: kairo.World, ball: kairo.Mesh
     }
     w = kairo.world()
     for npc in crowd {
-        kairo.add_resident(mut w,npc.walker,kit.person,npc.shirt_color,npc.pants_color,npc.skin_color,npc.hair_color)
+        kairo.add_resident(mut w,npc.walker,crowd_mesh(kit,npc.npc_id),npc.shirt_color,npc.pants_color,npc.skin_color,npc.hair_color)
     }
 }
 

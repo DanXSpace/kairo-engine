@@ -9,7 +9,7 @@ layout(location=2) in vec3 tint;
 out vec2 uv;
 uniform int instanced;
 layout(location=7) in vec4 inst_cm;
-uniform mat4 palette[12];
+uniform mat4 palette[13];
 void main() {
     mat4 M = instanced != 0 ? mat4(inst_m0, inst_m1, inst_m2, inst_m3) : model;
     if (instanced != 0 && (inst_cm.w == 24.0 || inst_cm.w == 25.0)) {

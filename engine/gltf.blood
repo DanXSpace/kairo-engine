@@ -449,7 +449,7 @@ priv fn append_primitive(mut stage: Geometry, doc: GltfDoc, bin: Vec<u8>, prim: 
         let .Some(data) = read_vec3_accessor(doc,bin,attr._KAIRO_BIND) else { return false }
         if data.len() != pos.len() { return false }
         for v in data {
-            if v.x < 0.0 || v.x > 10.0 || v.y < 0.0 || v.y > 10.0 || v.z < 0.0 || v.z > 4.5 { return false }
+            if v.x < 0.0 || v.x > 11.0 || v.y < 0.0 || v.y > 11.0 || v.z < 0.0 || v.z > 4.5 { return false }
             let role = v.z.floor()
             if v.x != v.x.floor() || v.y != v.y.floor() || v.z-role > 0.5 { return false }
             binding.push(256.0*role + 16.0*v.x + v.y + (v.z-role))

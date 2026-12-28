@@ -183,3 +183,15 @@ test "glTF groups transformed primitives in one coordinate system and rejects a 
     assert kairo.parse_gltf_mesh(mut g, bad, [], .Box) is .None
     assert g.indices.len() == 9
 }
+
+test "resident binding packs joint indices and rejects an invalid palette index atomically" {
+    let scene = """
+    {"buffers":[{"byteLength":36,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA"}],"bufferViews":[{"buffer":0,"byteLength":36}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0,"_KAIRO_BIND":0}}]}]}
+    """
+    let g = kairo.geometry()
+    assert kairo.parse_gltf_mesh(mut g,scene,[],.Box) is .Some(_)
+    assert g.vertices[8] == 0.0 && g.vertices[17] == 16.0 && g.vertices[26] == 1.0
+    let invalid = scene.replace("AACAPw","AABAQQ")
+    assert kairo.parse_gltf_mesh(mut g,invalid,[],.Box) is .None
+    assert g.vertices.len() == 27 && g.parts.len() == 1
+}

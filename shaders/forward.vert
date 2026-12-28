@@ -15,7 +15,7 @@ uniform highp int mode, instanced;
 out vec3 albedo, world, surface, local, v_color;
 out vec4 v_shadow;
 flat out highp int v_mode;
-uniform mat4 palette[12];
+uniform mat4 palette[13];
 void main() {
     mat4 M = instanced != 0 ? mat4(inst_m0, inst_m1, inst_m2, inst_m3) : model;
     highp int m = instanced != 0 ? int(inst_cm.w + 0.5) : mode;
@@ -25,7 +25,7 @@ void main() {
         int a = (binding >> 4) & 15, b = binding & 15;
         M *= palette[a] + (palette[b] - palette[a]) * fract(tint.z);
         int role = binding >> 8;
-        if (role < 4) v_color = palette[11][role].rgb;
+        if (role < 4) v_color = palette[12][role].rgb;
         if (m == 25) m = 3;
     }
     v_mode = m;

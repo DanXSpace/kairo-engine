@@ -263,3 +263,13 @@ test "milestone 8 guards: cooldowns, debt owner espresso, work travel, night sch
     assert decode_empire(raw.replace("\"owns_home\": false", "\"owns_home\": true")) is .None
     assert decode_empire(raw.replace("\"shirt_color\": 14248786", "\"shirt_color\": 99999999")) is .None
 }
+
+test "streamed appearance follows the persistent NPC when the crowd is reordered" {
+    let g = kairo.geometry()
+    let kit = kairo.apartment_kit(mut g)
+    kit.person = kit.ball
+    kit.neighbor = kit.bevel
+    assert crowd_mesh(kit,"npc_hana").first == kit.bevel.first
+    assert crowd_mesh(kit,"npc_kenji").first == kit.ball.first
+    assert crowd_mesh(kit,"other").first == kit.ball.first
+}

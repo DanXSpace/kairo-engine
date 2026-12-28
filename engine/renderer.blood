@@ -202,7 +202,7 @@ priv fn submit_batch(b: MeshBatch, parts: Vec<DrawPart>) -> i32 needs { Native }
 // and split the mesh at the same material and alpha-mask boundaries.
 priv fn draw_skins(w: World, parts: Vec<DrawPart>, normals: bool, mut stats: FrameStats) -> bool needs { Native } {
     for skin in w.skins {
-        if skin.palette.len() != 192 { return false }
+        if skin.palette.len() != 208 { return false }
         Native.matrix(3,skin.palette)
         let inst: Vec<f64> = []
         push_instance(mut inst,model_matrix(skin.pose),vec(1.0,1.0,1.0),if normals { 25 } else { 24 })

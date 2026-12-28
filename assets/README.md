@@ -32,3 +32,5 @@ The adult male uses blended Asian and Caucasian young-adult targets, light skin,
 ## Original fixtures
 
 Kairo's `cooktop.glb`, `fridge.glb`, `basin.glb`, `tub.glb`, `wc.glb`, `bedding.glb` and `fountain.glb` were modeled for this project in Blender 5.3. The files contain static geometry and metallic/roughness material factors. The game supplies the water surfaces, textile shading, glazed backsplash and fixture placements.
+
+`neighbor.glb` uses the same CC0 sources with an adult female target blend, the corresponding Asian skin, female_casualsuit01, bob01, shoes05, eyebrow001 and brown eyes. Both meshes use a common bind height. The player's upper eyelids also use weights derived from MPFB's left and right eye-closure targets.

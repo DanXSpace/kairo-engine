@@ -14,6 +14,7 @@ pub struct Kit {
     pub wc: Mesh = Mesh { first: 0, count: 0 },
     pub bedding: Mesh = Mesh { first: 0, count: 0 },
     pub fountain: Mesh = Mesh { first: 0, count: 0 },
+    pub neighbor: Mesh = Mesh { first: 0, count: 0 },
     pub person: Mesh = Mesh { first: 0, count: 0 },
     pub tea: Mesh = Mesh { first: 0, count: 0 },
     pub coffee: Mesh = Mesh { first: 0, count: 0 },
@@ -34,7 +35,7 @@ pub fn apartment_kit(mut g: Geometry) -> Kit {
 
 // Fit normalized imports to the same unit box as the procedural kit. Apply the
 // inverse transpose to normals so the final placement scale cancels this fit.
-priv fn fitted_model(mut g: Geometry, path: str) -> Option<Mesh> needs { std.sys.Fs } {
+pub fn fitted_model(mut g: Geometry, path: str) -> Option<Mesh> needs { std.sys.Fs } {
     let start = g.vertices.len()/9
     let .Some(asset) = load_gltf_file(mut g,path,.Box) else { return .None }
     let extent = asset.extent
@@ -50,6 +51,19 @@ priv fn fitted_model(mut g: Geometry, path: str) -> Option<Mesh> needs { std.sys
     return .Some(asset.mesh)
 }
 
+// Both baked figures use the same bind height. The toe offset restores the
+// ankle line after the importer centers the mesh on its bounding box.
+pub fn resident_mesh(mut g: Geometry, path: str, toe_offset: f64) -> Option<Mesh> needs { std.sys.Fs } {
+    let start = g.vertices.len()/9
+    let .Some(asset) = load_gltf_file(mut g,path,.Box) else { return .None }
+    for i in start..(g.vertices.len()/9) {
+        g.vertices[i*9] *= 1.730266
+        g.vertices[i*9+1] = (g.vertices[i*9+1]+0.5)*1.730266
+        g.vertices[i*9+2] = g.vertices[i*9+2]*1.730266+toe_offset
+    }
+    return .Some(asset.mesh)
+}
+
 pub fn room_kit(mut g: Geometry) -> Option<Kit> needs { std.sys.Fs, std.sys.Env, Native } {
     let kit = apartment_kit(mut g)
     if Native.scene_maps() == 0 || std.sys.Env.var("KAIRO_SIMPLE") is .Some("1") { return .Some(kit) }
@@ -58,15 +72,8 @@ pub fn room_kit(mut g: Geometry) -> Option<Kit> needs { std.sys.Fs, std.sys.Env,
     let .Some(coffee) = fitted_model(mut g,"assets/coffee_table_round_01_1k.glb") else { return .None }
     let .Some(chair) = fitted_model(mut g,"assets/dining_chair_02_1k.glb") else { return .None }
     let .Some(tea) = fitted_model(mut g,"assets/tea_set_01_1k.glb") else { return .None }
-    let start = g.vertices.len()
-    let .Some(person) = load_gltf_file(mut g,"assets/resident.glb",.Box) else { return .None }
-    // Restore the bind frame in metres with the origin at the soles.
-    for i in (start/9)..(g.vertices.len()/9) {
-        g.vertices[i*9] *= 1.730266
-        g.vertices[i*9+1] = (g.vertices[i*9+1]+0.5)*1.730266
-        g.vertices[i*9+2] = g.vertices[i*9+2]*1.730266-0.040984
-    }
-    kit.person = person.mesh
+    let .Some(person) = resident_mesh(mut g,"assets/resident.glb",-0.040984) else { return .None }
+    kit.person = person
     let .Some(cooktop) = fitted_model(mut g,"assets/cooktop.glb") else { return .None }
     kit.cooktop = cooktop
     let .Some(fridge) = fitted_model(mut g,"assets/fridge.glb") else { return .None }
@@ -79,8 +86,6 @@ pub fn room_kit(mut g: Geometry) -> Option<Kit> needs { std.sys.Fs, std.sys.Env,
     kit.wc = wc
     let .Some(bedding) = fitted_model(mut g,"assets/bedding.glb") else { return .None }
     kit.bedding = bedding
-    let .Some(fountain) = fitted_model(mut g,"assets/fountain.glb") else { return .None }
-    kit.fountain = fountain
     kit.tea = tea
     kit.coffee = coffee
     kit.chair = chair

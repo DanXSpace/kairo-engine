@@ -6,8 +6,9 @@ from PIL import Image, ImageChops, ImageStat
 scene, source, dest = sys.argv[1:4]
 im = Image.open(source)
 assert im.mode == "RGB"
-interiors = {"room", "apartment", "kitchen", "resident", "bedroom", "bath"}
-assert im.size == ((1600, 1000) if scene in interiors else { "grid": (1920, 1080), "editor": (1440, 900), "empire": (1440, 900)}.get(scene, (960, 540)))
+interiors = {"room", "apartment", "kitchen", "resident", "bedroom", "bath", "sitting", "sleeping"}
+sizes = {"grid": (1920, 1080), "editor": (1440, 900), "empire": (1440, 900)}
+assert im.size == ((1600, 1000) if scene in interiors else sizes.get(scene, (960, 540)))
 if scene == "triangle":
     assert im.getpixel((5, 5)) == (10, 14, 25)
     r, g, b = im.getpixel((480, 125))
@@ -89,6 +90,14 @@ elif scene == "bedroom":
 elif scene == "bath":
     water = ImageStat.Stat(im.crop((674, 332, 904, 478)))
     assert water.mean[2] > water.mean[0] + 12 and water.stddev[0] > 15
+elif scene in ("sitting", "sleeping"):
+    if scene == "sitting":
+        torso, leg = (720, 375, 792, 487), (825, 683, 880, 752)
+    else:
+        torso, leg = (531, 475, 622, 530), (877, 646, 947, 690)
+    shirt = ImageStat.Stat(im.crop(torso)).mean
+    denim = ImageStat.Stat(im.crop(leg)).mean
+    assert shirt[1] > shirt[0] + 35 and denim[2] > denim[0] + 10
 elif scene == "normals":
     assert im.getpixel((100, 400))[1] == 255
     assert im.getpixel((405, 255))[2] > 230

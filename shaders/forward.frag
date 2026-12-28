@@ -285,7 +285,20 @@ vec3 windowView(vec3 V, vec3 N) {
 }
 
 vec3 finishPBR(vec3 nIn, vec3 V) {
-    if (v_mode == 20) return physicalSky(normalize(world - camTime.xyz), camTime.w);
+    if (v_mode == 20) {
+        vec3 sky = physicalSky(-V,camTime.w);
+        if (!hasEnvironment) return sky;
+        // Plaza sightlines continue past the low perimeter wall.
+        vec3 city = sky;
+        float t = 1e4;
+        for (int i=0; i<12; ++i) {
+            float a = float(i)*PI/6.0;
+            float seed = hash(vec2(float(i),1.7));
+            vec3 center = vec3(cos(a)*49.0,-14.0,sin(a)*49.0);
+            cityBlock(camTime.xyz,-V,center,vec3(10.0,19.0+seed*22.0,10.0),seed,t,city);
+        }
+        return mix(city,sky,0.34);
+    }
     if (v_mode == 11) {
         if (hasEnvironment) return windowView(V,nIn);
         vec3 sky = skyline(local.xy + 0.5);

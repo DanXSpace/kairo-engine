@@ -741,11 +741,11 @@ int32_t kairo_ui(const double *verts,size_t n) {
 }
 
 void kairo_matrix(int32_t slot,const double *m,size_t n) {
-    if (slot==3 && n==12*16) {
-        float palette[12*16];
+    if (slot==3 && n==13*16) {
+        float palette[13*16];
         for (size_t i=0;i<n;i++) palette[i]=(float)m[i];
         GLuint prog=in_shadow_pass ? shadow_program : program;
-        glUniformMatrix4fv(glGetUniformLocation(prog,"palette"),12,GL_FALSE,palette);
+        glUniformMatrix4fv(glGetUniformLocation(prog,"palette"),13,GL_FALSE,palette);
         return;
     }
     if (n!=16) return;

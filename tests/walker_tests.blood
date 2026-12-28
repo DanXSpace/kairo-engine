@@ -300,7 +300,7 @@ test "resident skin keeps soles grounded and bends knees independently when seat
     dress_resident(mut a,mesh)
     assert a.body.skins.len() == 1
     let bind = a.body.skins[0].palette
-    assert bind.len() == 192
+    assert bind.len() == 208
     assert bind[3*16+13].abs() < 0.001
     a.pose_posture = .Sitting
     a.hip = vec(0.0,0.55,0.0)
@@ -310,4 +310,7 @@ test "resident skin keeps soles grounded and bends knees independently when seat
     let seated = a.body.skins[0].palette
     assert seated[16+6] > 0.99 && seated[32+5] > 0.99
     assert seated[48+14] < -0.35
+    a.pose_posture = .Sleeping
+    dress_resident(mut a,mesh)
+    assert a.body.skins[0].palette[11*16+13] < -0.03
 }
