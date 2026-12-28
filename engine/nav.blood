@@ -333,6 +333,7 @@ pub fn steer_path(mut a: Walker, path: Vec<Vec3>, mut waypoint: u64, steps: i32,
         if dist < 0.14 {
             waypoint += 1
             if waypoint >= path.len() {
+                // Stop here instead of covering the distance lost while waiting.
                 a.owed = vec(0.0,0.0,0.0)
                 walk(mut a, vec(0.0, 0.0, 0.0), 1, fast)
                 return true
