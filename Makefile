@@ -61,7 +61,7 @@ bench:
 	KAIRO_OFFSCREEN=1 KAIRO_FIXED=1 KAIRO_FRAMES=600 KAIRO_DEMO=4 KAIRO_WIDTH=1920 KAIRO_HEIGHT=1080 build/release/kairo
 .DELETE_ON_ERROR:
 
-.PHONY: window-test probe-sdl3
+.PHONY: window-test probe-sdl3 probe-sdl3-backend
 window-test: build editor empire
 	xvfb-run -a -s "-screen 0 1280x800x24" python3 tools/check_window.py $(OUT)/kairo
 	xvfb-run -a -s "-screen 0 1280x800x24" python3 tools/check_editor.py $(OUT)/kairo-editor
@@ -73,3 +73,15 @@ probe-sdl3:
 	clang -std=c11 -Wall -Wextra probes/sdl3_gpu.c -lSDL3 -o build/sdl3-probe
 	build/sdl3-probe build/sdl3_triangle.vert.spv build/sdl3_triangle.frag.spv build/sdl3_triangle.ppm
 	python3 tools/check_frame.py triangle build/sdl3_triangle.ppm build/sdl3_triangle.png
+probe-sdl3-backend:
+	mkdir -p build/sdl3
+	glslc shaders/sdl3/forward.vert -o build/sdl3/forward.vert.spv
+	glslc shaders/sdl3/forward.frag -o build/sdl3/forward.frag.spv
+	glslc shaders/sdl3/shadow.vert -o build/sdl3/shadow.vert.spv
+	glslc shaders/sdl3/shadow.frag -o build/sdl3/shadow.frag.spv
+	glslc shaders/sdl3/ui.vert -o build/sdl3/ui.vert.spv
+	glslc shaders/sdl3/ui.frag -o build/sdl3/ui.frag.spv
+	clang -std=c11 -Wall -Wextra native/sdl3_backend.c probes/sdl3_engine_check.c -lm -lSDL3 -o build/sdl3-engine-check
+	SDL_VIDEODRIVER=offscreen build/sdl3-engine-check
+	python3 tools/check_frame.py triangle build/sdl3_backend_tri.ppm build/sdl3_backend_tri.png
+	python3 -c 'from PIL import Image; Image.open("build/sdl3_backend_scene.ppm").save("build/sdl3_backend_scene.png")'
