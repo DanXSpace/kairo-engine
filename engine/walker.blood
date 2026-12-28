@@ -18,13 +18,13 @@ pub struct Walker {
     pub feet: Vec3, pub yaw: f64 = 0.0, pub phase: f64 = 0.0, pub stride: f64 = 0.0,
     pub active: bool = false, priv solids: Vec<SolidBox>, priv grid: SpatialGrid, priv floors: Vec<Bounds>, priv rests: Vec<RestPoint>,
     pub posture: Posture = .Standing, pub pose_posture: Posture = .Standing,
-    pub blend: f64 = 0.0, priv body_floor: f64 = 0.0, priv shoe_floor: [f64; 2], priv owed: Vec3, pub stand_yaw: f64 = 0.0, pub rest_yaw: f64 = 0.0,
+    pub blend: f64 = 0.0, priv body_floor: f64 = 0.0, priv shoe_floor: [f64; 2], priv owed: Vec3, priv lifted: [i32; 2], pub stand_yaw: f64 = 0.0, pub rest_yaw: f64 = 0.0,
     pub hip: Vec3, priv view: Camera, priv has_view: bool = false, pub body: World
 }
 
 pub fn walker() -> Walker {
     let zero = vec(0.0, 0.0, 0.0)
-    return Walker { feet: zero, shoe_floor: [0.0,0.0], owed: zero, solids: [], grid: spatial_grid(-16.0, 16.0, -16.0, 16.0, 1.0), floors: [], rests: [], hip: zero, view: walk_camera(), body: world() }
+    return Walker { feet: zero, shoe_floor: [0.0,0.0], owed: zero, lifted: [0,0], solids: [], grid: spatial_grid(-16.0, 16.0, -16.0, 16.0, 1.0), floors: [], rests: [], hip: zero, view: walk_camera(), body: world() }
 }
 
 priv fn smoothstep(t: f64) -> f64 {
@@ -156,6 +156,7 @@ pub fn enter_walk(mut a: Walker, w: World) -> bool {
     a.stride = 0.0
     a.has_view = false
     drop_owed(mut a)
+    a.lifted = [0,0]
     a.feet.y = step_floor_at(a, a.feet.x, a.feet.z, a.feet.y)
     // If a moved prop covers the old position, search outward from the origin.
     if !clear_at(a, a.feet) {
@@ -206,7 +207,7 @@ pub fn walk(mut a: Walker, input: Vec3, steps: i32, fast: bool) {
             a.owed = add(a.owed,push)
             continue
         }
-        // Walking on pays it back within about half a second.
+        // Walking on forgets it within about half a second.
         let left = magnitude(a.owed)
         if magnitude(delta) > 0.0 && left > 0.0 { a.owed = scale(a.owed,std.num.max(0.0,1.0-0.01/left)) }
         let motion = vec(a.feet.x-was.feet.x,0.0,a.feet.z-was.feet.z)
@@ -295,6 +296,9 @@ priv fn walk_tick(mut a: Walker, input: Vec3) -> bool {
 priv const PHASE_RATE: f64 = 5.0
 // Most a shoe rises or falls in one tick.
 priv const SHOE_RATE: f64 = 0.04
+// How long a shoe stays up after a wait, so that input which keeps changing
+// direction cannot lower it again before the step.
+priv const LIFT_TICKS: i32 = 8
 
 priv fn moving_stride(stride: f64, travel: f64) -> f64 {
     return stride+(limit(travel*40.0,0.0,1.0)-stride)*0.28
@@ -391,10 +395,11 @@ priv fn standing_floor(a: Walker, feet: Vec3) -> f64 {
     return std.num.min(left,right)
 }
 
-// True when a standing shoe would hang over the edge of a step.
+// True when a standing shoe would hang over the edge of a step. A raised shoe
+// reaches one step higher than the feet.
 priv fn overhangs(a: Walker, feet: Vec3) -> bool {
     for foot in 0..2 {
-        let (low, high) = steps_under(a,standing_at(a,feet),foot,feet.y+0.28,0.0)
+        let (low, high) = steps_under(a,standing_at(a,feet),foot,feet.y+0.56,0.0)
         if low < high { return true }
     }
     return false
@@ -450,6 +455,7 @@ priv fn lift_late_shoes(mut a: Walker) -> bool {
         let (_, high) = steps_under(a,s,foot,reach,0.0)
         if high > a.shoe_floor[foot]+SHOE_RATE+0.000001 {
             a.shoe_floor[foot] += SHOE_RATE
+            a.lifted[foot] = LIFT_TICKS
             late = true
         }
     }
@@ -460,7 +466,8 @@ priv fn lift_late_shoes(mut a: Walker) -> bool {
 // seven ticks ahead covers the 28 cm step limit.
 priv fn ease_shoes(mut a: Walker, motion: Vec3, resting: bool) {
     for foot in 0..2 {
-        let height = std.num.max(0.0,a.shoe_floor[foot]-SHOE_RATE)
+        let height = a.shoe_floor[foot]
+        if a.lifted[foot] > 0 { a.lifted[foot] -= 1 } else { height = std.num.max(0.0,height-SHOE_RATE) }
         let reach = std.num.max(a.feet.y,a.shoe_floor[foot])+0.28
         let s = stance_now(a)
         // While standing or resting the shoes hardly move. Waiting covers that.

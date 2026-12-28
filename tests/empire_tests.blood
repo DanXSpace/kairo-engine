@@ -546,6 +546,35 @@ priv fn settles_in(w: kairo.World, x: f64, z: f64, yaw: f64) {
     assert kairo.distance(a.feet,rest) == 0.0 && stands_flat(a,watch(mut a,kit,.Simple))
 }
 
+test "a resident never rests a shoe on a platform too high to step onto" {
+    let w = kairo.world()
+    put_ground_step(mut w,0.0,0.1,-1.0,2.0,0.2,1.0,0,13)
+    put_ground_step(mut w,1.0,0.23,0.5,1.0,0.46,3.0,0,13)
+    let g = kairo.geometry()
+    let kit = kairo.apartment_kit(mut g)
+    // Walk around the corner where both meet and stop with a shoe raised.
+    let a = walker_at(w,0.194,0.0,0.324)
+    for (angle,ticks) in [(5.497787141f64,15i32),(3.926990815,12),(0.785398163,10)] {
+        kairo.walk(mut a,kairo.vec(angle.cos(),0.0,angle.sin()),ticks,false)
+    }
+    kairo.walk(mut a,STILL,120,false)
+    let seen = watch(mut a,kit,.Simple)
+    assert stands_flat(a,seen)
+    for sole in seen.soles { assert sole.y < a.feet.y+0.281 }
+}
+
+test "keys that alternate quickly still climb a terrace step" {
+    let (kit, w) = plaza()
+    for turn in [1u64,2,4,6] {
+        let a = walker_at(w,0.0,0.0,2.55)
+        let seen = watch(mut a,kit,.Detailed)
+        for tick in 0..80 {
+            step(mut seen,mut a,kit,if (tick/turn)%2 == 0 { kairo.vec(-1.0,0.0,-1.0) } else { kairo.vec(1.0,0.0,0.0) },false)
+        }
+        assert a.feet.y > 0.19
+    }
+}
+
 test "distance lost while waiting is dropped by a turn or a longer walk" {
     let (_, w) = plaza()
     let east = kairo.vec(1.0,0.0,0.0)
