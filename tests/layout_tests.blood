@@ -111,3 +111,90 @@ test "kitchen layouts allow shades above the counter but block the counter itsel
         assert !decode_full_layout(mut w,kit,plant)
     }
 }
+
+// Stand-in meshes for every packaged model, without reading asset files.
+priv fn detailed_kit(mut g: Geometry) -> Kit {
+    let kit = apartment_kit(mut g)
+    kit.sofa = kit.bevel
+    kit.plant = kit.bevel
+    kit.coffee = kit.bevel
+    kit.chair = kit.bevel
+    kit.tea = kit.bevel
+    kit.cooktop = kit.bevel
+    kit.fridge = kit.bevel
+    kit.tub = kit.bevel
+    kit.basin = kit.bevel
+    kit.wc = kit.bevel
+    kit.bedding = kit.bevel
+    return kit
+}
+
+test "detailed furnishings keep every version one collider, group and rest point" {
+    let g = geometry()
+    let plain = apartment_kit(mut g)
+    let fitted = detailed_kit(mut g)
+    let simple = world()
+    let _ = furnished_room(mut simple,mut g,plain)
+    let detailed = world()
+    let _ = furnished_room(mut detailed,mut g,fitted)
+    let j: u64 = 0
+    for i in 0..simple.slots.len() {
+        if !has_collider(simple,i) { continue }
+        while j < detailed.slots.len() && !has_collider(detailed,j) { j += 1 }
+        assert j < detailed.slots.len()
+        let a = simple.poses[i]
+        let b = detailed.poses[j]
+        assert distance(a.position,b.position) < 0.0001 && distance(a.size,b.size) < 0.0001
+        assert distance(a.rotation.v,b.rotation.v) < 0.0001
+        assert simple.slots[i].group == detailed.slots[j].group && simple.slots[i].rest == detailed.slots[j].rest
+        assert is_solid(simple,i) == is_solid(detailed,j)
+        j += 1
+    }
+    for i in j..detailed.slots.len() { assert !has_collider(detailed,i) }
+    assert simple.groups.len() == 12 && detailed.groups.len() == 12
+    for i in 0..12 {
+        assert simple.groups[i].id == detailed.groups[i].id
+        assert distance(simple.groups[i].anchor,detailed.groups[i].anchor) < 0.0001
+    }
+    assert simple.rests.len() == detailed.rests.len()
+    for i in 0..simple.rests.len() {
+        assert distance(simple.rests[i].approach,detailed.rests[i].approach) < 0.0001
+        assert distance(simple.rests[i].hip,detailed.rests[i].hip) < 0.0001
+    }
+}
+
+test "version one props still fit beside detailed chairs, plants and tables" {
+    let props = [
+        "\"id\":\"crate_1\",\"kind\":\"crate\",\"x\":-1.0,\"y\":0.26,\"z\":-0.5",
+        "\"id\":\"ottoman_1\",\"kind\":\"ottoman\",\"x\":-4.0,\"y\":0.22,\"z\":-0.75",
+        "\"id\":\"lamp_1\",\"kind\":\"lamp\",\"x\":-4.25,\"y\":0.04,\"z\":1.0",
+        "\"id\":\"table_1\",\"kind\":\"table\",\"x\":-4.5,\"y\":0.52,\"z\":2.25",
+    ]
+    let g = geometry()
+    let kit = detailed_kit(mut g)
+    for prop in props {
+        let w = world()
+        let _ = furnished_room(mut w,mut g,kit)
+        assert decode_full_layout(mut w,kit,"{\"version\":1,\"groups\":[],\"spawned\":[{${prop},\"yaw\":0.0,\"scale\":1.0}]}")
+    }
+}
+
+test "the accent vase travels with the media console instead of blocking it" {
+    let g = geometry()
+    for i in 0..2 {
+        let kit = if i == 0 { apartment_kit(mut g) } else { detailed_kit(mut g) }
+        let w = world()
+        let _ = furnished_room(mut w,mut g,kit)
+        let console = "{\"version\":1,\"groups\":[{\"id\":\"media_console\",\"x\":-5.42,\"y\":0.29,\"z\":1.30}]}"
+        let before = w.clone()
+        assert decode_layout(mut w,console)
+        let vases = 0u64
+        for k in 0..w.slots.len() {
+            if w.visuals[k].material.mode == 19 && w.poses[k].size.y > 0.33 && w.poses[k].size.y < 0.35 {
+                assert (before.poses[k].position.z-w.poses[k].position.z-0.14).abs() < 0.0001
+                vases += 1
+            }
+        }
+        assert vases == 1
+    }
+}
