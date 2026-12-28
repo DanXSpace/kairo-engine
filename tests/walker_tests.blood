@@ -315,6 +315,14 @@ test "resident skin bends knees when seated and closes eyelids when sleeping" {
     assert a.body.skins[0].palette[11*16+13] < -0.03
 }
 
+// Center of one shoe sole as drawn. Shoe joints translate the bind-pose sole
+// without pitching it.
+pub fn skin_sole(skin: Skin, foot: u64) -> Vec3 {
+    let j = (3+foot*5)*16
+    let sole = vec((foot.to_f64()*2.0-1.0)*0.107+skin.palette[j+12],skin.palette[j+13],-0.05+skin.palette[j+14])
+    return add(skin.pose.position,rotate(skin.pose.rotation,sole))
+}
+
 test "both skinned soles clear the rug throughout sitting and standing up" {
     let a = walker()
     let w = world()
@@ -331,10 +339,7 @@ test "both skinned soles clear the rug throughout sitting and standing up" {
         dress_resident(mut a,kit.bevel)
         let skin = a.body.skins[0]
         for i in 0..2 {
-            // Shoe joints translate the bind-pose sole without pitching it.
-            let j = (3+i*5)*16
-            let sole = vec((i.to_f64()*2.0-1.0)*0.107+skin.palette[j+12],skin.palette[j+13],-0.05+skin.palette[j+14])
-            let p = add(skin.pose.position,rotate(skin.pose.rotation,sole))
+            let p = skin_sole(skin,i)
             let floor = floor_at(a,p.x,p.z)
             assert p.y >= floor-0.0001
             if tick == 0 || tick == 40 {
@@ -501,11 +506,9 @@ test "the skinned resident keeps both shoes above the floor while tilting into b
                 dress_resident(mut a,kit.bevel)
                 let skin = posed_skins(a.body)[0]
                 for i in 0..2 {
-                    let j = (3+i*5)*16
-                    let sole = vec((i.to_f64()*2.0-1.0)*0.107+skin.palette[j+12],skin.palette[j+13],-0.05+skin.palette[j+14])
-                    let p = add(skin.pose.position,rotate(skin.pose.rotation,sole))
-                    let heel = p.y + rotate(skin.pose.rotation,vec(0.0,0.0,0.07)).y
-                    let edge = p.y + rotate(skin.pose.rotation,vec(0.0,0.012,0.12)).y
+                    let p = skin_sole(skin,i)
+                    let heel = p.y + rotate(skin.pose.rotation,SOLE_HEEL).y
+                    let edge = p.y + rotate(skin.pose.rotation,SOLE_EDGE).y
                     assert std.num.min(p.y,std.num.min(heel,edge)) >= floor_at(a,p.x,p.z)-0.0001
                 }
                 let height = skin.pose.position.y+rotate(skin.pose.rotation,vec(0.0,0.925,0.0)).y
