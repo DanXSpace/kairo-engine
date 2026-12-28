@@ -118,6 +118,8 @@ pub fn add_resident(mut w: World, a: Walker, mesh: Mesh, shirt: u32, pants: u32,
     let yaw = if s > 0.0 { angle_lerp(a.stand_yaw,a.rest_yaw,s) } else { a.yaw }
     let turn = axis_angle(vec(0.0,1.0,0.0),yaw)
     let root = vec(0.0,0.925,0.0)
+    let pelvis = lerp(add(a.feet,root),a.hip,s)
+    pelvis.y += 0.023*sleep-0.042*sit
     let palette: Vec<f64> = []
     bone(mut palette,root,root,0.0)
     let lift = -1.0
@@ -132,7 +134,8 @@ pub fn add_resident(mut w: World, a: Walker, mesh: Mesh, shirt: u32, pants: u32,
         bone(mut palette,hip,hip,thigh)
         bone(mut palette,vec(hip.x,0.507,0.0),knee,shin)
         bone(mut palette,vec(hip.x,0.085,0.0),ankle,0.0)
-        let foot = add(a.feet,rotate(turn,add(ankle,vec(0.0,-0.085,-0.05))))
+        let sole = add(ankle,vec(0.0,-0.085,-0.05))
+        let foot = add(pelvis,rotate(turn,sub(sole,root)))
         lift = std.num.max(lift,floor_at(a,foot.x,foot.z)-foot.y)
         let shoulder = vec(side*0.184,1.380,-0.017)
         let elbow = vec(side*0.238,1.14,0.005)
@@ -148,9 +151,11 @@ pub fn add_resident(mut w: World, a: Walker, mesh: Mesh, shirt: u32, pants: u32,
     column(mut palette,homogeneous(scale(rgb(pants),2.0),1.0))
     column(mut palette,homogeneous(rgb(skin),1.0))
     column(mut palette,homogeneous(scale(rgb(hair),3.0),1.0))
-    let hip = lerp(add(a.feet,vec(0.0,root.y+lift,0.0)),a.hip,s)
-    hip.y += 0.023*sleep-0.042*sit
+    // Ground the supporting foot after blending. Release contact when lying down.
+    if sleep == 0.0 {
+        pelvis.y += if sit > 0.0 { std.num.max(0.0,lift) } else { lift }
+    }
     let rotation = mul_quat(turn,axis_angle(vec(1.0,0.0,0.0),sleep*1.505796))
-    let pose = Transform { position: sub(hip,rotate(rotation,root)), size: vec(1.0,1.0,1.0), rotation }
+    let pose = Transform { position: sub(pelvis,rotate(rotation,root)), size: vec(1.0,1.0,1.0), rotation }
     w.skins.push(Skin { mesh, pose, palette: move palette })
 }

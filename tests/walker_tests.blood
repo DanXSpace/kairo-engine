@@ -293,7 +293,7 @@ test "relocated sofa and coffee table open new lounge routes and move rest inter
     assert a.blend == 1.0
 }
 
-test "resident skin keeps soles grounded and bends knees independently when seated" {
+test "resident skin bends knees when seated and closes eyelids when sleeping" {
     let a = walker()
     a.feet = vec(0.0,0.0,0.0)
     let mesh = Mesh { first: 7, count: 30 }
@@ -313,4 +313,39 @@ test "resident skin keeps soles grounded and bends knees independently when seat
     a.pose_posture = .Sleeping
     dress_resident(mut a,mesh)
     assert a.body.skins[0].palette[11*16+13] < -0.03
+}
+
+test "both skinned soles clear the rug throughout sitting and standing up" {
+    let a = walker()
+    let w = world()
+    let g = geometry()
+    let kit = apartment_kit(mut g)
+    kit.sofa = kit.bevel
+    let _ = apartment_with_kit(mut w,kit)
+    assert enter_walk(mut a,w)
+    a.feet = vec(-2.33,0.0,1.46)
+    a.yaw = 1.570796
+    interact(mut a)
+    assert a.posture == .Sitting
+    for tick in 0..41 {
+        dress_resident(mut a,kit.bevel)
+        let skin = a.body.skins[0]
+        for i in 0..2 {
+            // Shoe joints translate the bind-pose sole without pitching it.
+            let j = (3+i*5)*16
+            let sole = vec((i.to_f64()*2.0-1.0)*0.107+skin.palette[j+12],skin.palette[j+13],-0.05+skin.palette[j+14])
+            let p = add(skin.pose.position,rotate(skin.pose.rotation,sole))
+            let floor = floor_at(a,p.x,p.z)
+            assert p.y >= floor-0.0001
+            if tick == 0 || tick == 40 {
+                assert floor > 0.02 && (p.y-floor).abs() < 0.0001
+            }
+        }
+        if tick == 20 {
+            assert a.blend == 1.0
+            interact(mut a)
+        }
+        walk(mut a,vec(0.0,0.0,0.0),1,false)
+    }
+    assert a.blend == 0.0
 }
