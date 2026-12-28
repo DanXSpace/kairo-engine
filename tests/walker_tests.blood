@@ -395,3 +395,60 @@ test "sitting mid-stride keeps the supporting shoe on the rug without a hip jump
     assert (after-before).abs() < 0.01
     assert (lowest-0.0275).abs() < 0.001
 }
+
+test "interrupting a mid-stride sit keeps the hips steady through the return to idle" {
+    let w = world()
+    let g = geometry()
+    let kit = apartment_kit(mut g)
+    kit.sofa = kit.bevel
+    let _ = apartment_with_kit(mut w,kit)
+    let a = walker()
+    a.feet = vec(-2.40,0.0,1.13)
+    assert enter_walk(mut a,w)
+    walk(mut a,vec(0.0,0.0,1.0),12,false)
+    let stop = vec(0.0,0.0,0.0)
+    interact(mut a)
+    walk(mut a,stop,1,false)
+    assert a.posture == .Sitting && a.blend > 0.0
+    dress_resident(mut a,kit.bevel)
+    let previous = posed_skins(a.body)[0].pose.position.y
+    interact(mut a)
+    assert a.posture == .Standing
+    // Also check subsequent ticks so a delayed stride reset cannot hide a jump.
+    for tick in 0..21 {
+        walk(mut a,stop,1,false)
+        dress_resident(mut a,kit.bevel)
+        let skin = posed_skins(a.body)[0]
+        let height = skin.pose.position.y
+        assert (height-previous).abs() < 0.01
+        let lowest = height + std.num.min(skin.palette[3*16+13],skin.palette[8*16+13])
+        assert (lowest-0.0275).abs() < 0.001
+        previous = height
+    }
+    assert a.blend == 0.0 && (previous-0.0275).abs() < 0.001
+}
+
+test "the simple rig also keeps its footing when a sit is interrupted" {
+    let w = world()
+    let g = geometry()
+    let kit = apartment_kit(mut g)
+    let _ = apartment_with_kit(mut w,kit)
+    let a = walker()
+    a.feet = vec(-2.40,0.0,1.13)
+    assert enter_walk(mut a,w)
+    walk(mut a,vec(0.0,0.0,1.0),12,false)
+    resident(mut a,kit.ball)
+    let before = a.body.poses[0].position.y
+    interact(mut a)
+    assert a.posture == .Sitting
+    walk(mut a,vec(0.0,0.0,0.0),1,false)
+    resident(mut a,kit.ball)
+    let mid = a.body.poses[0].position.y
+    assert (mid-before).abs() < 0.01
+    assert (lowest_part(a.body).y-0.0275).abs() < 0.001
+    interact(mut a)
+    walk(mut a,vec(0.0,0.0,0.0),1,false)
+    resident(mut a,kit.ball)
+    assert (a.body.poses[0].position.y-mid).abs() < 0.01
+    assert (lowest_part(a.body).y-0.0275).abs() < 0.001
+}

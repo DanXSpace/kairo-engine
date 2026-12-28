@@ -194,16 +194,16 @@ pub fn walk(mut a: Walker, input: Vec3, steps: i32, fast: bool) {
             }
             continue
         }
-        if a.blend > 0.0 {
-            a.blend = limit(a.blend - rate, 0.0, 1.0)
-            if a.blend == 0.0 {
-                a.pose_posture = .Standing
+        if a.blend > 0.0 || magnitude(delta) == 0.0 {
+            // A cancelled rest can still carry a full stride. Keep easing it
+            // out at the same rate when the walker returns to idle.
+            a.stride = std.num.max(0.0, a.stride - rate)
+            if a.blend > 0.0 {
+                a.blend = limit(a.blend - rate, 0.0, 1.0)
+                if a.blend == 0.0 {
+                    a.pose_posture = .Standing
+                }
             }
-            a.stride = 0.0
-            continue
-        }
-        if magnitude(delta) == 0.0 && a.stride < 0.0001 {
-            a.stride = 0.0
             continue
         }
         let start = a.feet
