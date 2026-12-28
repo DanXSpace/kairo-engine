@@ -1,0 +1,249 @@
+namespace kairo
+
+// 2D walkability navigation grid and A* pathfinder built from Walker solids.
+pub struct NavGrid {
+    pub cell_size: f64,
+    pub min_x: f64,
+    pub min_z: f64,
+    pub cols: u64,
+    pub rows: u64,
+    pub walkable: Vec<bool>,
+}
+
+pub fn build_nav_grid(w: World, cell_size: f64) -> NavGrid {
+    let size = std.num.max(0.15, cell_size)
+    let min_x = -w.half_width
+    let max_x = w.half_width
+    let min_z = -w.half_depth
+    let max_z = w.half_depth
+    let cols = std.num.max(1.0, ((max_x - min_x) / size).ceil()).to_u64()
+    let rows = std.num.max(1.0, ((max_z - min_z) / size).ceil()).to_u64()
+    let probe = walker()
+    let _ = enter_walk(mut probe, w)
+    let walkable: Vec<bool> = Vec.filled(cols * rows, false)
+    for r in 0..rows {
+        let z = min_z + (r.to_f64() + 0.5) * size
+        for c in 0..cols {
+            let x = min_x + (c.to_f64() + 0.5) * size
+            let y = floor_at(probe, x, z)
+            if clear_at(probe, vec(x, y, z)) {
+                walkable[r * cols + c] = true
+            }
+        }
+    }
+    return NavGrid { cell_size: size, min_x, min_z, cols, rows, walkable }
+}
+
+priv fn nav_cell(g: NavGrid, p: Vec3) -> (u64, u64) {
+    let c = cell_coord(p.x, g.min_x, g.cell_size, g.cols)
+    let r = cell_coord(p.z, g.min_z, g.cell_size, g.rows)
+    return (c, r)
+}
+
+pub fn nav_center(g: NavGrid, col: u64, row: u64) -> Vec3 {
+    return vec(g.min_x + (col.to_f64() + 0.5) * g.cell_size, 0.0, g.min_z + (row.to_f64() + 0.5) * g.cell_size)
+}
+
+priv fn nav_open(g: NavGrid, col: i64, row: i64) -> bool {
+    if col < 0 || row < 0 || col.to_u64() >= g.cols || row.to_u64() >= g.rows {
+        return false
+    }
+    return g.walkable[row.to_u64() * g.cols + col.to_u64()]
+}
+
+priv fn nearest_walkable(g: NavGrid, col: u64, row: u64) -> Option<(u64, u64)> {
+    if g.walkable[row * g.cols + col] {
+        return .Some((col, row))
+    }
+    for radius in 1..6 {
+        let r = radius.to_i64()
+        let ci = col.to_i64()
+        let ri = row.to_i64()
+        for dz in -r..(r + 1) {
+            for dx in -r..(r + 1) {
+                if nav_open(g, ci + dx, ri + dz) {
+                    return .Some(((ci + dx).to_u64(), (ri + dz).to_u64()))
+                }
+            }
+        }
+    }
+    return .None
+}
+
+priv fn octile(c0: i64, r0: i64, c1: i64, r1: i64) -> f64 {
+    let dx = (c1 - c0).abs().to_f64()
+    let dz = (r1 - r0).abs().to_f64()
+    let hi = std.num.max(dx, dz)
+    let lo = std.num.min(dx, dz)
+    return hi + 0.41421356237 * lo
+}
+
+// Check if a straight line between two grid centers stays on walkable cells.
+priv fn line_of_sight(g: NavGrid, a: Vec3, b: Vec3) -> bool {
+    let dist = distance(vec(a.x, 0.0, a.z), vec(b.x, 0.0, b.z))
+    let steps = std.num.max(1.0, (dist / (g.cell_size * 0.4)).ceil()).to_u64()
+    for i in 0..(steps + 1) {
+        let t = i.to_f64() / steps.to_f64()
+        let p = lerp(a, b, t)
+        let (c, r) = nav_cell(g, p)
+        if !g.walkable[r * g.cols + c] {
+            return false
+        }
+    }
+    return true
+}
+
+// Pure Blood A* pathfinder with corner-cut prevention and string-pulling smoothing.
+pub fn find_path(g: NavGrid, start: Vec3, goal: Vec3) -> Vec<Vec3> {
+    let total = g.cols * g.rows
+    if total == 0 {
+        return []
+    }
+    let (sc0, sr0) = nav_cell(g, start)
+    let (gc0, gr0) = nav_cell(g, goal)
+    let .Some((sc, sr)) = nearest_walkable(g, sc0, sr0) else {
+        return []
+    }
+    let .Some((gc, gr)) = nearest_walkable(g, gc0, gr0) else {
+        return []
+    }
+    let start_idx = sr * g.cols + sc
+    let goal_idx = gr * g.cols + gc
+    if start_idx == goal_idx {
+        return [vec(goal.x, 0.0, goal.z)]
+    }
+
+    let g_score: Vec<f64> = Vec.filled(total, 1.0e30)
+    let f_score: Vec<f64> = Vec.filled(total, 1.0e30)
+    let parent: Vec<u64> = Vec.filled(total, total)
+    let closed: Vec<bool> = Vec.filled(total, false)
+    let in_open: Vec<bool> = Vec.filled(total, false)
+    let open: Vec<u64> = []
+
+    g_score[start_idx] = 0.0
+    f_score[start_idx] = octile(sc.to_i64(), sr.to_i64(), gc.to_i64(), gr.to_i64())
+    open.push(start_idx)
+    in_open[start_idx] = true
+
+    let dirs_x: Vec<i64> = [1, -1, 0, 0, 1, 1, -1, -1]
+    let dirs_z: Vec<i64> = [0, 0, 1, -1, 1, -1, 1, -1]
+    let costs: Vec<f64> = [1.0, 1.0, 1.0, 1.0, 1.41421356237, 1.41421356237, 1.41421356237, 1.41421356237]
+
+    let found = false
+    while !open.is_empty() {
+        let best_pos: u64 = 0
+        let best_f = f_score[open[0]]
+        for k in 1..open.len() {
+            let candidate_f = f_score[open[k]]
+            if candidate_f < best_f {
+                best_f = candidate_f
+                best_pos = k
+            }
+        }
+        let current = open[best_pos]
+        let last_idx = open.len() - 1
+        open[best_pos] = open[last_idx]
+        assert (try open.pop()).is_ok()
+        in_open[current] = false
+        if current == goal_idx {
+            found = true
+            break
+        }
+        closed[current] = true
+        let cc = (current % g.cols).to_i64()
+        let cr = (current / g.cols).to_i64()
+        for d in 0..8 {
+            let dx = dirs_x[d]
+            let dz = dirs_z[d]
+            let nc = cc + dx
+            let nr = cr + dz
+            if !nav_open(g, nc, nr) {
+                continue
+            }
+            // Prevent diagonal corner cutting around furniture edges.
+            if dx != 0 && dz != 0 {
+                if !nav_open(g, cc + dx, cr) || !nav_open(g, cc, cr + dz) {
+                    continue
+                }
+            }
+            let nidx = nr.to_u64() * g.cols + nc.to_u64()
+            if closed[nidx] {
+                continue
+            }
+            let tentative = g_score[current] + costs[d]
+            if tentative < g_score[nidx] {
+                parent[nidx] = current
+                g_score[nidx] = tentative
+                f_score[nidx] = tentative + octile(nc, nr, gc.to_i64(), gr.to_i64())
+                if !in_open[nidx] {
+                    open.push(nidx)
+                    in_open[nidx] = true
+                }
+            }
+        }
+    }
+    if !found {
+        return []
+    }
+
+    // Reconstruct raw waypoint chain from goal back to start.
+    let reversed: Vec<Vec3> = []
+    let cur = goal_idx
+    for _ in 0..total {
+        reversed.push(nav_center(g, cur % g.cols, cur / g.cols))
+        if cur == start_idx {
+            break
+        }
+        cur = parent[cur]
+        if cur >= total {
+            break
+        }
+    }
+    let raw: Vec<Vec3> = []
+    let idx = reversed.len()
+    while idx > 0 {
+        idx -= 1
+        raw.push(reversed[idx])
+    }
+    if raw.len() <= 2 {
+        return raw
+    }
+
+    // Smooth path with greedy line-of-sight string pulling.
+    let smooth: Vec<Vec3> = [raw[0]]
+    let anchor: u64 = 0
+    while anchor + 1 < raw.len() {
+        let next = raw.len() - 1
+        while next > anchor + 1 && !line_of_sight(g, raw[anchor], raw[next]) {
+            next -= 1
+        }
+        smooth.push(raw[next])
+        anchor = next
+    }
+    return smooth
+}
+
+// Steer a Walker along a waypoint path. Returns true when destination is reached.
+pub fn steer_path(mut a: Walker, path: Vec<Vec3>, mut waypoint: u64, steps: i32, fast: bool) -> bool {
+    if waypoint >= path.len() {
+        return true
+    }
+    for _ in 0..steps {
+        if waypoint >= path.len() {
+            return true
+        }
+        let target = path[waypoint]
+        let diff = vec(target.x - a.feet.x, 0.0, target.z - a.feet.z)
+        let dist = magnitude(diff)
+        if dist < 0.14 {
+            waypoint += 1
+            if waypoint >= path.len() {
+                walk(mut a, vec(0.0, 0.0, 0.0), 1, fast)
+                return true
+            }
+        } else {
+            walk(mut a, diff, 1, fast)
+        }
+    }
+    return waypoint >= path.len()
+}

@@ -1,0 +1,151 @@
+namespace kairo
+
+pub struct NamedMesh { pub name: str, pub mesh: Mesh }
+pub struct NamedMaterial { pub name: str, pub material: Material }
+
+pub struct AssetRegistry {
+    pub meshes: Vec<NamedMesh>,
+    pub materials: Vec<NamedMaterial>,
+}
+
+pub fn asset_registry() -> AssetRegistry {
+    return AssetRegistry { meshes: [], materials: [] }
+}
+
+pub fn register_mesh(mut reg: AssetRegistry, name: str, mesh: Mesh) {
+    for item in mut reg.meshes {
+        if item.name == name {
+            item.mesh = mesh
+            return
+        }
+    }
+    reg.meshes.push(NamedMesh { name: name.clone(), mesh })
+}
+
+pub fn find_mesh(reg: AssetRegistry, name: str) -> Option<Mesh> {
+    for item in reg.meshes {
+        if item.name == name {
+            return .Some(item.mesh)
+        }
+    }
+    return .None
+}
+
+pub fn register_material(mut reg: AssetRegistry, name: str, material: Material) {
+    for item in mut reg.materials {
+        if item.name == name {
+            item.material = material
+            return
+        }
+    }
+    reg.materials.push(NamedMaterial { name: name.clone(), material })
+}
+
+pub fn find_material(reg: AssetRegistry, name: str) -> Option<Material> {
+    for item in reg.materials {
+        if item.name == name {
+            return .Some(item.material)
+        }
+    }
+    return .None
+}
+
+priv fn parse_obj_index(token: str) -> (i64, i64) {
+    let parts = token.split("/")
+    let vi: i64 = try { std.num.parse_i64(parts[0])? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+    let ni: i64 = 0
+    if parts.len() >= 3 && !parts[2].is_empty() {
+        ni = try { std.num.parse_i64(parts[2])? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+    }
+    return (vi, ni)
+}
+
+priv fn resolve_obj_idx(raw: i64, total: u64) -> Option<u64> {
+    if raw > 0 {
+        let idx = (raw - 1).to_u64()
+        if idx < total {
+            return .Some(idx)
+        }
+        return .None
+    }
+    if raw < 0 {
+        let off = (-raw).to_u64()
+        if off <= total {
+            return .Some(total - off)
+        }
+        return .None
+    }
+    return .None
+}
+
+priv fn split_ws(line: str) -> Vec<str> {
+    let tokens: Vec<str> = []
+    for part in line.trim().split(" ") {
+        let t = part.trim()
+        if !t.is_empty() {
+            tokens.push(t)
+        }
+    }
+    return tokens
+}
+
+// Parse an ASCII Wavefront OBJ mesh into Geometry with fan triangulation and auto-normals.
+pub fn parse_obj_mesh(mut g: Geometry, text: str, shape: Shape) -> Option<Mesh> {
+    let positions: Vec<Vec3> = []
+    let normals: Vec<Vec3> = []
+    let first = g.indices.len().to_u32()
+    for raw_line in text.lines() {
+        let tokens = split_ws(raw_line)
+        if tokens.is_empty() {
+            continue
+        }
+        let head = tokens[0]
+        if head == "v" && tokens.len() >= 4 {
+            let x = try { std.num.parse_f64(tokens[1])? } catch { std.Malformed { .. } => return .None }
+            let y = try { std.num.parse_f64(tokens[2])? } catch { std.Malformed { .. } => return .None }
+            let z = try { std.num.parse_f64(tokens[3])? } catch { std.Malformed { .. } => return .None }
+            positions.push(vec(x, y, z))
+        } else if head == "vn" && tokens.len() >= 4 {
+            let nx = try { std.num.parse_f64(tokens[1])? } catch { std.Malformed { .. } => return .None }
+            let ny = try { std.num.parse_f64(tokens[2])? } catch { std.Malformed { .. } => return .None }
+            let nz = try { std.num.parse_f64(tokens[3])? } catch { std.Malformed { .. } => return .None }
+            normals.push(unit(vec(nx, ny, nz)))
+        } else if head == "f" && tokens.len() >= 4 {
+            let fv: Vec<u64> = []
+            let fn_idx: Vec<Option<u64>> = []
+            for k in 1..tokens.len() {
+                let (vi, ni) = parse_obj_index(tokens[k])
+                let .Some(pidx) = resolve_obj_idx(vi, positions.len()) else {
+                    return .None
+                }
+                fv.push(pidx)
+                fn_idx.push(resolve_obj_idx(ni, normals.len()))
+            }
+            for k in 1..(fv.len() - 1) {
+                let p0 = positions[fv[0]]
+                let p1 = positions[fv[k]]
+                let p2 = positions[fv[k + 1]]
+                let flat = unit(cross(sub(p1, p0), sub(p2, p0)))
+                let n0 = match fn_idx[0] { .Some(ni) => normals[ni], .None => flat }
+                let n1 = match fn_idx[k] { .Some(ni) => normals[ni], .None => flat }
+                let n2 = match fn_idx[k + 1] { .Some(ni) => normals[ni], .None => flat }
+                let base = (g.vertices.len() / 9).to_u32()
+                corner(mut g, p0, n0)
+                corner(mut g, p1, n1)
+                corner(mut g, p2, n2)
+                g.indices.push(base)
+                g.indices.push(base + 1)
+                g.indices.push(base + 2)
+            }
+        }
+    }
+    let count = g.indices.len().to_u32() - first
+    if count == 0 {
+        return .None
+    }
+    return .Some(Mesh { first, count, shape })
+}
+
+pub fn upload_geometry_update(g: Geometry) -> bool needs { Native } {
+    return Native.reupload(g.vertices, g.indices) != 0
+}

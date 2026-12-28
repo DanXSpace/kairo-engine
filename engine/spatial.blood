@@ -1,0 +1,86 @@
+namespace kairo
+
+// Uniform 2D XZ spatial grid for fast broadphase queries in Blood.
+pub struct SpatialGrid {
+    pub cell_size: f64,
+    pub min_x: f64,
+    pub min_z: f64,
+    pub cols: u64,
+    pub rows: u64,
+    priv cells: Vec<Vec<u64>>,
+    priv marks: Vec<u64>,
+    priv stamp: u64 = 0,
+}
+
+pub fn spatial_grid(min_x: f64, max_x: f64, min_z: f64, max_z: f64, cell_size: f64) -> SpatialGrid {
+    let size = std.num.max(0.25, cell_size)
+    let cols = std.num.max(1.0, ((max_x - min_x) / size).ceil()).to_u64()
+    let rows = std.num.max(1.0, ((max_z - min_z) / size).ceil()).to_u64()
+    let cells: Vec<Vec<u64>> = []
+    for _ in 0..(cols * rows) {
+        cells.push([])
+    }
+    return SpatialGrid { cell_size: size, min_x, min_z, cols, rows, cells, marks: [] }
+}
+
+priv fn cell_coord(value: f64, origin: f64, size: f64, limit_n: u64) -> u64 {
+    let raw = ((value - origin) / size).floor()
+    if raw <= 0.0 {
+        return 0
+    }
+    let idx = raw.to_u64()
+    if idx >= limit_n {
+        return limit_n - 1
+    }
+    return idx
+}
+
+pub fn spatial_clear(mut g: SpatialGrid) {
+    for cell in mut g.cells {
+        cell.clear()
+    }
+    g.marks.clear()
+    g.stamp = 0
+}
+
+pub fn spatial_insert(mut g: SpatialGrid, bounds: Bounds, id: u64) {
+    if g.marks.len() <= id {
+        let need = id + 1 - g.marks.len()
+        g.marks.reserve(need)
+        for _ in 0..need {
+            g.marks.push(0)
+        }
+    }
+    let x0 = cell_coord(bounds.low.x, g.min_x, g.cell_size, g.cols)
+    let x1 = cell_coord(bounds.high.x, g.min_x, g.cell_size, g.cols)
+    let z0 = cell_coord(bounds.low.z, g.min_z, g.cell_size, g.rows)
+    let z1 = cell_coord(bounds.high.z, g.min_z, g.cell_size, g.rows)
+    for z in z0..(z1 + 1) {
+        for x in x0..(x1 + 1) {
+            g.cells[z * g.cols + x].push(id)
+        }
+    }
+}
+
+pub fn spatial_query(mut g: SpatialGrid, bounds: Bounds, mut out: Vec<u64>) {
+    out.clear()
+    if g.cells.is_empty() {
+        return
+    }
+    g.stamp += 1
+    let stamp = g.stamp
+    let x0 = cell_coord(bounds.low.x, g.min_x, g.cell_size, g.cols)
+    let x1 = cell_coord(bounds.high.x, g.min_x, g.cell_size, g.cols)
+    let z0 = cell_coord(bounds.low.z, g.min_z, g.cell_size, g.rows)
+    let z1 = cell_coord(bounds.high.z, g.min_z, g.cell_size, g.rows)
+    for z in z0..(z1 + 1) {
+        for x in x0..(x1 + 1) {
+            for id in g.cells[z * g.cols + x] {
+                if id < g.marks.len() && g.marks[id] != stamp {
+                    g.marks[id] = stamp
+                    out.push(id)
+                }
+            }
+        }
+    }
+}

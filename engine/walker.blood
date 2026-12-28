@@ -6,9 +6,17 @@ pub enum Posture { Standing, Sitting, Sleeping }
 @derive(Copy)
 pub struct RestPoint { pub approach: Vec3, pub hip: Vec3, pub yaw: f64, pub posture: Posture }
 
+priv struct SolidBox {
+    priv bounds: Bounds,
+    priv pos: Vec3,
+    priv inv_rot: Quaternion,
+    priv half: Vec3,
+    priv upright: bool,
+}
+
 pub struct Walker {
     pub feet: Vec3, pub yaw: f64 = 0.0, pub phase: f64 = 0.0, pub stride: f64 = 0.0,
-    pub active: bool = false, priv solids: Vec<Bounds>, priv floors: Vec<Bounds>, priv rests: Vec<RestPoint>,
+    pub active: bool = false, priv solids: Vec<SolidBox>, priv grid: SpatialGrid, priv floors: Vec<Bounds>, priv rests: Vec<RestPoint>,
     pub posture: Posture = .Standing, pub pose_posture: Posture = .Standing,
     pub blend: f64 = 0.0, pub stand_yaw: f64 = 0.0, pub rest_yaw: f64 = 0.0,
     pub hip: Vec3, priv view: Camera, priv has_view: bool = false, pub body: World
@@ -16,7 +24,7 @@ pub struct Walker {
 
 pub fn walker() -> Walker {
     let zero = vec(0.0, 0.0, 0.0)
-    return Walker { feet: zero, solids: [], floors: [], rests: [], hip: zero, view: walk_camera(), body: world() }
+    return Walker { feet: zero, solids: [], grid: spatial_grid(-16.0, 16.0, -16.0, 16.0, 1.0), floors: [], rests: [], hip: zero, view: walk_camera(), body: world() }
 }
 
 priv fn smoothstep(t: f64) -> f64 {
@@ -29,25 +37,63 @@ priv fn angle_lerp(from: f64, to: f64, t: f64) -> f64 {
 }
 
 priv fn floor_at(a: Walker, x: f64, z: f64) -> f64 {
+    return step_floor_at(a, x, z, a.feet.y)
+}
+
+pub fn step_floor_at(a: Walker, x: f64, z: f64, current_y: f64) -> f64 {
     let height = 0.0
     for surface in a.floors {
         if x >= surface.low.x && x <= surface.high.x && z >= surface.low.z && z <= surface.high.z {
-            height = std.num.max(height, surface.high.y)
+            if surface.high.y <= current_y + 0.28 {
+                height = std.num.max(height, surface.high.y)
+            }
         }
     }
     return height
 }
 
-// Squared distance from a vertical capsule's centre segment to each box.
-// The current floor is a plane at y=0. Cutaways never remove colliders.
+priv fn capsule_hits_solid(s: SolidBox, p: Vec3, r: f64) -> bool {
+    let b = s.bounds
+    if p.x + r < b.low.x || p.x - r > b.high.x || p.z + r < b.low.z || p.z - r > b.high.z {
+        return false
+    }
+    if s.upright {
+        let lp = rotate(s.inv_rot, sub(p, s.pos))
+        let dx = lp.x - limit(lp.x, -s.half.x, s.half.x)
+        let dz = lp.z - limit(lp.z, -s.half.z, s.half.z)
+        let y = limit(s.pos.y - s.half.y, p.y + r, p.y + 1.78 - r)
+        let dy = y - limit(y, s.pos.y - s.half.y, s.pos.y + s.half.y)
+        return dx * dx + dy * dy + dz * dz < r * r
+    }
+    let dx = p.x - limit(p.x, b.low.x, b.high.x)
+    let dz = p.z - limit(p.z, b.low.z, b.high.z)
+    let y = limit(b.low.y, p.y + r, p.y + 1.78 - r)
+    let dy = y - limit(y, b.low.y, b.high.y)
+    return dx * dx + dy * dy + dz * dz < r * r
+}
+
+// Squared distance from a vertical capsule's centre segment to each OBB/box.
+// Uses the spatial grid broadphase when populated. Cutaways never remove colliders.
 priv fn clear_at(a: Walker, p: Vec3) -> bool {
     let r = 0.245
-    for b in a.solids {
-        let dx = p.x - limit(p.x, b.low.x, b.high.x)
-        let dz = p.z - limit(p.z, b.low.z, b.high.z)
-        let y = limit(b.low.y, p.y + r, p.y + 1.78 - r)
-        let dy = y - limit(y, b.low.y, b.high.y)
-        if dx*dx + dy*dy + dz*dz < r*r {
+    if !a.grid.cells.is_empty() {
+        let cx0 = cell_coord(p.x - r, a.grid.min_x, a.grid.cell_size, a.grid.cols)
+        let cx1 = cell_coord(p.x + r, a.grid.min_x, a.grid.cell_size, a.grid.cols)
+        let cz0 = cell_coord(p.z - r, a.grid.min_z, a.grid.cell_size, a.grid.rows)
+        let cz1 = cell_coord(p.z + r, a.grid.min_z, a.grid.cell_size, a.grid.rows)
+        for cz in cz0..(cz1 + 1) {
+            for cx in cx0..(cx1 + 1) {
+                for id in a.grid.cells[cz * a.grid.cols + cx] {
+                    if capsule_hits_solid(a.solids[id], p, r) {
+                        return false
+                    }
+                }
+            }
+        }
+        return true
+    }
+    for s in a.solids {
+        if capsule_hits_solid(s, p, r) {
             return false
         }
     }
@@ -59,17 +105,27 @@ pub fn enter_walk(mut a: Walker, w: World) -> bool {
     a.solids.clear()
     a.floors.clear()
     a.rests.clear()
+    let hw = std.num.max(8.0, w.half_width + 1.0)
+    let hd = std.num.max(8.0, w.half_depth + 1.0)
+    a.grid = spatial_grid(-hw, hw, -hd, hd, 1.0)
     for i in 0..w.slots.len() {
         if !w.slots[i].alive || w.visuals[i].mesh.count == 0 {
             continue
         }
+        let pose = world_pose(w, i, 0.0)
         if w.visuals[i].mesh.shape is .Ground {
-            a.floors.push(occupied(w.poses[i], false))
+            a.floors.push(occupied(pose, false))
         } else {
-            a.solids.push(occupied(w.poses[i], false))
+            let bounds = occupied(pose, false)
+            let q = pose.rotation
+            let inv_rot = Quaternion { v: scale(q.v, -1.0), w: q.w }
+            let upright = q.v.x.abs() < 0.001 && q.v.z.abs() < 0.001
+            let idx = a.solids.len()
+            a.solids.push(SolidBox { bounds, pos: pose.position, inv_rot, half: scale(pose.size, 0.5), upright })
+            spatial_insert(mut a.grid, bounds, idx)
             if w.slots[i].rest != 0 {
                 let point = w.rests[w.slots[i].rest - 1]
-                let p = w.poses[i].position
+                let p = pose.position
                 a.rests.push(RestPoint { approach: add(p, point.approach), hip: add(p, point.hip), yaw: point.yaw, posture: point.posture })
             }
         }
@@ -127,16 +183,22 @@ pub fn walk(mut a: Walker, input: Vec3, steps: i32, fast: bool) {
             continue
         }
         let start = a.feet
-        // A tick travels under 5 cm. Resolve axes separately to slide.
-        let x = add(start, vec(delta.x, 0.0, 0.0))
-        if clear_at(a, x) {
-            a.feet = x
+        // A tick travels under 5 cm. Resolve axes separately to slide, supporting stepped floors.
+        let x_cand = add(start, vec(delta.x, 0.0, 0.0))
+        let x_floor = step_floor_at(a, x_cand.x, x_cand.z, start.y)
+        let x_y = if x_floor > 0.05 { x_floor } else { 0.0 }
+        let x_pos = vec(x_cand.x, x_y, x_cand.z)
+        if clear_at(a, x_pos) {
+            a.feet = x_pos
         }
-        let z = add(a.feet, vec(0.0, 0.0, delta.z))
-        if clear_at(a, z) {
-            a.feet = z
+        let z_cand = add(a.feet, vec(0.0, 0.0, delta.z))
+        let z_floor = step_floor_at(a, z_cand.x, z_cand.z, a.feet.y)
+        let z_y = if z_floor > 0.05 { z_floor } else { 0.0 }
+        let z_pos = vec(z_cand.x, z_y, z_cand.z)
+        if clear_at(a, z_pos) {
+            a.feet = z_pos
         }
-        let motion = sub(a.feet, start)
+        let motion = sub(vec(a.feet.x, 0.0, a.feet.z), vec(start.x, 0.0, start.z))
         let travel = magnitude(motion)
         if travel > 0.00001 {
             a.yaw = (-motion.x).atan2(-motion.z)
@@ -219,7 +281,8 @@ priv fn try_pitch(mut c: Camera, desired: Camera, a: Walker, pitch: f64) {
 priv fn clip_orbit(mut c: Camera, a: Walker) {
     let ray = Ray { origin: c.focus, direction: backward(c) }
     let pad = vec(0.09, 0.09, 0.09)
-    for b in a.solids {
+    for s in a.solids {
+        let b = s.bounds
         let t = ray_box(ray, Bounds { low: sub(b.low, pad), high: add(b.high, pad) })
         if t >= 0.0 && t < c.radius {
             c.radius = limit(t, 0.05, c.radius)

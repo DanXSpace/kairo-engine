@@ -84,6 +84,9 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
     let cam = overview
     let desired = kairo.walk_camera()
     let a = kairo.walker()
+    let nav = kairo.build_nav_grid(items, 0.25)
+    let auto_path: Vec<kairo.Vec3> = []
+    let auto_wp: u64 = 0
     let visual_loaded = false
     if resident_at_home(state) && kairo.enter_walk(mut a, items) {
         kairo.resident(mut a, rig_ball)
@@ -153,9 +156,24 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
         let clicked = kairo.Native.key(54) != 0
 
         // Draw HUD and handle button actions before syncing visual resident presence.
+        let prev_act = state.resident.activity
         canvas.verts.clear()
         let prompt = proximity_prompt(state, a)
         let hit_ui = draw_empire_hud(mut state, mut ctrl, save_path, prompt, win_w, win_h, mx, my, clicked, mut canvas)
+
+        // When player clicks COOK or STUDY from the HUD, autonomously pathfind to the kitchen or desk via A*.
+        if prev_act != state.resident.activity && visual_loaded && a.posture == .Standing {
+            if state.resident.activity == .Cooking {
+                auto_path = kairo.find_path(nav, a.feet, kairo.vec(-2.6, 0.0, -2.0))
+                auto_wp = 0
+            } else if state.resident.activity == .Studying {
+                auto_path = kairo.find_path(nav, a.feet, kairo.vec(2.4, 0.0, 2.0))
+                auto_wp = 0
+            } else {
+                auto_path.clear()
+                auto_wp = 0
+            }
+        }
 
         // If simulation auto-woke a sleeping resident, stand the 3D walker up cleanly.
         if was_sleeping && state.resident.activity == .Idle && visual_loaded && a.posture == .Sleeping {
@@ -176,6 +194,17 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
         }
 
         if visual_loaded {
+            // Manual WASD input cancels autonomous A* navigation immediately.
+            if kairo.Native.key(1) != 0 || kairo.Native.key(2) != 0 || kairo.Native.key(3) != 0 || kairo.Native.key(4) != 0 {
+                auto_path.clear()
+                auto_wp = 0
+            }
+            if !auto_path.is_empty() && a.posture == .Standing {
+                if kairo.steer_path(mut a, auto_path, mut auto_wp, steps, false) {
+                    auto_path.clear()
+                    auto_wp = 0
+                }
+            }
             if ctrl.follow_cam {
                 let prev_posture = a.posture
                 let follow_view = kairo.control_walker(mut a, mut desired, dt, steps, false)
