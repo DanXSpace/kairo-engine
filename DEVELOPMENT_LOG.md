@@ -142,3 +142,12 @@
 * Up to 5 mm of overlap remains at the ball of the foot in the first two ticks. It comes from the walking pose, which shows 6.4 mm at a full stride before any tilt.
 * The new test covers 12 gait phases, each uninterrupted and cancelled after 1, 10 and 19 ticks. It fails on the previous rig. The finished sleeping view matches its saved capture exactly.
 * Official Blood 0.0.25 (store #e480e909) passed all 78 tests in native debug, native release and the VM with zero lint findings. Debug and release smoke and X11 readback passed on Radeon RX 9070 XT with Mesa 26.3.1-arch1.3. Benchmarks were not rerun.
+
+## 2026-12-28 · Adversarial review fixes
+
+* Detailed chairs, sofa, tables, plants, bedding and bathroom fixtures had replaced the version 1 colliders with full-size boxes, so valid saved layouts exited 2. They now draw over the original collision-only parts, as the kitchen already did. The accent vase moves with the media console and never collides. A test compares every collider, group and rest point between the simple and detailed rooms.
+* Ran 20,678 generated layouts through the version on origin/main and the current detailed room. The accept and reject results were identical. The five reported layouts load in the demo, editor and Empire in both styles.
+* The glTF loader now refuses required extensions, sparse accessors and versions other than 2.0. These files previously loaded and drew wrongly. An empty `interior.ibl` exits 4 like a missing one.
+* Residents moved 17 to 19 cm in one tick while climbing the plaza terrace, which origin/main also did. The body now follows an eased ground height. The largest change per tick is 2.7 cm walking and 3.8 cm running, of which 1.1 and 1.9 cm are the normal gait. Neither sole cut into a step.
+* Official Blood 0.0.25 (store #e480e909) passed all 82 tests in native debug, native release and the VM with zero lint findings. Debug and release smoke, X11 readback and the SDL3 Vulkan probe passed on Radeon RX 9070 XT with Mesa 26.3.1-arch1.3. Three 600-frame runs of the 1080p apartment took 1.498 to 1.618 ms/frame against 1.491 to 1.505 before, with 346 active entities instead of 222.
+* Refreshed the room captures. Furniture now has contact shading that follows its original footprint.
