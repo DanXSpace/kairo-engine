@@ -242,10 +242,16 @@ priv fn build_sakura_plaza(mut w: kairo.World, kit: kairo.Kit) -> LotScene {
     put_ground_step(mut w, 0.0, 0.19, 0.0, 3.6, 0.38, 2.8, 0xd9d2c4, 13)
 
     // Central animated water fountain monument on top of the stepped terrace
-    let _ = put_piece(mut w, kit.drum, kairo.transform(kairo.vec(0.0, 0.60, 0.0), kairo.vec(1.75, 0.44, 1.75), 0.0), 0x8e959c, 8, 0)
-    let _ = put_piece(mut w, kit.drum, kairo.transform(kairo.vec(0.0, 0.78, 0.0), kairo.vec(1.48, 0.12, 1.48), 0.0), 0x3ba4cc, 18, 0)
-    let _ = put_piece(mut w, kit.drum, kairo.transform(kairo.vec(0.0, 1.12, 0.0), kairo.vec(0.32, 0.85, 0.32), 0.0), 0xaab0b5, 8, 0)
-    let _ = put_piece(mut w, kit.ball, kairo.transform(kairo.vec(0.0, 1.65, 0.0), kairo.vec(0.46, 0.46, 0.46), 0.0), 0x5cc4e4, 18, 0)
+    if kit.fountain.count > 0 {
+        let _ = put_piece(mut w,kit.fountain,kairo.transform(kairo.vec(0.0,1.025,0.0),kairo.vec(1.76,1.29,1.76),0.0),0xffffff,23,0)
+        let _ = put_piece(mut w,kit.drum,kairo.transform(kairo.vec(0.0,0.793,0.0),kairo.vec(1.49,0.05,1.49),0.0),0x408b94,18,0)
+        let _ = put_piece(mut w,kit.drum,kairo.transform(kairo.vec(0.0,1.53,0.0),kairo.vec(0.94,0.057,0.94),0.0),0x509ba3,18,0)
+    } else {
+        let _ = put_piece(mut w, kit.drum, kairo.transform(kairo.vec(0.0, 0.60, 0.0), kairo.vec(1.75, 0.44, 1.75), 0.0), 0x8e959c, 8, 0)
+        let _ = put_piece(mut w, kit.drum, kairo.transform(kairo.vec(0.0, 0.78, 0.0), kairo.vec(1.48, 0.12, 1.48), 0.0), 0x3ba4cc, 18, 0)
+        let _ = put_piece(mut w, kit.drum, kairo.transform(kairo.vec(0.0, 1.12, 0.0), kairo.vec(0.32, 0.85, 0.32), 0.0), 0xaab0b5, 8, 0)
+        let _ = put_piece(mut w, kit.ball, kairo.transform(kairo.vec(0.0, 1.65, 0.0), kairo.vec(0.46, 0.46, 0.46), 0.0), 0x5cc4e4, 18, 0)
+    }
 
     // Perimeter low stone borders on all 4 sides (open sky, no walking off the deck!)
     let _ = put_box(mut w, 0.0, 0.28, -4.95, 13.0, 0.56, 0.22, 0x8a8377, 8, 0)

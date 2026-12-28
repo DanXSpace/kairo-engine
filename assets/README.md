@@ -28,3 +28,7 @@ The output contains eight GGX-filtered RGB16F mip levels starting at 128 × 128,
 `resident.glb` combines the [MPFB 2.0.18 base mesh, adult targets and game rig weights](https://github.com/makehumancommunity/mpfb2/tree/v2.0.18/src/mpfb/data) with the [MakeHuman CC0 system pack](https://static.makehumancommunity.org/assets/assetpacks.html). The source meshes and maps are CC0. See the [MPFB license](https://github.com/makehumancommunity/mpfb2/blob/v2.0.18/LICENSE.md) for the distinction between data and add-on code. The packaged file contains data only.
 
 The adult male uses blended Asian and Caucasian young-adult targets, light skin, casualsuit06 with its AO map for the plain T-shirt, shoes05, short04, eyebrow001 and low-poly brown eyes. Clothing was fitted to the target, concealed faces removed and the arms and legs rebound to a relaxed stance. The two strongest influences per vertex are normalized after merging fingers into forearms and toes into feet. The game assigns separate shirt, denim, skin and hair tints. No animation clips or Blender runtime are required.
+
+## Original fixtures
+
+Kairo's `cooktop.glb`, `fridge.glb`, `basin.glb`, `tub.glb`, `wc.glb`, `bedding.glb` and `fountain.glb` were modeled for this project in Blender 5.3. The files contain static geometry and metallic/roughness material factors. The game supplies the water surfaces, textile shading, glazed backsplash and fixture placements.

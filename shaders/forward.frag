@@ -202,11 +202,11 @@ vec3 pbrAmbient(vec3 N, vec3 V, vec3 baseLin, float roughness, float metallic, v
     vec3 R = reflect(-V, N);
     if (hasEnvironment) {
         vec3 irradiance = texture(envDiffuse,N).rgb;
-        if (v_mode == 24) irradiance = hemi*1.20+vec3(0.05,0.035,0.025);
+        if (v_mode == 24 || (v_mode == 22 && !colorMapped)) irradiance = hemi*1.20+vec3(0.05,0.035,0.025);
         vec3 radiance = textureLod(envSpec,R,roughness*7.0).rgb;
         // Limit isolated bright windows in the low-resolution probe.
         radiance /= 1.0+max(max(radiance.r,radiance.g),radiance.b)/16.0;
-        if (v_mode == 24) radiance = mix(hemi,min(radiance,vec3(1.25)),0.35);
+        if (v_mode == 24 || (v_mode == 22 && !colorMapped)) radiance = mix(hemi,min(radiance,vec3(1.25)),0.35);
         vec2 lut = texture(brdfMap,vec2(NdotV,roughness)).rg;
         vec3 whiteBalance = vec3(0.87,0.80,0.65);
         return (kD*baseLin*irradiance + radiance*(F0*lut.x+lut.y))*whiteBalance;
@@ -328,6 +328,10 @@ vec3 finishPBR(vec3 nIn, vec3 V) {
         linearBase = baseFactor.rgb;
         if (colorMapped) linearBase *= toLinear(texture(baseMap,st).rgb);
         if (v_mode == 24) linearBase *= v_color;
+        if (v_mode == 22 && !colorMapped) {
+            float weave = hash(floor(local.xz * 430.0));
+            linearBase *= 0.91+0.12*weave;
+        }
         vec2 mr = maps.z > 0 ? texture(mrMap,st).bg : vec2(1.0);
         metallic = clamp(factors.x*mr.x,0.0,1.0);
         roughness = clamp(factors.y*mr.y,0.06,1.0);
@@ -379,6 +383,14 @@ vec3 finishPBR(vec3 nIn, vec3 V) {
         } else {
             N = perturbNormal(N, bumpH, 0.002);
         }
+    } else if (v_mode == 26) {
+        vec2 tile = world.xy*vec2(4.0,9.0);
+        tile.x += 0.5*mod(floor(tile.y),2.0);
+        float grout = lineGrid(tile);
+        float glaze = valueNoise(world.xy*36.0);
+        baseSrgb = mix(baseSrgb*(0.92+0.13*hash(floor(tile))),vec3(0.84),grout);
+        roughness = mix(0.23+0.09*glaze,0.80,grout);
+        N = perturbNormal(N,glaze-grout,0.0018);
     } else if (v_mode == 13) {
         // Satin stone/ceramic tile with recessed matte grout normals.
         float grout = lineGrid(uv * 2.0);
@@ -403,12 +415,16 @@ vec3 finishPBR(vec3 nIn, vec3 V) {
         N = perturbNormal(N, streak, 0.005);
     } else if (v_mode == 18 || v_mode == 21) {
         // Water: mode 18 = animated flowing fountain water, mode 21 = serene still glossy bath water.
+        if (v_mode == 21 && hasEnvironment) {
+            vec2 rim = pow(abs(local.xz)*2.0,vec2(4.7));
+            if (rim.x+rim.y > 1.0) discard;
+        }
         float t = (v_mode == 18) ? camTime.w : 0.0;
         float w1 = sin(world.x * 16.0 + t * 2.4) * cos(world.z * 14.0 - t * 1.9);
         float w2 = fbm(world.xz * 7.5 + vec2(t * 0.35, -t * 0.28));
         roughness = 0.07;
         metallic = 0.05;
-        N = perturbNormal(N, w1 * 0.45 + w2 * 0.8, 0.055);
+        N = perturbNormal(N, w1 * 0.45 + w2 * 0.8, v_mode == 21 ? 0.009 : 0.055);
     } else {
         // Mode 8: painted walls, porcelain, cushions, foliage with subtle micro-detail.
         float micro = fbm(world.xz * 14.0 + world.y * 11.0);

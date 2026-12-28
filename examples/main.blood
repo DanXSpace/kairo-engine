@@ -68,6 +68,12 @@ priv fn run_demo() -> u8 needs { Native, std.sys.Env, std.sys.Fs } {
                 add_resident(mut items,subject,kit.person,0x166a66,0x40557a,0xffddc7,0x49332a)
                 initial = Camera { focus: vec(-2.36,1.40,-1.64), yaw: -2.92, pitch: 0.24, radius: 1.24, goal: 1.24, orbit: true, ortho: false }
             }
+            if std.sys.Env.var("KAIRO_ROOM_VIEW") is .Some("4") {
+                initial = Camera { focus: vec(4.07,0.72,0.63), yaw: -0.42, pitch: 0.53, radius: 3.0, goal: 3.0, orbit: true, ortho: false }
+            }
+            if std.sys.Env.var("KAIRO_ROOM_VIEW") is .Some("5") {
+                initial = Camera { focus: vec(4.19,0.48,-2.44), yaw: -0.29, pitch: 0.74, radius: 2.76, goal: 2.76, orbit: true, ortho: false }
+            }
             if kit.person.count > 0 {
                 rig = .Some(WalkerRig { mesh: kit.person, pose: dress_resident })
             } else {

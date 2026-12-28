@@ -42,8 +42,11 @@ smoke: build editor empire
 	python3 tools/check_frame.py normals build/normals.ppm build/normals.png
 	KAIRO_DEMO=3 KAIRO_OFFSCREEN=1 KAIRO_FIXED=1 KAIRO_WIDTH=1600 KAIRO_HEIGHT=1000 KAIRO_CAPTURE=build/apartment.ppm $(OUT)/kairo
 	python3 tools/check_frame.py apartment build/apartment.ppm build/apartment.png
-	KAIRO_DEMO=3 KAIRO_ROOM_VIEW=1 KAIRO_OFFSCREEN=1 KAIRO_FIXED=1 KAIRO_WIDTH=1600 KAIRO_HEIGHT=1000 KAIRO_CAPTURE=build/room.ppm $(OUT)/kairo
-	python3 tools/check_frame.py room build/room.ppm build/room.png
+	@set -e; view=1; for scene in room kitchen resident bedroom bath; do \
+		KAIRO_DEMO=3 KAIRO_ROOM_VIEW=$$view KAIRO_OFFSCREEN=1 KAIRO_FIXED=1 KAIRO_WIDTH=1600 KAIRO_HEIGHT=1000 KAIRO_CAPTURE=build/$$scene.ppm $(OUT)/kairo; \
+		python3 tools/check_frame.py $$scene build/$$scene.ppm build/$$scene.png; \
+		view=$$((view+1)); \
+	done
 	KAIRO_DEMO=4 KAIRO_OFFSCREEN=1 KAIRO_FIXED=1 KAIRO_WIDTH=1920 KAIRO_HEIGHT=1080 KAIRO_FRAMES=90 KAIRO_CAPTURE=build/grid.ppm $(OUT)/kairo
 	python3 tools/check_frame.py grid build/grid.ppm build/grid.png
 	KAIRO_OFFSCREEN=1 KAIRO_FIXED=1 KAIRO_PICK=1 KAIRO_WIDTH=1440 KAIRO_HEIGHT=900 KAIRO_CAPTURE=build/editor.ppm $(OUT)/kairo-editor

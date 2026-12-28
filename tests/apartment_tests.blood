@@ -36,3 +36,23 @@ test "group relocation rejects overlaps before changing any part" {
     assert w.poses[0].position.x == -3.0 && w.poses[1].position.x == -2.0
     assert w.poses[2].position.x == 4.0
 }
+
+test "detailed fixtures retain the bedroom anchor and all twelve movable groups" {
+    let g = geometry()
+    let kit = apartment_kit(mut g)
+    kit.bedding = kit.bevel
+    kit.cooktop = kit.bevel
+    kit.basin = kit.bevel
+    kit.tub = kit.bevel
+    let w = world()
+    let _ = apartment_with_kit(mut w,kit)
+    assert w.groups.len() == 12
+    let found = false
+    for group in w.groups {
+        if group.id == "bed" {
+            assert distance(group.anchor,vec(4.18,0.20,0.78)) < 0.001
+            found = true
+        }
+    }
+    assert found && w.rests.len() == 2
+}

@@ -6,7 +6,8 @@ from PIL import Image, ImageChops, ImageStat
 scene, source, dest = sys.argv[1:4]
 im = Image.open(source)
 assert im.mode == "RGB"
-assert im.size == {"room": (1600, 1000), "apartment": (1600, 1000), "grid": (1920, 1080), "editor": (1440, 900), "empire": (1440, 900)}.get(scene, (960, 540))
+interiors = {"room", "apartment", "kitchen", "resident", "bedroom", "bath"}
+assert im.size == ((1600, 1000) if scene in interiors else { "grid": (1920, 1080), "editor": (1440, 900), "empire": (1440, 900)}.get(scene, (960, 540)))
 if scene == "triangle":
     assert im.getpixel((5, 5)) == (10, 14, 25)
     r, g, b = im.getpixel((480, 125))
@@ -66,6 +67,28 @@ elif scene == "room":
     assert marble.mean[2] > 150 and marble.stddev[0] > 12
     # No cutaway backdrop should show through the top of this interior view.
     assert im.getpixel((10, 10)) != (31, 41, 51)
+    # The near facade has vertical mullions, with brighter city lights beyond it.
+    near = ImageStat.Stat(im.crop((757, 50, 884, 202)))
+    far = ImageStat.Stat(im.crop((1100, 72, 1510, 293)))
+    assert near.stddev[0] > 8 and far.stddev[2] > 25
+elif scene == "kitchen":
+    oven = ImageStat.Stat(im.crop((442, 546, 615, 769)))
+    sink = ImageStat.Stat(im.crop((1130, 506, 1304, 568)))
+    assert oven.mean[0] < 100 and oven.stddev[0] > 50
+    assert sink.stddev[0] > 18
+elif scene == "resident":
+    face = ImageStat.Stat(im.crop((725, 293, 805, 438)))
+    shirt = ImageStat.Stat(im.crop((730, 660, 870, 820)))
+    assert face.mean[0] > face.mean[2] + 50 and face.stddev[0] > 6
+    assert shirt.mean[1] > shirt.mean[0] + 35
+elif scene == "bedroom":
+    duvet = ImageStat.Stat(im.crop((640, 470, 1100, 584)))
+    throw = ImageStat.Stat(im.crop((677, 711, 1020, 800)))
+    assert duvet.mean[0] > 190 and duvet.stddev[0] > 3
+    assert throw.mean[1] > throw.mean[0] + 15
+elif scene == "bath":
+    water = ImageStat.Stat(im.crop((674, 332, 904, 478)))
+    assert water.mean[2] > water.mean[0] + 12 and water.stddev[0] > 15
 elif scene == "normals":
     assert im.getpixel((100, 400))[1] == 255
     assert im.getpixel((405, 255))[2] > 230
