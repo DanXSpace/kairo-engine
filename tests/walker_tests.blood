@@ -372,17 +372,25 @@ test "posed skins cull outside the camera but retain crossing limbs and offscree
     assert skin_visible(a.body.skins[0],view)
 }
 
-test "sitting mid-stride keeps the supporting shoe on the rug without a hip jump" {
-    let w = world()
+// Furnish the apartment and take twelve steps toward +Z, ending mid-stride.
+priv fn mid_stride(mut w: World, mut a: Walker, feet: Vec3, fitted: bool) -> Kit {
     let g = geometry()
     let kit = apartment_kit(mut g)
-    kit.sofa = kit.bevel
+    if fitted {
+        kit.sofa = kit.bevel
+    }
     let _ = apartment_with_kit(mut w,kit)
-    let a = walker()
-    a.feet = vec(-2.40,0.0,1.13)
+    a.feet = feet
     assert enter_walk(mut a,w)
     walk(mut a,vec(0.0,0.0,1.0),12,false)
     assert a.stride > 0.95
+    return kit
+}
+
+test "sitting mid-stride keeps the supporting shoe on the rug without a hip jump" {
+    let w = world()
+    let a = walker()
+    let kit = mid_stride(mut w,mut a,vec(-2.40,0.0,1.13),true)
     dress_resident(mut a,kit.bevel)
     let before = posed_skins(a.body)[0].pose.position.y
     interact(mut a)
@@ -398,14 +406,8 @@ test "sitting mid-stride keeps the supporting shoe on the rug without a hip jump
 
 test "interrupting a mid-stride sit keeps the hips steady through the return to idle" {
     let w = world()
-    let g = geometry()
-    let kit = apartment_kit(mut g)
-    kit.sofa = kit.bevel
-    let _ = apartment_with_kit(mut w,kit)
     let a = walker()
-    a.feet = vec(-2.40,0.0,1.13)
-    assert enter_walk(mut a,w)
-    walk(mut a,vec(0.0,0.0,1.0),12,false)
+    let kit = mid_stride(mut w,mut a,vec(-2.40,0.0,1.13),true)
     let stop = vec(0.0,0.0,0.0)
     interact(mut a)
     walk(mut a,stop,1,false)
@@ -430,13 +432,8 @@ test "interrupting a mid-stride sit keeps the hips steady through the return to 
 
 test "the simple rig also keeps its footing when a sit is interrupted" {
     let w = world()
-    let g = geometry()
-    let kit = apartment_kit(mut g)
-    let _ = apartment_with_kit(mut w,kit)
     let a = walker()
-    a.feet = vec(-2.40,0.0,1.13)
-    assert enter_walk(mut a,w)
-    walk(mut a,vec(0.0,0.0,1.0),12,false)
+    let kit = mid_stride(mut w,mut a,vec(-2.40,0.0,1.13),false)
     resident(mut a,kit.ball)
     let before = a.body.poses[0].position.y
     interact(mut a)
@@ -451,4 +448,35 @@ test "the simple rig also keeps its footing when a sit is interrupted" {
     resident(mut a,kit.ball)
     assert (a.body.poses[0].position.y-mid).abs() < 0.01
     assert (lowest_part(a.body).y-0.0275).abs() < 0.001
+}
+
+test "the simple rig lies down mid-stride without a jump or sinking through the floor" {
+    let w = world()
+    let start = walker()
+    let kit = mid_stride(mut w,mut start,vec(2.68,0.0,0.64),false)
+    let stop = vec(0.0,0.0,0.0)
+    // Cover a full gait cycle, uninterrupted and cancelled early, midway and late.
+    for sample in 0..12 {
+        for cancel in [0u64,1,10,19] {
+            let a = start.clone()
+            a.phase = sample.to_f64()*0.523599
+            resident(mut a,kit.ball)
+            let previous = a.body.poses[0].position.y
+            interact(mut a)
+            assert a.posture == .Sleeping
+            for tick in 0..46 {
+                if cancel > 0 && tick == cancel {
+                    interact(mut a)
+                }
+                walk(mut a,stop,1,false)
+                resident(mut a,kit.ball)
+                let height = a.body.poses[0].position.y
+                // The tilting legs need a few ticks of lift to clear the floor.
+                // Only the first tick shows a dropped walking correction.
+                assert (height-previous).abs() < if tick == 0 { 0.01 } else { 0.03 }
+                assert lowest_part(a.body).y >= -0.0001
+                previous = height
+            }
+        }
+    }
 }

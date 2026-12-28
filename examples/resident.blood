@@ -23,10 +23,10 @@ priv fn part(mut w: World, mut r: Rig, center: Vec3, size: Vec3, angle: f64, col
     r.index += 1
 }
 
-// Fade the walking correction into the rest pose. While sitting, always
-// apply the full upward correction to keep both shoes above the floor.
-priv fn grounding_shift(lift: f64, blend: f64, posture: Posture) -> f64 {
-    return if posture == .Sitting && lift > 0.0 { lift } else { lift*(1.0-blend) }
+// Fade the walking correction into the rest pose without going below
+// clearance, the smallest shift that keeps both posed shoes above the floor.
+priv fn grounding_shift(lift: f64, clearance: f64, blend: f64) -> f64 {
+    return std.num.max(clearance, lift*(1.0-blend))
 }
 
 pub fn resident(mut a: Walker, ball: Mesh) {
@@ -54,7 +54,8 @@ pub fn resident_rig(mut a: Walker, ball: Mesh, limb: Mesh) {
     part(mut a.body, mut r, vec(0.0, 0.69, -0.02), vec(0.32, 0.36, 0.32), 0.0, skin, true)
     part(mut a.body, mut r, vec(0.0, 0.77, 0.01), vec(0.35, 0.25, 0.36), 0.0, hair, true)
     part(mut a.body, mut r, vec(0.0, 0.67, 0.08), vec(0.33, 0.27, 0.23), 0.0, hair, true)
-    let lift = if sleeping > 0.0 { 0.0 } else { -1.0 }
+    let lift = -1.0
+    let clearance = -1.0
     for i in 0..2 {
         let side = i.to_f64()*2.0 - 1.0
         part(mut a.body, mut r, vec(0.061*side, 0.675, -0.169), vec(0.029, 0.042 + (0.009 - 0.042) * sleeping, 0.023), 0.0, hair, true)
@@ -67,12 +68,17 @@ pub fn resident_rig(mut a: Walker, ball: Mesh, limb: Mesh) {
         let ankle = add(knee, bend(vec(0.0, -0.40, 0.0), shin))
         part(mut a.body, mut r, lerp(joint, knee, 0.5), vec(0.167, 0.45, 0.20), thigh, navy, false)
         part(mut a.body, mut r, lerp(knee, ankle, 0.5), vec(0.146, 0.43, 0.16), shin, navy, false)
-        part(mut a.body, mut r, add(ankle, vec(0.0, -0.026, -0.052)), vec(0.16, 0.126, 0.285), 0.0, 0xf6e4c7, false)
+        let shoe_center = add(ankle, vec(0.0, -0.026, -0.052))
+        part(mut a.body, mut r, shoe_center, vec(0.16, 0.126, 0.285), 0.0, 0xf6e4c7, false)
         if s < 1.0 {
             let pose = a.body.poses[r.index - 1]
             let shoe = occupied(pose, false)
             let floor = floor_at(a, pose.position.x, pose.position.z)
-            lift = std.num.max(lift, floor - shoe.low.y)
+            clearance = std.num.max(clearance, floor - shoe.low.y)
+            // Measure the gait upright. Tilting into bed raises the shoes and
+            // must not pull the body down after them.
+            let upright = add(hip, rotate(r.turn, shoe_center))
+            lift = std.num.max(lift, floor_at(a, upright.x, upright.z) - (upright.y - 0.063))
         }
         let arm = (-side*swing*0.38) * (1.0 - s)
         let forearm = (arm + 0.14) * (1.0 - s) + 1.20 * sitting + 0.14 * sleeping
@@ -84,7 +90,7 @@ pub fn resident_rig(mut a: Walker, ball: Mesh, limb: Mesh) {
         part(mut a.body, mut r, wrist, vec(0.116, 0.175, 0.13), forearm, skin, true)
     }
     if s < 1.0 {
-        let shift = grounding_shift(lift, s, a.pose_posture)
+        let shift = grounding_shift(lift, clearance, s)
         for pose in mut a.body.poses {
             pose.position.y += shift
         }
@@ -163,7 +169,10 @@ pub fn add_resident(mut w: World, a: Walker, mesh: Mesh, appearance: ResidentApp
     column(mut palette,homogeneous(scale(rgb(appearance.pants),2.0),1.0))
     column(mut palette,homogeneous(rgb(appearance.skin),1.0))
     column(mut palette,homogeneous(scale(rgb(appearance.hair),3.0),1.0))
-    pelvis.y += grounding_shift(lift, s, a.pose_posture)
+    // These soles are measured upright, so they only bound clearance until the
+    // body tilts into bed.
+    let clearance = if sleep > 0.0 { -1.0 } else { lift }
+    pelvis.y += grounding_shift(lift, clearance, s)
     let rotation = mul_quat(turn,axis_angle(vec(1.0,0.0,0.0),sleep*1.505796))
     let pose = Transform { position: sub(pelvis,rotate(rotation,root)), size: vec(1.0,1.0,1.0), rotation }
     // Enclose both rigs over the full stride and seated reach, then rotate
