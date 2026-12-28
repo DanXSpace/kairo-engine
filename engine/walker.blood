@@ -198,9 +198,12 @@ pub fn walk(mut a: Walker, input: Vec3, steps: i32, fast: bool) {
         let push = pay_owed(mut a,delta,speed/60.0)
         let resting = walk_tick(mut a,push)
         if !near_step(a) {
-            a.body_floor = 0.0
-            a.shoe_floor = [0.0,0.0]
             drop_owed(mut a)
+            if a.body_floor > 0.0 || a.shoe_floor[0] > 0.0 || a.shoe_floor[1] > 0.0 {
+                a.body_floor = std.num.max(0.0,a.body_floor-0.02)
+                a.shoe_floor[0] = std.num.max(0.0,a.shoe_floor[0]-SHOE_RATE)
+                a.shoe_floor[1] = std.num.max(0.0,a.shoe_floor[1]-SHOE_RATE)
+            }
             continue
         }
         // A sharp turn or stop can bring a shoe over a step with no warning.
@@ -415,20 +418,21 @@ priv fn overhangs(a: Walker, feet: Vec3) -> bool {
 }
 
 // Someone who stops with a shoe over an edge shuffles to a place where both
-// shoes stand flat, along eight directions and within 60 cm. Finishing the step
-// may be twice as far as backing away from it. The plan moves exactly as the
-// walker will, so each tick is one closer and this always ends. Returns this
-// tick's movement.
+// shoes stand flat, along eight directions and within 60 cm. It finishes the
+// step along the facing direction whenever flat ground is in reach, only
+// backing away if forward is blocked. The plan moves exactly as the walker
+// will, so each tick is one closer and this always ends. Returns this tick's
+// movement.
 priv fn shuffle(a: Walker) -> Vec3 {
     let best = vec(0.0,0.0,0.0)
     if !near_step(a) || !overhangs(a,a.feet) { return best }
     let front = vec(-a.yaw.sin(),0.0,-a.yaw.cos())
-    let least = 2.0*SHUFFLE_STEPS.to_f64()+1.0
+    let least = 6.0*SHUFFLE_STEPS.to_f64()+1.0
     for x in [0.0f64,1.0,-1.0] {
         for z in [0.0f64,1.0,-1.0] {
             if x == 0.0 && z == 0.0 { continue }
             let step = scale(unit(vec(x,0.0,z)),0.01)
-            let cost = if dot(step,front) > 0.0 { 1.0 } else { 2.0 }
+            let cost = if dot(step,front) > 0.005 { 1.0 } else { 6.0 }
             let at = a.feet
             for i in 1..SHUFFLE_STEPS+1 {
                 if i.to_f64()*cost >= least { break }
@@ -456,7 +460,7 @@ priv fn plant_shoes(mut a: Walker) {
 
 // Highest step a shoe may climb onto from where it is.
 priv fn shoe_reach(a: Walker, foot: u64) -> f64 {
-    return std.num.max(a.feet.y,a.shoe_floor[foot])+STEP_LIMIT
+    return std.num.max(a.feet.y+STEP_LIMIT,a.shoe_floor[foot])
 }
 
 // Lift any shoe that is still too low for the step now under it. Returns true

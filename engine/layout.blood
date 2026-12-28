@@ -68,7 +68,7 @@ priv fn moved_world_pose(w: World, i: u64, deltas: Vec<Vec3>, turns: Vec<f64>) -
 
 // Validate every proposed move and turn together so swapped groups succeed atomically.
 pub fn apply_layout(mut w: World, layout: SceneLayout) -> bool {
-    if layout.version != 1 {
+    if layout.version != 1 || layout.spawned.len() > 0 {
         return false
     }
     let count = w.groups.len()

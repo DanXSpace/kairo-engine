@@ -235,3 +235,14 @@ test "the accent vase travels with the media console instead of blocking it" {
         assert vases == 1
     }
 }
+
+test "group-only layout decode refuses layouts with spawned props and leaves the room unchanged" {
+    let g = geometry()
+    let kit = apartment_kit(mut g)
+    let w = world()
+    let _ = furnished_room(mut w,mut g,kit)
+    let before = w.clone()
+    let bad = "{\"version\":1,\"groups\":[{\"id\":\"plant_lounge\",\"x\":-4.53,\"y\":0.2352,\"z\":2.93}],\"spawned\":[{\"id\":\"crate_1\",\"kind\":\"crate\",\"x\":-4.53,\"y\":0.26,\"z\":2.93,\"yaw\":0.0,\"scale\":1.0}]}"
+    assert !decode_layout(mut w,bad)
+    for i in 0..w.groups.len() { assert distance(w.groups[i].anchor,before.groups[i].anchor) == 0.0 }
+}

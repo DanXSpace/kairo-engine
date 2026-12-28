@@ -253,10 +253,15 @@ test "glTF files whose colors, glow or pose would be lost are refused" {
         let loaded = kairo.parse_gltf_mesh(mut g,scene.replace(from,to),[],.Box) is .Some(_)
         assert loaded == loads
     }
-    // Only a cutout uses the alpha of a white vertex color.
+    // Only a cutout uses the alpha of a white vertex color, and cutouts require exact 1.0 alpha.
     let clear = scene.replace("////////////////","////AP///wD///8A").replace("\"POSITION\":0","\"POSITION\":0,\"COLOR_0\":1")
     assert kairo.parse_gltf_mesh(mut g,clear,[],.Box) is .Some(_)
     assert kairo.parse_gltf_mesh(mut g,clear.replace("\"doubleSided\"","\"alphaMode\":\"MASK\",\"doubleSided\""),[],.Box) is .None
+    let almost = """
+    {"asset":{"version":"2.0"},"buffers":[{"byteLength":84,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAACAPwAAgD8AAIA/O99/PwAAgD8AAIA/AACAPzvffz8AAIA/AACAPwAAgD87338/"}],"bufferViews":[{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":48}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},{"bufferView":1,"componentType":5126,"count":3,"type":"VEC4"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0,"COLOR_0":1},"material":0}]}],"materials":[{"doubleSided":true}],"nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}]}
+    """
+    assert kairo.parse_gltf_mesh(mut g,almost,[],.Box) is .Some(_)
+    assert kairo.parse_gltf_mesh(mut g,almost.replace("\"doubleSided\"","\"alphaMode\":\"MASK\",\"alphaCutoff\":1.0,\"doubleSided\""),[],.Box) is .None
 }
 
 test "resident binding packs joint indices and rejects an invalid palette index atomically" {

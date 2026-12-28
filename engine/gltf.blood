@@ -336,7 +336,8 @@ priv fn all_white(doc: GltfDoc, bin: Vec<u8>, id: i64, count: u64, cutout: bool)
             let at = bv.byteOffset+acc.byteOffset+i*stride+channel*width
             if width == 4 {
                 let .Some(value) = read_f32_le(bin,at) else { return false }
-                if value < 0.999 { return false }
+                let min_white = if channel == 3 { 1.0 } else { 0.999 }
+                if !(value >= min_white) { return false }
             } else {
                 for byte in 0..width {
                     if at+byte >= bin.len() || bin[at+byte] != 255 { return false }

@@ -710,6 +710,74 @@ test "owed waiting distance stays bounded on multi-step climbs" {
     assert kairo.distance(b.feet,stop) == 0.0
 }
 
+test "repeated short and diagonal key taps climb the plaza terrace" {
+    let (_, w) = plaza()
+    // Straight 3-tick taps from the terrace front (Codex repro) and 3-tick /
+    // 8-tick 45-degree diagonal taps (Opus repros) must all climb.
+    for (x, z, dx, dz, on, off) in [
+        (1.4f64, 2.6f64, 0.0f64, -1.0f64, 3i32, 30i32),
+        (-2.4, 2.5, 0.0, -1.0, 3, 20),
+        (-2.4, 2.5, 1.0, -1.0, 8, 30),
+    ] {
+        let a = walker_at(w,x,0.0,z)
+        let climbed = false
+        for tick in 0..900i32 {
+            let input = if tick%(on+off) < on { kairo.vec(dx,0.0,dz) } else { STILL }
+            kairo.walk(mut a,input,1,false)
+            if a.feet.y > 0.19 {
+                climbed = true
+                break
+            }
+        }
+        assert climbed
+    }
+}
+
+test "descending a long staircase never snaps when leaving the step zone" {
+    let g = kairo.geometry()
+    let kit = kairo.apartment_kit(mut g)
+    let w = kairo.world()
+    for step_idx in 0..7 {
+        let h = (step_idx+1).to_f64()*0.28
+        let z = -0.4*step_idx.to_f64()-2.0
+        put_ground_step(mut w,0.0,h*0.5,z,4.0,h,4.0,0,13)
+    }
+    for rig in [Rig.Simple, Rig.Detailed] {
+        let a = walker_at(w,0.0,7.0*0.28,-2.8)
+        let seen = watch(mut a,kit,rig)
+        seen.limit = 0.05
+        for tick in 0..110 {
+            step(mut seen,mut a,kit,kairo.vec(0.0,0.0,1.0),true)
+        }
+        assert a.feet.z > 1.5 && a.feet.y == 0.0
+    }
+}
+
+test "shoes stay within one step of the feet beside stacked stairs" {
+    let g = kairo.geometry()
+    let kit = kairo.apartment_kit(mut g)
+    let w = kairo.world()
+    put_ground_step(mut w,0.0,0.14,-1.0,4.0,0.28,2.0,0,13)
+    put_ground_step(mut w,0.0,0.28,-1.4,4.0,0.56,2.0,0,13)
+    put_ground_step(mut w,0.0,0.42,-1.8,4.0,0.84,2.0,0,13)
+    let a = walker_at(w,2.6,0.0,-0.55)
+    for tick in 0..40 {
+        kairo.walk(mut a,kairo.vec(-1.0,0.0,0.18),1,false)
+        kairo.resident(mut a,kit.ball)
+        for foot in 0..2u64 {
+            let sole = a.body.poses[9+foot*7].position.y-0.063
+            assert sole < a.feet.y+0.45
+        }
+    }
+    for n in [5i32,12,20,28] {
+        let b = walker_at(w,2.6,0.0,-1.25)
+        kairo.walk(mut b,kairo.vec(-1.0,0.0,0.0),n,true)
+        let x = b.feet.x
+        kairo.walk(mut b,kairo.vec(1.0,0.0,0.0),13,false)
+        assert b.feet.x > x+0.0001
+    }
+}
+
 test "residents who arrive on a step stop there" {
     let (_, w) = plaza()
     let a = walker_at(w,-1.9,0.0,2.46)
@@ -727,28 +795,32 @@ test "residents who arrive on a step stop there" {
 }
 
 test "stopping a walk beside a terrace step never snaps a shoe" {
-    stop_smoothly(-2.4883,0.0,2.564632,5.367662369937,14,false)
+    for rig in RIGS { stop_smoothly(rig,-2.4883,0.0,2.564632,5.367662369937,14,false) }
 }
 test "stopping a run beside a terrace step never snaps a shoe" {
-    stop_smoothly(-1.687452,0.2,-1.567436,1.765637901153,10,true)
+    for rig in RIGS { stop_smoothly(rig,-1.687452,0.2,-1.567436,1.765637901153,10,true) }
 }
-test "stopping a run at a terrace corner never snaps a shoe" {
-    stop_smoothly(1.345572,0.2,-1.623056,0.800603470926,8,true)
+test "the simple player stops a run at a terrace corner without snapping a shoe" {
+    stop_smoothly(.Simple,1.345572,0.2,-1.623056,0.800603470926,8,true)
+}
+test "the detailed player stops a run at a terrace corner without snapping a shoe" {
+    stop_smoothly(.Detailed,1.345572,0.2,-1.623056,0.800603470926,8,true)
+}
+test "the simple crowd stops a run at a terrace corner without snapping a shoe" {
+    stop_smoothly(.Crowd,1.345572,0.2,-1.623056,0.800603470926,8,true)
 }
 
-priv fn stop_smoothly(x: f64, y: f64, z: f64, angle: f64, paces: i32, fast: bool) {
+priv fn stop_smoothly(rig: Rig, x: f64, y: f64, z: f64, angle: f64, paces: i32, fast: bool) {
     let (kit, w) = plaza()
-    for rig in RIGS {
-        let a = walker_at(w,x,y,z)
-        let seen = watch(mut a,kit,rig)
-        // Stopping a run straightens the legs while the body settles.
-        if fast { seen.limit = 0.05 }
-        for tick in 0..(paces+45) {
-            let going = tick < paces
-            step(mut seen,mut a,kit,if going { kairo.vec(angle.cos(),0.0,angle.sin()) } else { STILL },fast && going)
-        }
-        assert stands_flat(a,seen)
+    let a = walker_at(w,x,y,z)
+    let seen = watch(mut a,kit,rig)
+    // Stopping a run straightens the legs while the body settles.
+    if fast { seen.limit = 0.05 }
+    for tick in 0..(paces+65) {
+        let going = tick < paces
+        step(mut seen,mut a,kit,if going { kairo.vec(angle.cos(),0.0,angle.sin()) } else { STILL },fast && going)
     }
+    assert stands_flat(a,seen)
 }
 
 test "the simple player lifts its shoes gradually on a straight walk over the terrace" { walk_over(.Simple) }
@@ -902,7 +974,7 @@ priv fn walk_routes(rig: Rig, skip: u64) {
         assert !path.is_empty()
         let waypoint: u64 = 0
         let seen = watch(mut a,kit,rig)
-        for tick in 0..900 {
+        for tick in 0..900i32 {
             let done = kairo.steer_path(mut a,path,mut waypoint,1,false)
             check_tick(mut seen,mut a,kit)
             assert seen.airborne <= 6
