@@ -81,7 +81,7 @@ priv fn build_asset_parts(mut w: World, kit: Kit, kind: str, x: f64, z: f64) -> 
         return .Some(root)
     }
     if kind == "custom" && kit.custom.count > 0 {
-        let root = spawn_piece(mut w, kit.custom, transform(vec(x, 0.35, z), vec(0.70, 0.70, 0.70), 0.0), 0x7aa2f7, 8)
+        let root = spawn_piece(mut w, kit.custom, transform(vec(x, 0.35, z), vec(0.70, 0.70, 0.70), 0.0), 0xf6f1e6, 19)
         return .Some(root)
     }
     return .None

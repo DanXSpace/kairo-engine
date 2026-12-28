@@ -1,0 +1,146 @@
+namespace kairo
+
+// Pure Blood procedural 2D RGBA8 PBR texture set (Albedo, Tangent Normal, ORM = AO/Roughness/Metallic)
+// uploaded to GPU texture units 2, 3, 4 via Native.material_texture for mode 19 surfaces.
+pub struct PbrTextureSet {
+    pub width: i32,
+    pub height: i32,
+    pub albedo: Vec<u8>,
+    pub normal: Vec<u8>,
+    pub orm: Vec<u8>,
+}
+
+priv fn pbr_byte(v: f64) -> u8 {
+    return limit((v * 255.0 + 0.5).floor(), 0.0, 255.0).to_u8()
+}
+
+priv fn wrap_i32(v: i32, period: i32) -> i32 {
+    let m = v % period
+    return if m < 0 { m + period } else { m }
+}
+
+priv fn hash_tile(ix: i32, iy: i32, period: i32) -> f64 {
+    let x = wrap_i32(ix, period).to_f64()
+    let y = wrap_i32(iy, period).to_f64()
+    let raw = (x * 127.1 + y * 311.7).sin() * 43758.5453123
+    return raw - raw.floor()
+}
+
+priv fn smooth_tile_noise(u: f64, v: f64, period: i32) -> f64 {
+    let p = period.to_f64()
+    let fx = u * p
+    let fy = v * p
+    let ix = fx.floor().to_i32()
+    let iy = fy.floor().to_i32()
+    let tx = fx - ix.to_f64()
+    let ty = fy - iy.to_f64()
+    let sx = tx * tx * (3.0 - 2.0 * tx)
+    let sy = ty * ty * (3.0 - 2.0 * ty)
+    let a = hash_tile(ix, iy, period)
+    let b = hash_tile(ix + 1, iy, period)
+    let c = hash_tile(ix, iy + 1, period)
+    let d = hash_tile(ix + 1, iy + 1, period)
+    let top = a + (b - a) * sx
+    let bot = c + (d - c) * sx
+    return top + (bot - top) * sy
+}
+
+priv fn tile_fbm(u: f64, v: f64, base_period: i32) -> f64 {
+    let sum = 0.0
+    let amp = 0.5
+    let per = base_period
+    for _ in 0..4 {
+        sum += amp * smooth_tile_noise(u, v, per)
+        per *= 2
+        amp *= 0.5
+    }
+    return sum
+}
+
+// Generate a seamlessly tileable veined warm marble / travertine 2D PBR texture set.
+pub fn generate_pbr_marble(side: i32) -> PbrTextureSet {
+    let n = if side < 16 { 16 } else if side > 512 { 512 } else { side }
+    let nu = n.to_u64()
+    let px_count = nu * nu
+    let heights: Vec<f64> = []
+    heights.reserve(px_count)
+    let albedo: Vec<u8> = []
+    albedo.reserve(px_count * 4)
+    let normal: Vec<u8> = []
+    normal.reserve(px_count * 4)
+    let orm: Vec<u8> = []
+    orm.reserve(px_count * 4)
+
+    let inv = 1.0 / n.to_f64()
+    let tau = 6.283185307179586
+    for y in 0..n {
+        let v = y.to_f64() * inv
+        for x in 0..n {
+            let u = x.to_f64() * inv
+            let warp = tile_fbm(u, v, 4)
+            let fine = tile_fbm(u + 0.37, v + 0.19, 8)
+            let wave = ((u * 2.0 + v * 1.0) * tau + warp * 5.2).sin().abs()
+            let vein = limit(1.0 - wave * 3.8, 0.0, 1.0)
+            let vein_sharp = vein * vein
+
+            // Warm ivory Carrara marble with subtle warm bronze-taupe mineral veins.
+            let base_r = 0.90 + (fine - 0.5) * 0.08 - vein_sharp * 0.24
+            let base_g = 0.87 + (fine - 0.5) * 0.07 - vein_sharp * 0.28
+            let base_b = 0.82 + (fine - 0.5) * 0.06 - vein_sharp * 0.34
+            albedo.push(pbr_byte(base_r))
+            albedo.push(pbr_byte(base_g))
+            albedo.push(pbr_byte(base_b))
+            albedo.push(255)
+
+            // Heightfield for tangent-space normal derivation.
+            heights.push(fine * 0.28 - vein_sharp * 0.55)
+
+            // ORM: R = AO, G = Roughness (polished face, slightly rougher in mineral veins), B = Metallic.
+            let ao = limit(1.0 - vein_sharp * 0.16, 0.78, 1.0)
+            let rough = limit(0.18 + fine * 0.14 + vein_sharp * 0.38, 0.12, 0.75)
+            let metal = limit(vein_sharp * 0.22, 0.0, 0.25)
+            orm.push(pbr_byte(ao))
+            orm.push(pbr_byte(rough))
+            orm.push(pbr_byte(metal))
+            orm.push(255)
+        }
+    }
+
+    // Derive seamless tangent-space normal map from finite differences on the wrapped heightfield.
+    for y in 0..n {
+        let ym = wrap_i32(y - 1, n).to_u64()
+        let yp = wrap_i32(y + 1, n).to_u64()
+        let yc = y.to_u64()
+        for x in 0..n {
+            let xm = wrap_i32(x - 1, n).to_u64()
+            let xp = wrap_i32(x + 1, n).to_u64()
+            let xc = x.to_u64()
+            let dx = (heights[yc * nu + xp] - heights[yc * nu + xm]) * 2.2
+            let dy = (heights[yp * nu + xc] - heights[ym * nu + xc]) * 2.2
+            let tnorm = unit(vec(-dx, -dy, 1.0))
+            normal.push(pbr_byte(tnorm.x * 0.5 + 0.5))
+            normal.push(pbr_byte(tnorm.y * 0.5 + 0.5))
+            normal.push(pbr_byte(tnorm.z * 0.5 + 0.5))
+            normal.push(255)
+        }
+    }
+
+    return PbrTextureSet { width: n, height: n, albedo, normal, orm }
+}
+
+// Upload Albedo (slot 0), Normal (slot 1), and ORM (slot 2) to the GPU material texture units.
+pub fn upload_pbr_textures(tex: PbrTextureSet) -> bool needs { Native } {
+    if tex.width <= 0 || tex.height <= 0 {
+        return false
+    }
+    if Native.material_texture(0, tex.width, tex.height, tex.albedo) == 0 {
+        return false
+    }
+    if Native.material_texture(1, tex.width, tex.height, tex.normal) == 0 {
+        return false
+    }
+    if Native.material_texture(2, tex.width, tex.height, tex.orm) == 0 {
+        return false
+    }
+    return true
+}

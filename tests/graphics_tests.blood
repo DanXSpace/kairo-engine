@@ -1,0 +1,157 @@
+namespace kairo.tests
+
+priv fn push_u16_le(mut out: Vec<u8>, v: u32) {
+    out.push((v & 0xff).to_u8())
+    out.push(((v >> 8) & 0xff).to_u8())
+}
+
+priv fn push_u32_le(mut out: Vec<u8>, v: u32) {
+    out.push((v & 0xff).to_u8())
+    out.push(((v >> 8) & 0xff).to_u8())
+    out.push(((v >> 16) & 0xff).to_u8())
+    out.push(((v >> 24) & 0xff).to_u8())
+}
+
+// Helper to emit known IEEE-754 little-endian f32 bit patterns for deterministic glTF test buffers.
+priv fn f32_bits_0() -> u32 { return 0x00000000 }
+priv fn f32_bits_1() -> u32 { return 0x3f800000 }
+priv fn f32_bits_2() -> u32 { return 0x40000000 }
+priv fn f32_bits_half() -> u32 { return 0x3f000000 }
+
+test "beveled_box_capsule_and_lathe_stay_within_unit_bounds" {
+    let g = kairo.geometry()
+    let b = kairo.beveled_box(mut g, 0.10)
+    assert b.count == 324
+    let c = kairo.capsule(mut g, 12, 4)
+    assert c.count > 100
+    let profile: Vec<kairo.Vec2> = [
+        kairo.Vec2 { x: 0.0, y: -0.5 }, kairo.Vec2 { x: 0.35, y: -0.5 }, kairo.Vec2 { x: 0.48, y: 0.0 },
+        kairo.Vec2 { x: 0.25, y: 0.5 }, kairo.Vec2 { x: 0.0, y: 0.5 },
+    ]
+    let l = kairo.lathe(mut g, profile, 16, .Cylinder)
+    assert l.count > 100
+
+    let vert_count = g.vertices.len() / 9
+    assert vert_count > 50
+    for v in 0..vert_count {
+        let base = v * 9
+        let x = g.vertices[base]
+        let y = g.vertices[base + 1]
+        let z = g.vertices[base + 2]
+        let nx = g.vertices[base + 3]
+        let ny = g.vertices[base + 4]
+        let nz = g.vertices[base + 5]
+        assert x >= -0.501 && x <= 0.501
+        assert y >= -0.501 && y <= 0.501
+        assert z >= -0.501 && z <= 0.501
+        let nlen = (nx * nx + ny * ny + nz * nz).sqrt()
+        assert nlen > 0.95 && nlen < 1.05
+    }
+}
+
+test "procedural_pbr_marble_textures_have_valid_channels" {
+    let tex = kairo.generate_pbr_marble(32)
+    assert tex.width == 32
+    assert tex.height == 32
+    assert tex.albedo.len() == 32 * 32 * 4
+    assert tex.normal.len() == 32 * 32 * 4
+    assert tex.orm.len() == 32 * 32 * 4
+    // Every tangent-space normal must point outward (+Z > 128), and alpha must be opaque.
+    for i in 0..(32 * 32) {
+        let off = i * 4
+        assert tex.albedo[off + 3] == 255
+        assert tex.normal[off + 2] > 128
+        assert tex.normal[off + 3] == 255
+        assert tex.orm[off] >= 180 // AO
+        assert tex.orm[off + 1] >= 20 && tex.orm[off + 1] <= 220 // Roughness
+        assert tex.orm[off + 3] == 255
+    }
+}
+
+test "parse_glb_mesh_loads_positions_normals_uvs_indices_and_material" {
+    // Build a valid 1-triangle binary .glb buffer in memory:
+    // Positions: (0,0,0), (2,0,0), (0,2,0)  [36 bytes]
+    // Normals:   (0,0,1), (0,0,1), (0,0,1)  [36 bytes]
+    // UVs:       (0,0),   (1,0),   (0.5,1)  [24 bytes]
+    // Indices:   0, 1, 2 (UNSIGNED_SHORT)   [6 bytes + 2 pad = 8 bytes]
+    let bin: Vec<u8> = []
+    // Positions (0..36)
+    push_u32_le(mut bin, f32_bits_0()); push_u32_le(mut bin, f32_bits_0()); push_u32_le(mut bin, f32_bits_0())
+    push_u32_le(mut bin, f32_bits_2()); push_u32_le(mut bin, f32_bits_0()); push_u32_le(mut bin, f32_bits_0())
+    push_u32_le(mut bin, f32_bits_0()); push_u32_le(mut bin, f32_bits_2()); push_u32_le(mut bin, f32_bits_0())
+    // Normals (36..72)
+    for _ in 0..3 {
+        push_u32_le(mut bin, f32_bits_0()); push_u32_le(mut bin, f32_bits_0()); push_u32_le(mut bin, f32_bits_1())
+    }
+    // UVs (72..96)
+    push_u32_le(mut bin, f32_bits_0()); push_u32_le(mut bin, f32_bits_0())
+    push_u32_le(mut bin, f32_bits_1()); push_u32_le(mut bin, f32_bits_0())
+    push_u32_le(mut bin, f32_bits_half()); push_u32_le(mut bin, f32_bits_1())
+    // Indices (96..102 + 2 pad bytes)
+    push_u16_le(mut bin, 0)
+    push_u16_le(mut bin, 1)
+    push_u16_le(mut bin, 2)
+    bin.push(0)
+    bin.push(0)
+    assert bin.len() == 104
+
+    let json_str = "{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"byteLength\":104}],\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":36,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":72,\"byteLength\":24},{\"buffer\":0,\"byteOffset\":96,\"byteLength\":6}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},{\"bufferView\":1,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},{\"bufferView\":2,\"componentType\":5126,\"count\":3,\"type\":\"VEC2\"},{\"bufferView\":3,\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\"}],\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.8,0.4,0.2,1.0],\"metallicFactor\":0.5,\"roughnessFactor\":0.3}}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,\"TEXCOORD_0\":2},\"indices\":3,\"material\":0}]}]}"
+    let json_bytes = std.bytes.of_str(json_str)
+    while json_bytes.len() % 4 != 0 {
+        json_bytes.push(32) // JSON chunk space padding per glTF 2.0 spec
+    }
+
+    let total_len = (12 + 8 + json_bytes.len() + 8 + bin.len()).to_u32()
+    let glb: Vec<u8> = []
+    push_u32_le(mut glb, 0x46546c67) // "glTF"
+    push_u32_le(mut glb, 2)          // version 2
+    push_u32_le(mut glb, total_len)
+    push_u32_le(mut glb, json_bytes.len().to_u32())
+    push_u32_le(mut glb, 0x4e4f534a) // "JSON"
+    for b in json_bytes { glb.push(b) }
+    push_u32_le(mut glb, bin.len().to_u32())
+    push_u32_le(mut glb, 0x004e4942) // "BIN\0"
+    for b in bin { glb.push(b) }
+
+    let g = kairo.geometry()
+    let parsed = kairo.parse_glb_mesh(mut g, glb, .Box)
+    let .Some(asset) = parsed else {
+        assert false
+        return
+    }
+    assert asset.mesh.count == 3
+    assert asset.has_uv
+    assert (asset.base_color.x - 0.8).abs() < 0.01
+    assert (asset.metallic - 0.5).abs() < 0.01
+    assert (asset.roughness - 0.3).abs() < 0.01
+    // Normalized positions inside [-0.5, 0.5]^3; vertex 2 UV = (0.5, 1.0) packed into tint.xy.
+    assert (g.vertices[0] - (-0.5)).abs() < 0.001
+    assert (g.vertices[9] - 0.5).abs() < 0.001
+    assert (g.vertices[18 + 6] - 0.5).abs() < 0.001
+    assert (g.vertices[18 + 7] - 1.0).abs() < 0.001
+}
+
+test "parse_gltf_mesh_decodes_base64_and_rejects_malformed_atomically" {
+    // 3 vertices (0,0,0), (1,0,0), (0,1,0) = 36 raw bytes encoded in base64:
+    // 00000000 00000000 00000000  0000803f 00000000 00000000  00000000 0000803f 00000000
+    let gltf_json = "{\"buffers\":[{\"byteLength\":36,\"uri\":\"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA\"}],\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}]}"
+    let g = kairo.geometry()
+    let ok = kairo.parse_gltf_mesh(mut g, gltf_json, [], .Box)
+    let .Some(asset) = ok else {
+        assert false
+        return
+    }
+    assert asset.mesh.count == 3
+    assert !asset.has_uv
+    // Auto-computed flat normal should be (0, 0, 1).
+    assert (g.vertices[5] - 1.0).abs() < 0.001
+
+    // Malformed .glb must not leak any vertices or indices into g.
+    let before_v = g.vertices.len()
+    let before_i = g.indices.len()
+    let bad: Vec<u8> = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    assert kairo.parse_glb_mesh(mut g, bad, .Box) is .None
+    assert kairo.parse_gltf_mesh(mut g, "{not valid json", [], .Box) is .None
+    assert g.vertices.len() == before_v
+    assert g.indices.len() == before_i
+}
