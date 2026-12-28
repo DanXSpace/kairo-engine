@@ -5,128 +5,372 @@ in vec4 v_shadow;
 flat in highp int v_mode;
 uniform sampler2D contactMap;
 uniform sampler2D shadowMap;
-uniform highp int lightCount, shadowEnabled;
+uniform sampler2D texAlbedo;
+uniform sampler2D texNormal;
+uniform sampler2D texOrm;
+uniform highp int lightCount, shadowEnabled, hasMaterialTex;
 uniform vec4 lights[8];
+uniform vec4 camTime; // xyz = camera world eye, w = elapsed time
 out vec4 pixel;
+
+const float PI = 3.14159265359;
+
+vec3 toLinear(vec3 srgb) {
+    return pow(max(srgb, vec3(0.0)), vec3(2.2));
+}
+
 float hash(vec2 p) {
-    vec3 q=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));
-    q+=dot(q,q.yzx+33.33);
-    return fract((q.x+q.y)*q.z);
+    vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+}
+
+float valueNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = hash(i);
+    float b = hash(i + vec2(1.0, 0.0));
+    float c = hash(i + vec2(0.0, 1.0));
+    float d = hash(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float fbm(vec2 p) {
+    float s = 0.0;
+    float amp = 0.5;
+    for (int i = 0; i < 4; i++) {
+        s += amp * valueNoise(p);
+        p = p * 2.03 + vec2(17.1, 31.7);
+        amp *= 0.5;
+    }
+    return s;
+}
+
+float ign(vec2 p) {
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
 }
 
 vec3 skyline(vec2 uv) {
-    vec3 sky=mix(vec3(1.,.73,.48),vec3(.37,.53,.71),uv.y);
-    for(int k=0;k<3;++k) {
-        float layer=float(k);
-        vec2 p=uv*vec2(19.-4.*layer,1.);
-        float height=.19+.54*hash(vec2(floor(p.x),layer+1.))-.085*layer;
-        vec3 building=mix(vec3(.55,.53,.58),vec3(.13,.22,.3),layer*.5);
-        vec2 unit=vec2(fract(p.x)*5.,p.y*21.);
-        if(p.y<height && fract(p.x)>.08) {
-            sky=building;
-            if(all(lessThan(fract(unit),vec2(.56,.42))) && hash(floor(unit)+floor(p.x))>.62)
-                sky=vec3(1.,.81,.53);
+    vec3 sky = mix(toLinear(vec3(1.0, 0.72, 0.45)), toLinear(vec3(0.32, 0.49, 0.70)), uv.y);
+    for (int k = 0; k < 3; ++k) {
+        float layer = float(k);
+        vec2 p = uv * vec2(19.0 - 4.0 * layer, 1.0);
+        float height = 0.19 + 0.54 * hash(vec2(floor(p.x), layer + 1.0)) - 0.085 * layer;
+        vec3 building = toLinear(mix(vec3(0.50, 0.48, 0.54), vec3(0.11, 0.19, 0.28), layer * 0.5));
+        vec2 unit = vec2(fract(p.x) * 5.0, p.y * 21.0);
+        if (p.y < height && fract(p.x) > 0.08) {
+            sky = building;
+            if (all(lessThan(fract(unit), vec2(0.56, 0.42))) && hash(floor(unit) + floor(p.x)) > 0.62)
+                sky = toLinear(vec3(1.0, 0.82, 0.52)) * 1.65; // HDR glowing apartment windows
         }
     }
     return sky;
 }
 
-float lineGrid(vec2 p) {
-    vec2 line=abs(fract(p-.5)-.5)/max(fwidth(p),vec2(.001));
-    return 1.-smoothstep(.05,.9,min(line.x,line.y));
+// Physical outdoor sky dome with Rayleigh/Mie horizon glow, sun disk and soft clouds.
+vec3 physicalSky(vec3 dir, float time) {
+    vec3 d = normalize(dir);
+    float h = clamp((d.y + 0.08) / 0.72, 0.0, 1.0);
+    vec3 zenith = toLinear(vec3(0.16, 0.42, 0.80));
+    vec3 horizon = toLinear(vec3(0.56, 0.75, 0.90));
+    vec3 col = mix(horizon, zenith, pow(h, 0.62));
+    vec3 sunDir = normalize(vec3(-0.45, 0.68, 0.46));
+    float sunDot = max(dot(d, sunDir), 0.0);
+    col += toLinear(vec3(1.0, 0.90, 0.72)) * pow(sunDot, 12.0) * 0.28;
+    col += toLinear(vec3(1.0, 0.96, 0.86)) * smoothstep(0.996, 0.9994, sunDot) * 1.8;
+    if (d.y > -0.04) {
+        vec2 cuv = d.xz / (max(d.y, 0.0) + 0.24) * 0.95 + vec2(time * 0.008, -time * 0.004);
+        float c = smoothstep(0.48, 0.74, fbm(cuv));
+        col = mix(col, toLinear(vec3(0.94, 0.96, 0.99)), c * smoothstep(-0.04, 0.16, d.y) * 0.48);
+    }
+    return col;
 }
 
+float lineGrid(vec2 p) {
+    vec2 line = abs(fract(p - 0.5) - 0.5) / max(fwidth(p), vec2(0.001));
+    return 1.0 - smoothstep(0.05, 0.9, min(line.x, line.y));
+}
+
+// 16-tap screen-space rotated Poisson-disk PCF soft shadow filter.
 float shadowFactor(vec3 n, vec3 sunDir) {
     if (shadowEnabled == 0) return 1.0;
     vec3 proj = v_shadow.xyz / v_shadow.w * 0.5 + 0.5;
     if (proj.x < 0.01 || proj.x > 0.99 || proj.y < 0.01 || proj.y > 0.99 || proj.z > 0.998) return 1.0;
     float bias = max(0.0008 * (1.0 - max(dot(n, sunDir), 0.0)), 0.00025);
+    float angle = ign(gl_FragCoord.xy) * 6.2831853;
+    float ca = cos(angle);
+    float sa = sin(angle);
+    mat2 rot = mat2(ca, -sa, sa, ca);
+    const vec2 poisson[16] = vec2[16](
+        vec2(-0.94201624, -0.39906216), vec2( 0.94558609, -0.76890725),
+        vec2(-0.09418410, -0.92938870), vec2( 0.34495938,  0.29387760),
+        vec2(-0.91588581,  0.45771432), vec2(-0.81544232, -0.87912464),
+        vec2(-0.38277543,  0.27676845), vec2( 0.97484398,  0.75648379),
+        vec2( 0.44323325, -0.97511554), vec2( 0.53742981, -0.47373420),
+        vec2(-0.26496911, -0.41893023), vec2( 0.79197514,  0.19090188),
+        vec2(-0.24188840,  0.99706507), vec2(-0.81409955,  0.91437590),
+        vec2( 0.19984126,  0.78641367), vec2( 0.14383161, -0.14100790)
+    );
+    vec2 spread = vec2(1.75 / 2048.0);
     float lit = 0.0;
-    vec2 texel = vec2(1.0 / 2048.0);
-    for (int dx = -1; dx <= 1; dx++) {
-        for (int dy = -1; dy <= 1; dy++) {
-            float d = texture(shadowMap, proj.xy + vec2(dx, dy) * texel).r;
-            lit += (proj.z - bias <= d) ? 1.0 : 0.0;
-        }
+    for (int i = 0; i < 16; i++) {
+        vec2 off = rot * poisson[i] * spread;
+        float d = texture(shadowMap, proj.xy + off).r;
+        lit += (proj.z - bias <= d) ? 1.0 : 0.0;
     }
-    return lit / 9.0;
+    return lit / 16.0;
 }
 
-vec3 finish(vec3 n) {
-    if(v_mode==11) return skyline(local.xy+.5);
-    if(v_mode==16) {
-        vec2 p=local.xy;
-        vec3 paint=v_color;
-        if(length((p-vec2(.22,.16))*vec2(2.,1.))<.18) paint=vec3(.84,.34,.18);
-        if(p.y<.11*cos(p.x*8.+.5)-.05) paint=vec3(.48,.58,.51);
-        if(p.y<.1*sin(p.x*10.)-.21) paint=vec3(.16,.27,.26);
-        return paint;
+// Cook-Torrance GGX PBR BRDF.
+float distributionGGX(vec3 N, vec3 H, float roughness) {
+    float a = roughness * roughness;
+    float a2 = a * a;
+    float NdotH = max(dot(N, H), 0.0);
+    float denom = NdotH * NdotH * (a2 - 1.0) + 1.0;
+    return a2 / max(PI * denom * denom, 0.0001);
+}
+
+float geometrySchlickGGX(float NdotV, float roughness) {
+    float r = roughness + 1.0;
+    float k = (r * r) / 8.0;
+    return NdotV / max(NdotV * (1.0 - k) + k, 0.0001);
+}
+
+float geometrySmith(float NdotV, float NdotL, float roughness) {
+    return geometrySchlickGGX(NdotV, roughness) * geometrySchlickGGX(NdotL, roughness);
+}
+
+vec3 fresnelSchlick(float cosTheta, vec3 F0) {
+    return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+}
+
+vec3 pbrDirect(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 baseLin, float roughness, float metallic) {
+    float NdotL = max(dot(N, L), 0.0);
+    if (NdotL <= 0.0) return vec3(0.0);
+    vec3 H = normalize(V + L);
+    float NdotV = max(dot(N, V), 0.001);
+    vec3 F0 = mix(vec3(0.04), baseLin, metallic);
+    float D = distributionGGX(N, H, roughness);
+    float G = geometrySmith(NdotV, NdotL, roughness);
+    vec3 F = fresnelSchlick(max(dot(H, V), 0.0), F0);
+    vec3 spec = (D * G * F) / max(4.0 * NdotV * NdotL, 0.001);
+    vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
+    return (kD * baseLin / PI + spec) * radiance * NdotL;
+}
+
+// Perturb surface normal analytically from a procedural height scalar via screen derivatives.
+vec3 perturbNormal(vec3 N, float heightVal, float strength) {
+    vec3 dpdx = dFdx(world);
+    vec3 dpdy = dFdy(world);
+    float dhdx = dFdx(heightVal);
+    float dhdy = dFdy(heightVal);
+    vec3 r1 = cross(dpdy, N);
+    vec3 r2 = cross(N, dpdx);
+    float det = dot(dpdx, r1);
+    if (abs(det) < 1e-8) return N;
+    vec3 grad = (r1 * dhdx + r2 * dhdy) / det;
+    return normalize(N - grad * strength);
+}
+
+// Hemisphere diffuse + reflection IBL approximation for realistic metals, glass and warm interiors.
+vec3 pbrAmbient(vec3 N, vec3 V, vec3 baseLin, float roughness, float metallic, vec3 skyTint, vec3 groundTint) {
+    float NdotV = max(dot(N, V), 0.001);
+    vec3 F0 = mix(vec3(0.04), baseLin, metallic);
+    vec3 F = F0 + (max(vec3(1.0 - roughness), F0) - F0) * pow(1.0 - NdotV, 5.0);
+    vec3 kD = (1.0 - F) * (1.0 - metallic);
+    vec3 hemi = mix(groundTint, skyTint, N.y * 0.5 + 0.5);
+    vec3 R = reflect(-V, N);
+    vec3 envRefl = mix(groundTint * 0.85, skyTint * 1.45, smoothstep(-0.2, 0.85, R.y));
+    vec3 sunDir = normalize(vec3(-0.45, 1.0, 0.46));
+    envRefl += vec3(1.1, 0.98, 0.82) * pow(max(dot(R, sunDir), 0.0), mix(48.0, 4.0, roughness)) * (1.0 - roughness);
+    vec3 specIBL = envRefl * F * (1.0 - roughness) * (1.0 - roughness) * 0.75;
+    return kD * baseLin * hemi + specIBL;
+}
+
+vec3 finishPBR(vec3 nIn, vec3 V) {
+    if (v_mode == 20) return physicalSky(normalize(world - camTime.xyz), camTime.w);
+    if (v_mode == 11) {
+        vec3 sky = skyline(local.xy + 0.5);
+        float fres = pow(1.0 - max(dot(nIn, V), 0.0), 4.0);
+        return sky + toLinear(vec3(0.65, 0.78, 0.92)) * fres * 0.28;
     }
-    if(v_mode==10 || v_mode==15) return v_color*(.92+.16*local.y);
-    if(v_mode==14) return v_color*(1.12+.04*sin(local.y*95.));
-    vec3 base=v_color;
-    vec2 uv=world.xz;
-    if(v_mode==7 || v_mode==9) {
-        vec2 board=vec2(world.x*.57,world.z*4.7);
-        board.x+=hash(vec2(floor(board.y),1.));
-        float grain=sin(world.z*124.+world.y*170.+sin(world.x*3.+world.z*5.)*1.7);
-        base*=.98+.035*grain;
-        if(v_mode==7) {
-            base*=.94+.12*hash(floor(board));
-            base*=1.-.18*lineGrid(board);
+    if (v_mode == 16) {
+        vec2 p = local.xy;
+        vec3 paint = v_color;
+        if (length((p - vec2(0.22, 0.16)) * vec2(2.0, 1.0)) < 0.18) paint = vec3(0.84, 0.34, 0.18);
+        if (p.y < 0.11 * cos(p.x * 8.0 + 0.5) - 0.05) paint = vec3(0.48, 0.58, 0.51);
+        if (p.y < 0.10 * sin(p.x * 10.0) - 0.21) paint = vec3(0.16, 0.27, 0.26);
+        return toLinear(paint) * 1.05;
+    }
+    if (v_mode == 10) {
+        // Glossy monitor/TV screen with subtle HDR emission and Fresnel glass sheen.
+        vec3 baseLin = toLinear(v_color) * (0.94 + 0.14 * local.y);
+        float fres = pow(1.0 - max(dot(nIn, V), 0.0), 3.0);
+        return baseLin * 1.25 + vec3(0.35, 0.45, 0.60) * fres * 0.30;
+    }
+    if (v_mode == 15) {
+        // Emissive LED strips / fountain glow / kitchen strip (HDR > 1.3 for Bloom).
+        return toLinear(v_color) * (1.55 + 0.22 * local.y);
+    }
+    if (v_mode == 14) {
+        // Warm paper lantern with pleated subsurface glow (HDR > 1.35 for soft Bloom halo).
+        return toLinear(v_color) * (1.42 + 0.08 * sin(local.y * 95.0));
+    }
+
+    vec3 baseSrgb = v_color;
+    vec3 N = nIn;
+    float roughness = 0.62;
+    float metallic = 0.0;
+    float matAo = 1.0;
+    vec2 uv = world.xz;
+
+    if (v_mode == 19 && hasMaterialTex != 0) {
+        // Real 2D PBR texture pipeline (albedo + tangent normal + ORM).
+        vec2 tuv = (abs(albedo.x - 1.0) > 0.0001 || abs(albedo.y - 1.0) > 0.0001) ? albedo.xy : (local.xy + 0.5);
+        vec3 texCol = texture(texAlbedo, tuv).rgb;
+        baseSrgb *= texCol;
+        vec3 orm = texture(texOrm, tuv).rgb;
+        matAo = orm.r;
+        roughness = clamp(orm.g, 0.08, 0.96);
+        metallic = clamp(orm.b, 0.0, 1.0);
+        vec3 tn = texture(texNormal, tuv).xyz * 2.0 - 1.0;
+        N = perturbNormal(N, tn.x * 0.5 + tn.y * 0.5, 0.04);
+    } else if (v_mode == 7 || v_mode == 9) {
+        // Varnished oak planks (7) and warm timber furniture (9) with smooth wood grain & plank bevel normals.
+        vec2 board = vec2(world.x * 0.57, world.z * 4.7);
+        board.x += hash(vec2(floor(board.y), 1.0));
+        float fine = fbm(world.xz * vec2(10.0, 2.4) + vec2(0.0, world.y * 4.0));
+        float grain = sin((world.z * 28.0 + world.x * 6.0) + fine * 5.0);
+        baseSrgb *= 0.97 + 0.025 * grain + (fine - 0.5) * 0.06;
+        roughness = 0.32 + 0.14 * fine;
+        float bumpH = grain * 0.05 + fine * 0.22;
+        if (v_mode == 7) {
+            float seam = lineGrid(board);
+            baseSrgb *= 0.94 + 0.12 * hash(floor(board));
+            baseSrgb *= 1.0 - 0.18 * seam;
+            roughness = mix(roughness, 0.80, seam);
+            bumpH -= seam * 1.2;
+            N = perturbNormal(N, bumpH, 0.022);
+        } else {
+            N = perturbNormal(N, bumpH, 0.012);
         }
-    }
-    if(v_mode==13) base*=1.-.21*lineGrid(uv*2.);
-    if(v_mode==12) {
-        float trim=max(abs(local.x),abs(local.z));
-        if(trim>.44 && trim<.47) base*=vec3(.64,.62,.54);
-        base*=.94+.10*hash(floor(uv*110.));
-    }
-    vec3 sunDir = normalize(vec3(-.45,1.,.46));
-    float sf = mix(0.55, 1.0, shadowFactor(n, sunDir));
-    vec3 light=vec3(.62,.60,.59)+vec3(.48,.44,.38)*max(dot(n,sunDir),0.)*sf;
-    light+=vec3(.16,.16,.17)*max(dot(n,vec3(1.,0.,0.)),0.);
-    vec3 warm=vec3(.98,.64,.29);
-    for(int i=0;i<lightCount;i++) {
-        vec3 d=lights[i].xyz-world;
-        light+=warm*lights[i].w/(.52+dot(d,d));
-    }
-    float dim=texture(contactMap,uv/16.+.5).r;
-    if(v_mode==7 || v_mode==12 || v_mode==13) {
-        light*=dim;
-        light*=.94+.09*smoothstep(.0,1.6,min(5.8-abs(world.x),3.6-abs(world.z)));
+    } else if (v_mode == 13) {
+        // Satin stone/ceramic tile with recessed matte grout normals.
+        float grout = lineGrid(uv * 2.0);
+        float stone = fbm(uv * 9.0);
+        baseSrgb *= (0.96 + 0.08 * stone) * (1.0 - 0.20 * grout);
+        roughness = mix(0.30 + 0.14 * stone, 0.86, grout);
+        N = perturbNormal(N, stone * 0.3 - grout * 1.6, 0.035);
+    } else if (v_mode == 12) {
+        // Woven fabric / rug with micro-weave normals and soft velvet sheen.
+        float trim = max(abs(local.x), abs(local.z));
+        if (trim > 0.44 && trim < 0.47) baseSrgb *= vec3(0.64, 0.62, 0.54);
+        float weave = hash(floor(uv * 110.0));
+        baseSrgb *= 0.94 + 0.10 * weave;
+        roughness = 0.88;
+        N = perturbNormal(N, weave, 0.018);
+    } else if (v_mode == 17) {
+        // Anisotropic brushed metal (faucets, copper espresso machine, stove trim, frames).
+        float streak = sin(world.x * 110.0 + world.z * 110.0 + fbm(world.xz * 5.0) * 3.5) * 0.5 + 0.5;
+        baseSrgb *= 0.96 + 0.06 * streak;
+        metallic = 0.78;
+        roughness = 0.26 + 0.08 * streak;
+        N = perturbNormal(N, streak, 0.005);
+    } else if (v_mode == 18 || v_mode == 21) {
+        // Water: mode 18 = animated flowing fountain water, mode 21 = serene still glossy bath water.
+        float t = (v_mode == 18) ? camTime.w : 0.0;
+        float w1 = sin(world.x * 16.0 + t * 2.4) * cos(world.z * 14.0 - t * 1.9);
+        float w2 = fbm(world.xz * 7.5 + vec2(t * 0.35, -t * 0.28));
+        roughness = 0.07;
+        metallic = 0.05;
+        N = perturbNormal(N, w1 * 0.45 + w2 * 0.8, 0.055);
     } else {
-        light*=mix(dim,1.,smoothstep(0.,.3,world.y));
-        light*=.91+.09*smoothstep(-.5,-.15,local.y);
+        // Mode 8: painted walls, porcelain, cushions, foliage with subtle micro-detail.
+        float micro = fbm(world.xz * 14.0 + world.y * 11.0);
+        baseSrgb *= 0.97 + 0.05 * micro;
+        roughness = 0.62 + 0.12 * micro;
+        N = perturbNormal(N, micro, 0.012);
     }
-    vec3 lit=base*light;
-    vec3 bright=max(lit-.78,vec3(0.));
-    return min(lit,vec3(.78))+.22*bright/(bright+.22);
+
+    vec3 baseLin = toLinear(clamp(baseSrgb, 0.0, 1.0));
+    vec3 sunDir = normalize(vec3(-0.45, 1.0, 0.46));
+    float sf = shadowFactor(N, sunDir);
+    vec3 sunRad = toLinear(vec3(1.0, 0.95, 0.86)) * 2.15 * mix(0.22, 1.0, sf);
+    vec3 fillDir = normalize(vec3(0.85, 0.35, -0.35));
+    vec3 fillRad = toLinear(vec3(0.70, 0.78, 0.92)) * 0.42;
+
+    vec3 color = pbrDirect(N, V, sunDir, sunRad, baseLin, roughness, metallic);
+    color += pbrDirect(N, V, fillDir, fillRad, baseLin, roughness, metallic);
+
+    // Nearest 8 warm local lights with full Cook-Torrance specular + diffuse.
+    vec3 warmCol = toLinear(vec3(1.0, 0.72, 0.38)) * 3.2;
+    for (int i = 0; i < lightCount; i++) {
+        vec3 d = lights[i].xyz - world;
+        float dist2 = dot(d, d);
+        vec3 L = d / max(sqrt(dist2), 0.001);
+        float atten = lights[i].w / (0.48 + dist2 * 1.05);
+        color += pbrDirect(N, V, L, warmCol * atten, baseLin, roughness, metallic);
+    }
+
+    vec3 skyAmb = toLinear(vec3(0.74, 0.78, 0.84)) * 0.68;
+    vec3 grdAmb = toLinear(vec3(0.58, 0.50, 0.42)) * 0.55;
+    vec3 amb = pbrAmbient(N, V, baseLin, roughness, metallic, skyAmb, grdAmb);
+
+    float dim = texture(contactMap, uv / 16.0 + 0.5).r;
+    float dimLin = dim * dim;
+    float ao = matAo;
+    if (v_mode == 7 || v_mode == 12 || v_mode == 13) {
+        ao *= dimLin;
+        ao *= 0.94 + 0.08 * smoothstep(0.0, 1.6, min(5.8 - abs(world.x), 3.6 - abs(world.z)));
+    } else {
+        ao *= mix(dimLin, 1.0, smoothstep(0.0, 0.3, world.y));
+        ao *= 0.92 + 0.08 * smoothstep(-0.5, -0.15, local.y);
+    }
+    return color + amb * ao;
 }
 
 void main() {
-    if (v_mode==0) { pixel=vec4(albedo,1.); return; }
-    vec3 n=normalize(surface);
-    if (v_mode==3) { pixel=vec4(n*0.5+0.5,1.); return; }
-    if (v_mode>=7) { pixel=vec4(finish(n),1.); return; }
-    vec3 key=normalize(vec3(-0.45,0.9,0.55));
-    float sf = mix(0.68, 1.0, shadowFactor(n, key));
-    vec3 lamp=vec3(3.,3.,2.)-world;
-    vec3 light=vec3(.49,.57,.7)+vec3(.62,.57,.44)*max(dot(n,key),0.)*sf;
-    light+=vec3(1.,.6,.35)*max(dot(n,normalize(lamp)),0.)/(2.+dot(lamp,lamp)*.22);
-    vec3 rgb=v_color*light;
-    if (v_mode==2) {
-        vec2 cell=abs(fract(world.xz-0.5)-0.5)/max(fwidth(world.xz),vec2(.0001));
-        float grid=1.-smoothstep(.25,1.,min(cell.x,cell.y));
-        rgb*=(1.-.135*grid)*texture(contactMap,world.xz/16.+.5).r;
-        rgb=mix(rgb,vec3(.72,.8,.88),smoothstep(4.,19.,length(world.xz)));
+    if (v_mode == 0) {
+        pixel = vec4(albedo, 1.0);
+        return;
+    }
+    vec3 n = normalize(surface);
+    if (v_mode == 3) {
+        pixel = vec4(n * 0.5 + 0.5, 1.0);
+        return;
+    }
+    vec3 V = normalize(camTime.xyz - world);
+    if (v_mode >= 7) {
+        pixel = vec4(finishPBR(n, V), 1.0);
+        return;
+    }
+    // Demo 0/2/4/Gizmos: linear PBR with key sun, warm point light, and selection highlight.
+    vec3 baseLin = toLinear(clamp(v_color, 0.0, 1.0));
+    float roughness = (v_mode == 2) ? 0.58 : 0.46;
+    float metallic = 0.0;
+    vec3 key = normalize(vec3(-0.45, 0.9, 0.55));
+    float sf = shadowFactor(n, key);
+    vec3 col = pbrDirect(n, V, key, toLinear(vec3(1.0, 0.95, 0.84)) * 2.35 * mix(0.32, 1.0, sf), baseLin, roughness, metallic);
+    vec3 lamp = vec3(3.0, 3.0, 2.0) - world;
+    float ld2 = dot(lamp, lamp);
+    col += pbrDirect(n, V, lamp / max(sqrt(ld2), 0.001), toLinear(vec3(1.0, 0.68, 0.40)) * (2.2 / (2.0 + ld2 * 0.22)), baseLin, roughness, metallic);
+    vec3 amb = pbrAmbient(n, V, baseLin, roughness, metallic, toLinear(vec3(0.62, 0.72, 0.86)) * 0.82, toLinear(vec3(0.45, 0.48, 0.52)) * 0.65);
+
+    if (v_mode == 2) {
+        vec2 cell = abs(fract(world.xz - 0.5) - 0.5) / max(fwidth(world.xz), vec2(0.0001));
+        float grid = 1.0 - smoothstep(0.25, 1.0, min(cell.x, cell.y));
+        float cdim = texture(contactMap, world.xz / 16.0 + 0.5).r;
+        col = (col + amb) * 0.82 * (1.0 - 0.22 * grid) * pow(cdim, 2.4);
+        col = mix(col, toLinear(vec3(0.72, 0.80, 0.88)), smoothstep(4.0, 19.0, length(world.xz)));
     } else {
-        rgb*=.86+.14*smoothstep(-.5,-.15,local.y);
+        col = (col + amb) * (0.70 + 0.30 * smoothstep(-0.5, -0.15, local.y));
     }
-    if (v_mode==6) rgb=mix(rgb,vec3(1.,.8,.04),.65);
-    if (v_mode==4) {
-        vec3 edge=smoothstep(vec3(.465),vec3(.485),abs(local));
-        rgb=mix(rgb,vec3(1.,.84,.16),.17+.83*step(1.5,edge.x+edge.y+edge.z));
+    if (v_mode == 6) col = mix(col, toLinear(vec3(1.0, 0.80, 0.04)) * 1.35, 0.55);
+    if (v_mode == 4) {
+        vec3 edge = smoothstep(vec3(0.465), vec3(0.485), abs(local));
+        float isEdge = step(1.5, edge.x + edge.y + edge.z);
+        col = mix(col, toLinear(vec3(1.0, 0.84, 0.16)) * 1.40, 0.03 + 0.90 * isEdge);
     }
-    pixel=vec4(rgb,1.);
+    pixel = vec4(col, 1.0);
 }

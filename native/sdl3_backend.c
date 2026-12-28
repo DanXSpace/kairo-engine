@@ -1636,6 +1636,20 @@ int32_t kairo_swap(void) {
     return 1;
 }
 
+void kairo_camera(const double *eye_time, size_t n) {
+    (void)eye_time;
+    (void)n;
+}
+
+int32_t kairo_material_texture(int32_t slot, int32_t w, int32_t h, const uint8_t *rgba, size_t len) {
+    if (slot < 0 || slot >= 3 || w <= 0 || h <= 0 || !rgba || len != (size_t)w * (size_t)h * 4u) return 0;
+    return 1;
+}
+
+void kairo_post(int32_t enabled) {
+    (void)enabled;
+}
+
 void kairo_stats(int32_t frames, double elapsed, double update, double simulation,
                  int32_t draws, int32_t triangles, int32_t active) {
     char line[256];

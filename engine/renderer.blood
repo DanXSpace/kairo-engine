@@ -174,8 +174,8 @@ pub fn draw_shadow_casters(w: World, time: f64) -> bool needs { Native } {
             continue
         }
         let obj = w.visuals[i]
-        // Ground planes and window glazing do not cast directional shadows.
-        if obj.mesh.shape is .Ground || obj.material.mode == 11 || obj.material.mode == 14 {
+        // Ground planes, window glazing, paper lamps and sky dome do not cast directional shadows.
+        if obj.mesh.shape is .Ground || obj.material.mode == 11 || obj.material.mode == 14 || obj.material.mode == 20 {
             continue
         }
         let m = model_matrix(pose_at(w, i, time))
@@ -195,28 +195,43 @@ pub fn draw_shadow_casters(w: World, time: f64) -> bool needs { Native } {
     return true
 }
 
-pub fn render(w: World, vp: Mat4, focus: Vec3, time: f64, mut scratch: Vec<f64>, normals: bool, selection: Entity, sky: Vec3, mut stats: FrameStats) -> bool needs { Native } {
+pub fn submit_camera(eye_pos: Vec3, time: f64, mut buffer: Vec<f64>) needs { Native } {
+    buffer.clear()
+    buffer.push(eye_pos.x)
+    buffer.push(eye_pos.y)
+    buffer.push(eye_pos.z)
+    buffer.push(time)
+    Native.camera(buffer)
+}
+
+pub fn render(w: World, vp: Mat4, focus: Vec3, eye_pos: Vec3, time: f64, mut scratch: Vec<f64>, normals: bool, selection: Entity, sky: Vec3, mut stats: FrameStats) -> bool needs { Native } {
     if !normals {
         if !render_shadow_pass(w, focus, time, mut scratch) {
             return false
         }
     }
-    Native.begin(1, sky.x, sky.y, sky.z)
+    Native.begin(if normals { 2 } else { 1 }, sky.x, sky.y, sky.z)
+    submit_camera(eye_pos, time, mut scratch)
     submit_matrix(0, vp, mut scratch)
     select_lights(w, focus, time, mut scratch)
     Native.lights(scratch)
     stats.draws = 0
     stats.triangles = 0
-    return draw_objects_culled(w, vp, time, mut scratch, normals, selection, mut stats)
+    let ok = draw_objects_culled(w, vp, time, mut scratch, normals, selection, mut stats)
+    if !normals {
+        Native.post(1)
+    }
+    return ok
 }
 
-pub fn render_with_body(w: World, body: World, vp: Mat4, focus: Vec3, time: f64, mut scratch: Vec<f64>, flags: RenderFlags, selection: Entity, sky: Vec3, mut stats: FrameStats) -> bool needs { Native } {
+pub fn render_with_body(w: World, body: World, vp: Mat4, focus: Vec3, eye_pos: Vec3, time: f64, mut scratch: Vec<f64>, flags: RenderFlags, selection: Entity, sky: Vec3, mut stats: FrameStats) -> bool needs { Native } {
     if !flags.normals {
         if !render_shadow_pass_with_body(w, body, flags.draw_body, focus, time, mut scratch) {
             return false
         }
     }
-    Native.begin(1, sky.x, sky.y, sky.z)
+    Native.begin(if flags.normals { 2 } else { 1 }, sky.x, sky.y, sky.z)
+    submit_camera(eye_pos, time, mut scratch)
     submit_matrix(0, vp, mut scratch)
     select_lights(w, focus, time, mut scratch)
     Native.lights(scratch)
@@ -227,6 +242,9 @@ pub fn render_with_body(w: World, body: World, vp: Mat4, focus: Vec3, time: f64,
     }
     if flags.draw_body && !draw_objects(body, time, mut scratch, flags.normals, selection, mut stats) {
         return false
+    }
+    if !flags.normals {
+        Native.post(1)
     }
     return true
 }
@@ -279,7 +297,7 @@ pub fn draw_objects_culled(w: World, vp: Mat4, time: f64, mut scratch: Vec<f64>,
         }
         let obj = w.visuals[i]
         let pose = pose_at(w, i, time)
-        if !(obj.mesh.shape is .Ground) {
+        if !(obj.mesh.shape is .Ground) && obj.material.mode != 20 {
             let b = occupied(pose, false)
             if !in_frustum(frustum, b) {
                 continue

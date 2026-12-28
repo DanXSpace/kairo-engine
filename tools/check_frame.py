@@ -43,9 +43,9 @@ elif scene == "grid":
             y = round(540 + (row - 12) * density * sin(1.48))
             r, g, b = im.getpixel((x, y))
             if col % 11 == 5:
-                assert r > 210 and b < 80, (row, col)
+                assert r > 210 and r > b + 100, (row, col)
             else:
-                assert r < 50 and b > 80, (row, col)
+                assert r < 115 and b > r + 50 and b > 80, (row, col)
 elif scene == "apartment":
     assert im.getpixel((10, 10)) == (31, 41, 51)
     r, g, b = im.getpixel((632, 389))

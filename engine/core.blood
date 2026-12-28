@@ -25,6 +25,7 @@ pub fn run(config: Config, mut items: World, g: Geometry, pixels: Vec<u8>, mut c
             Native.close()
             return 4
         }
+        let _ = upload_pbr_textures(generate_pbr_marble(128))
     }
     let selection = Entity { index: 0, generation: 0 }
     let scratch: Vec<f64> = []
@@ -142,7 +143,7 @@ pub fn run(config: Config, mut items: World, g: Geometry, pixels: Vec<u8>, mut c
                         }
                     }
                 }
-                if !render_with_body(items, a.body, vp, cam.focus, render_time(clock), mut scratch, RenderFlags { normals, draw_body: a.active }, selection, config.sky, mut stats) {
+                if !render_with_body(items, a.body, vp, cam.focus, eye(cam), render_time(clock), mut scratch, RenderFlags { normals, draw_body: a.active }, selection, config.sky, mut stats) {
                     status = 5
                     break
                 }

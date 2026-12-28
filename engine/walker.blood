@@ -129,7 +129,7 @@ pub fn enter_walk(mut a: Walker, w: World) -> bool {
     let hd = std.num.max(8.0, w.half_depth + 1.0)
     a.grid = spatial_grid(-hw, hw, -hd, hd, 1.0)
     for i in 0..w.slots.len() {
-        if !w.slots[i].alive || w.visuals[i].mesh.count == 0 {
+        if !w.slots[i].alive || w.visuals[i].mesh.count == 0 || w.visuals[i].material.mode == 20 {
             continue
         }
         let pose = world_pose(w, i, 0.0)

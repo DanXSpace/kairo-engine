@@ -77,7 +77,7 @@ try:
                 action("single step", "key", "period")
                 action("selection", "mousemove", 480, 265, "click", 1)
                 shot = grab()
-                assert any(r > 240 and 190 < g < 230 and b < 60
+                assert any(r > 215 and g > 170 and r > b + 95
                            for _, (r, g, b) in shot.crop((380, 170, 565, 310)).getcolors(30000))
                 shot.save("build/window.png")
                 action("place a copy", "mousemove", 810, 410, "key", "b")

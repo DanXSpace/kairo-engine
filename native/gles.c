@@ -4,10 +4,19 @@
 #include <stdlib.h>
 
 static GLuint program, buffers[3], vao, texture;
+static GLuint mat_tex[3]; // 0=albedo, 1=normal, 2=orm
 static GLuint shadow_program, shadow_fbo, shadow_tex;
 static GLuint ui_program, ui_vbo, ui_vao;
+static GLuint ssao_program, bloom_extract_program, bloom_blur_program, composite_program, post_vao;
+static GLuint hdr_fbo, hdr_color, hdr_depth;
+static GLuint ssao_fbo, ssao_tex;
+static GLuint bloom_fbo[2], bloom_tex[2];
+static int hdr_w, hdr_h, hdr_ready, in_hdr_pass, has_mat_tex;
+
 static GLint model, vp, light_vp_loc, color, mode, lights, light_count, instanced_loc, shadow_enabled_loc;
+static GLint cam_time_loc, has_mat_tex_loc;
 static GLint shadow_light_vp_loc, shadow_model_loc, shadow_instanced_loc, ui_screen;
+static GLint ssao_inv_loc, blur_dir_loc, comp_inv_loc, comp_enabled_loc;
 static float *ui_scratch, *inst_scratch;
 static size_t indices, ui_cap, inst_cap;
 static int in_shadow_pass, has_shadow;
@@ -50,6 +59,110 @@ static GLuint link_program(const char *vert_path, const char *frag_path, const c
     return 0;
 }
 
+static void destroy_hdr_targets(void) {
+    if (hdr_fbo) glDeleteFramebuffers(1,&hdr_fbo);
+    if (hdr_color) glDeleteTextures(1,&hdr_color);
+    if (hdr_depth) glDeleteTextures(1,&hdr_depth);
+    if (ssao_fbo) glDeleteFramebuffers(1,&ssao_fbo);
+    if (ssao_tex) glDeleteTextures(1,&ssao_tex);
+    if (bloom_fbo[0] || bloom_fbo[1]) glDeleteFramebuffers(2,bloom_fbo);
+    if (bloom_tex[0] || bloom_tex[1]) glDeleteTextures(2,bloom_tex);
+    hdr_fbo=hdr_color=hdr_depth=ssao_fbo=ssao_tex=0;
+    bloom_fbo[0]=bloom_fbo[1]=bloom_tex[0]=bloom_tex[1]=0;
+    hdr_w=hdr_h=hdr_ready=in_hdr_pass=0;
+}
+
+static int create_color_fbo(GLuint *fbo, GLuint *tex, GLenum internal_fmt, GLenum fmt, GLenum type, int w, int h) {
+    glGenTextures(1,tex);
+    glBindTexture(GL_TEXTURE_2D,*tex);
+    glTexImage2D(GL_TEXTURE_2D,0,(GLint)internal_fmt,w,h,0,fmt,type,NULL);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    glGenFramebuffers(1,fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER,*fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,*tex,0);
+    return glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
+}
+
+static void ensure_hdr_targets(int w, int h) {
+    if (w<=0 || h<=0) return;
+    if (hdr_ready && hdr_w==w && hdr_h==h) return;
+    destroy_hdr_targets();
+    // Main HDR scene color + sampled depth FBO (try RGBA16F first, fallback to RGBA8).
+    glActiveTexture(GL_TEXTURE0);
+    glGenTextures(1,&hdr_color);
+    glBindTexture(GL_TEXTURE_2D,hdr_color);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA16F,w,h,0,GL_RGBA,GL_HALF_FLOAT,NULL);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+
+    glGenTextures(1,&hdr_depth);
+    glBindTexture(GL_TEXTURE_2D,hdr_depth);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_DEPTH_COMPONENT24,w,h,0,GL_DEPTH_COMPONENT,GL_UNSIGNED_INT,NULL);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+
+    glGenFramebuffers(1,&hdr_fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER,hdr_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,hdr_color,0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,hdr_depth,0);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE) {
+        glBindTexture(GL_TEXTURE_2D,hdr_color);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,NULL);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE) {
+            glBindFramebuffer(GL_FRAMEBUFFER,0);
+            destroy_hdr_targets();
+            return;
+        }
+    }
+
+    int bw=w>1 ? w/2 : 1, bh=h>1 ? h/2 : 1;
+    if (!create_color_fbo(&ssao_fbo,&ssao_tex,GL_R8,GL_RED,GL_UNSIGNED_BYTE,w,h)) {
+        glBindFramebuffer(GL_FRAMEBUFFER,0);
+        destroy_hdr_targets();
+        return;
+    }
+    GLenum b_ifmt=GL_RGBA16F, b_type=GL_HALF_FLOAT;
+    if (!create_color_fbo(&bloom_fbo[0],&bloom_tex[0],b_ifmt,GL_RGBA,b_type,bw,bh)) {
+        glDeleteFramebuffers(1,&bloom_fbo[0]); bloom_fbo[0]=0;
+        glDeleteTextures(1,&bloom_tex[0]); bloom_tex[0]=0;
+        b_ifmt=GL_RGBA8; b_type=GL_UNSIGNED_BYTE;
+        if (!create_color_fbo(&bloom_fbo[0],&bloom_tex[0],b_ifmt,GL_RGBA,b_type,bw,bh)) {
+            glBindFramebuffer(GL_FRAMEBUFFER,0);
+            destroy_hdr_targets();
+            return;
+        }
+    }
+    if (!create_color_fbo(&bloom_fbo[1],&bloom_tex[1],b_ifmt,GL_RGBA,b_type,bw,bh)) {
+        glBindFramebuffer(GL_FRAMEBUFFER,0);
+        destroy_hdr_targets();
+        return;
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER,0);
+    glBindTexture(GL_TEXTURE_2D,texture);
+    hdr_w=w; hdr_h=h; hdr_ready=1;
+    // Drain any fallback probe GL error cleanly.
+    while (glGetError()!=GL_NO_ERROR) {}
+}
+
+static void init_default_mat_tex(int slot, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    uint8_t px[4]={r,g,b,a};
+    glActiveTexture((GLenum)(GL_TEXTURE2+slot));
+    glGenTextures(1,&mat_tex[slot]);
+    glBindTexture(GL_TEXTURE_2D,mat_tex[slot]);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,1,1,0,GL_RGBA,GL_UNSIGNED_BYTE,px);
+}
+
 int32_t kairo_upload(const double *v,size_t nv,const uint32_t *ix,size_t ni,const uint8_t *pixels,size_t length) {
     printf("Renderer %s, %s\n",glGetString(GL_RENDERER),glGetString(GL_VERSION));
     if (!nv || nv%9 || !ni || nv>10000000 || ni>10000000) return 0;
@@ -57,7 +170,12 @@ int32_t kairo_upload(const double *v,size_t nv,const uint32_t *ix,size_t ni,cons
     program=link_program("shaders/forward.vert","shaders/forward.frag","Forward");
     shadow_program=link_program("shaders/shadow.vert","shaders/shadow.frag","Shadow");
     ui_program=link_program("shaders/ui.vert","shaders/ui.frag","UI");
-    if (!program || !shadow_program || !ui_program) return 0;
+    ssao_program=link_program("shaders/post.vert","shaders/ssao.frag","SSAO");
+    bloom_extract_program=link_program("shaders/post.vert","shaders/bloom_extract.frag","BloomExtract");
+    bloom_blur_program=link_program("shaders/post.vert","shaders/bloom_blur.frag","BloomBlur");
+    composite_program=link_program("shaders/post.vert","shaders/composite.frag","Composite");
+    if (!program || !shadow_program || !ui_program || !ssao_program ||
+        !bloom_extract_program || !bloom_blur_program || !composite_program) return 0;
 
     glUseProgram(program);
     if (length && length!=256*256) return 0;
@@ -72,6 +190,15 @@ int32_t kairo_upload(const double *v,size_t nv,const uint32_t *ix,size_t ni,cons
     glTexImage2D(GL_TEXTURE_2D,0,GL_R8,side,side,0,GL_RED,GL_UNSIGNED_BYTE,length ? pixels : &white);
     glUniform1i(glGetUniformLocation(program,"contactMap"),0);
     glUniform1i(glGetUniformLocation(program,"shadowMap"),1);
+    glUniform1i(glGetUniformLocation(program,"texAlbedo"),2);
+    glUniform1i(glGetUniformLocation(program,"texNormal"),3);
+    glUniform1i(glGetUniformLocation(program,"texOrm"),4);
+
+    // Default 1x1 PBR material maps (white albedo, flat normal, full AO / 0.5 roughness / 0 metallic).
+    init_default_mat_tex(0,255,255,255,255);
+    init_default_mat_tex(1,128,128,255,255);
+    init_default_mat_tex(2,255,140,0,255);
+    has_mat_tex=0;
 
     // 2048x2048 directional shadow depth map
     glActiveTexture(GL_TEXTURE1);
@@ -105,10 +232,34 @@ int32_t kairo_upload(const double *v,size_t nv,const uint32_t *ix,size_t ni,cons
     mode=glGetUniformLocation(program,"mode");
     instanced_loc=glGetUniformLocation(program,"instanced");
     shadow_enabled_loc=glGetUniformLocation(program,"shadowEnabled");
+    cam_time_loc=glGetUniformLocation(program,"camTime");
+    has_mat_tex_loc=glGetUniformLocation(program,"hasMaterialTex");
+    glUniform4f(cam_time_loc,0.0f,4.0f,6.0f,0.0f);
+    glUniform1i(has_mat_tex_loc,0);
+
     shadow_light_vp_loc=glGetUniformLocation(shadow_program,"lightVp");
     shadow_model_loc=glGetUniformLocation(shadow_program,"model");
     shadow_instanced_loc=glGetUniformLocation(shadow_program,"instanced");
     ui_screen=glGetUniformLocation(ui_program,"screen");
+
+    glUseProgram(ssao_program);
+    glUniform1i(glGetUniformLocation(ssao_program,"depthMap"),0);
+    ssao_inv_loc=glGetUniformLocation(ssao_program,"invSize");
+
+    glUseProgram(bloom_extract_program);
+    glUniform1i(glGetUniformLocation(bloom_extract_program,"hdrMap"),0);
+
+    glUseProgram(bloom_blur_program);
+    glUniform1i(glGetUniformLocation(bloom_blur_program,"srcMap"),0);
+    blur_dir_loc=glGetUniformLocation(bloom_blur_program,"texelDir");
+
+    glUseProgram(composite_program);
+    glUniform1i(glGetUniformLocation(composite_program,"hdrMap"),0);
+    glUniform1i(glGetUniformLocation(composite_program,"depthMap"),1);
+    glUniform1i(glGetUniformLocation(composite_program,"ssaoMap"),2);
+    glUniform1i(glGetUniformLocation(composite_program,"bloomMap"),3);
+    comp_inv_loc=glGetUniformLocation(composite_program,"invSize");
+    comp_enabled_loc=glGetUniformLocation(composite_program,"postEnabled");
 
     float *data=malloc(nv*sizeof(float));
     if (!data) return 0;
@@ -144,10 +295,13 @@ int32_t kairo_upload(const double *v,size_t nv,const uint32_t *ix,size_t ni,cons
     glVertexAttribPointer(0,2,GL_FLOAT,GL_FALSE,6*sizeof(float),(void*)0);
     glEnableVertexAttribArray(1);
     glVertexAttribPointer(1,4,GL_FLOAT,GL_FALSE,6*sizeof(float),(void*)(2*sizeof(float)));
+
+    glGenVertexArrays(1,&post_vao);
     glBindVertexArray(vao);
     glUseProgram(program);
     in_shadow_pass=0;
     has_shadow=0;
+    in_hdr_pass=0;
     return glGetError()==GL_NO_ERROR;
 }
 
@@ -167,16 +321,40 @@ int32_t kairo_reupload(const double *v,size_t nv,const uint32_t *ix,size_t ni) {
     return glGetError()==GL_NO_ERROR;
 }
 
+int32_t kairo_material_texture(int32_t slot,int32_t w,int32_t h,const uint8_t *rgba,size_t len) {
+    if (slot<0 || slot>=3 || w<=0 || h<=0 || w>2048 || h>2048 || !rgba) return 0;
+    if (len!=(size_t)w*(size_t)h*4u || !mat_tex[slot]) return 0;
+    glActiveTexture((GLenum)(GL_TEXTURE2+slot));
+    glBindTexture(GL_TEXTURE_2D,mat_tex[slot]);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,rgba);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+    glActiveTexture(GL_TEXTURE0);
+    has_mat_tex=1;
+    if (program) {
+        glUseProgram(program);
+        glUniform1i(has_mat_tex_loc,1);
+    }
+    return glGetError()==GL_NO_ERROR;
+}
+
 void kairo_release(void) {
     glUseProgram(0);
     glBindFramebuffer(GL_FRAMEBUFFER,0);
+    destroy_hdr_targets();
     glDeleteVertexArrays(1,&vao);
+    glDeleteVertexArrays(1,&post_vao);
     glDeleteBuffers(3,buffers);
     glDeleteTextures(1,&texture);
+    glDeleteTextures(3,mat_tex);
     glDeleteTextures(1,&shadow_tex);
     glDeleteFramebuffers(1,&shadow_fbo);
     glDeleteProgram(program);
     glDeleteProgram(shadow_program);
+    glDeleteProgram(ssao_program);
+    glDeleteProgram(bloom_extract_program);
+    glDeleteProgram(bloom_blur_program);
+    glDeleteProgram(composite_program);
     glDeleteVertexArrays(1,&ui_vao);
     glDeleteBuffers(1,&ui_vbo);
     glDeleteProgram(ui_program);
@@ -187,9 +365,11 @@ void kairo_release(void) {
     ui_cap=0;
     inst_cap=0;
     texture=shadow_tex=shadow_fbo=0;
-    vao=program=shadow_program=buffers[0]=buffers[1]=buffers[2]=0;
+    mat_tex[0]=mat_tex[1]=mat_tex[2]=0;
+    vao=post_vao=program=shadow_program=buffers[0]=buffers[1]=buffers[2]=0;
+    ssao_program=bloom_extract_program=bloom_blur_program=composite_program=0;
     ui_vao=ui_vbo=ui_program=0;
-    in_shadow_pass=has_shadow=0;
+    in_shadow_pass=has_shadow=in_hdr_pass=has_mat_tex=0;
 }
 
 void kairo_viewport(int32_t x,int32_t y,int32_t w,int32_t h) {
@@ -198,6 +378,12 @@ void kairo_viewport(int32_t x,int32_t y,int32_t w,int32_t h) {
 
 void kairo_clear_depth(void) {
     glClear(GL_DEPTH_BUFFER_BIT);
+}
+
+void kairo_camera(const double *eye_time,size_t n) {
+    if (!eye_time || n<4 || !program) return;
+    glUseProgram(program);
+    glUniform4f(cam_time_loc,(float)eye_time[0],(float)eye_time[1],(float)eye_time[2],(float)eye_time[3]);
 }
 
 void kairo_shadow_begin(const double *light_vp,size_t n) {
@@ -236,27 +422,129 @@ void kairo_shadow_end(void) {
     glBindTexture(GL_TEXTURE_2D,texture);
 }
 
+void kairo_post(int32_t enabled) {
+    if (!in_hdr_pass || !hdr_ready) return;
+    in_hdr_pass=0;
+    int w=hdr_w, h=hdr_h;
+    int bw=w>1 ? w/2 : 1, bh=h>1 ? h/2 : 1;
+
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_BLEND);
+    glBindVertexArray(post_vao);
+
+    if (enabled) {
+        // 1. Depth-based SSAO pass
+        glBindFramebuffer(GL_FRAMEBUFFER,ssao_fbo);
+        glViewport(0,0,w,h);
+        glUseProgram(ssao_program);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D,hdr_depth);
+        glUniform2f(ssao_inv_loc,1.0f/(float)w,1.0f/(float)h);
+        glDrawArrays(GL_TRIANGLES,0,3);
+
+        // 2. Half-res Bloom bright-pass extraction
+        glBindFramebuffer(GL_FRAMEBUFFER,bloom_fbo[0]);
+        glViewport(0,0,bw,bh);
+        glUseProgram(bloom_extract_program);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D,hdr_color);
+        glDrawArrays(GL_TRIANGLES,0,3);
+
+        // 3. Separable Gaussian blur (H then V)
+        glUseProgram(bloom_blur_program);
+        glBindFramebuffer(GL_FRAMEBUFFER,bloom_fbo[1]);
+        glBindTexture(GL_TEXTURE_2D,bloom_tex[0]);
+        glUniform2f(blur_dir_loc,1.0f/(float)bw,0.0f);
+        glDrawArrays(GL_TRIANGLES,0,3);
+
+        glBindFramebuffer(GL_FRAMEBUFFER,bloom_fbo[0]);
+        glBindTexture(GL_TEXTURE_2D,bloom_tex[1]);
+        glUniform2f(blur_dir_loc,0.0f,1.0f/(float)bh);
+        glDrawArrays(GL_TRIANGLES,0,3);
+    }
+
+    // 4. Composite HDR + SSAO + Bloom + ACES + FXAA to FBO 0
+    glBindFramebuffer(GL_FRAMEBUFFER,0);
+    glViewport(0,0,w,h);
+    glUseProgram(composite_program);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D,hdr_color);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D,hdr_depth);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D,ssao_tex);
+    glActiveTexture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_2D,bloom_tex[0]);
+    glUniform2f(comp_inv_loc,1.0f/(float)w,1.0f/(float)h);
+    glUniform1i(comp_enabled_loc,enabled ? 1 : 0);
+    glDrawArrays(GL_TRIANGLES,0,3);
+
+    // Restore forward 3D bindings cleanly.
+    glActiveTexture(GL_TEXTURE4);
+    glBindTexture(GL_TEXTURE_2D,mat_tex[2]);
+    glActiveTexture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_2D,mat_tex[1]);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D,mat_tex[0]);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D,shadow_tex);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D,texture);
+    glBindVertexArray(vao);
+    glUseProgram(program);
+    glEnable(GL_DEPTH_TEST);
+    glEnable(GL_CULL_FACE);
+}
+
 void kairo_begin(int32_t depth,double r,double g,double b) {
     extern double kairo_axis(int32_t);
+    int w=(int)kairo_axis(0), h=(int)kairo_axis(1);
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_BLEND);
     glDisable(GL_POLYGON_OFFSET_FILL);
     glCullFace(GL_BACK);
-    glBindFramebuffer(GL_FRAMEBUFFER,0);
-    glViewport(0,0,kairo_axis(0),kairo_axis(1));
-    glClearColor(r,g,b,1);
+    // depth == 1: render 3D into HDR FBO for SSAO + Bloom + ACES + FXAA.
+    // depth == 0 (2D triangle) or depth == 2 (raw normals debug): render directly to FBO 0.
+    if (depth==1) {
+        ensure_hdr_targets(w,h);
+        if (hdr_ready) {
+            glBindFramebuffer(GL_FRAMEBUFFER,hdr_fbo);
+            in_hdr_pass=1;
+        } else {
+            glBindFramebuffer(GL_FRAMEBUFFER,0);
+            in_hdr_pass=0;
+        }
+    } else {
+        glBindFramebuffer(GL_FRAMEBUFFER,0);
+        in_hdr_pass=0;
+    }
+    glViewport(0,0,w,h);
+    glClearColor((float)r,(float)g,(float)b,1.0f);
     glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
     glUseProgram(program);
     glBindVertexArray(vao);
     in_shadow_pass=0;
     glUniform1i(shadow_enabled_loc,has_shadow);
+    glUniform1i(has_mat_tex_loc,has_mat_tex);
     has_shadow=0;
+    glActiveTexture(GL_TEXTURE4);
+    glBindTexture(GL_TEXTURE_2D,mat_tex[2]);
+    glActiveTexture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_2D,mat_tex[1]);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D,mat_tex[0]);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D,shadow_tex);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D,texture);
     if (depth) { glEnable(GL_DEPTH_TEST); glEnable(GL_CULL_FACE); }
     else { glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); }
 }
 
 int32_t kairo_ui(const double *verts,size_t n) {
     extern double kairo_axis(int32_t);
+    if (in_hdr_pass) kairo_post(1);
     if (!n) return 1;
     if (n%18) return 0;
     int w=(int)kairo_axis(0), h=(int)kairo_axis(1);
@@ -304,7 +592,7 @@ int32_t kairo_draw(uint32_t first,uint32_t count,int32_t kind,double r,double g,
         glUniform1i(shadow_instanced_loc,0);
     } else {
         glUniform1i(instanced_loc,0);
-        glUniform3f(color,r,g,b);
+        glUniform3f(color,(float)r,(float)g,(float)b);
         glUniform1i(mode,kind);
     }
     glDrawElements(GL_TRIANGLES,count,GL_UNSIGNED_INT,(void*)((uintptr_t)first*4));
@@ -338,9 +626,11 @@ int32_t kairo_draw_instanced(uint32_t first,uint32_t count,const double *instanc
 
 int32_t kairo_capture(void) {
     extern double kairo_axis(int32_t);
+    if (in_hdr_pass) kairo_post(1);
     int w=(int)kairo_axis(0), h=(int)kairo_axis(1);
     const char *path=getenv("KAIRO_CAPTURE");
     if (w<=0 || h<=0 || !path || !*path) return 0;
+    glBindFramebuffer(GL_FRAMEBUFFER,0);
     glViewport(0,0,w,h);
     unsigned char *pixels=malloc((size_t)w*h*4);
     if (!pixels) return 0;
