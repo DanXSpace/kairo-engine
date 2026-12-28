@@ -17,10 +17,6 @@ priv fn npc_rgb(color: u32) -> kairo.Vec3 {
     return kairo.vec((color / 65536 % 256).to_f64() / 255.0, (color / 256 % 256).to_f64() / 255.0, (color % 256).to_f64() / 255.0)
 }
 
-priv fn bend_x(p: kairo.Vec3, angle: f64) -> kairo.Vec3 {
-    return kairo.rotate(kairo.axis_angle(kairo.vec(1.0, 0.0, 0.0), angle), p)
-}
-
 priv fn emit_part(
     mut w: kairo.World,
     hip: kairo.Vec3,
@@ -31,7 +27,7 @@ priv fn emit_part(
     color: u32,
     mesh: kairo.Mesh,
 ) {
-    let p = kairo.add(hip, kairo.rotate(turn, bend_x(center, 0.0)))
+    let p = kairo.add(hip, kairo.rotate(turn, center))
     let q = kairo.axis_angle(kairo.vec(1.0, 0.0, 0.0), angle)
     let v = kairo.add(kairo.scale(q.v, turn.w), kairo.cross(turn.v, q.v))
     let rotation = kairo.Quaternion { v: kairo.add(v, kairo.scale(turn.v, q.w)), w: turn.w * q.w }
@@ -75,23 +71,11 @@ pub fn build_crowd_world(crowd: Vec<StreamedNpc>, mut w: kairo.World, ball: kair
 
         // Compute supporting-sole lift across both shoes so NPCs stay flush on rugs, patios and stairs.
         // A shoe on a higher step then bends its knee.
-        let shoe_offset = kairo.vec(0.0, -0.026, -0.052)
-        let legs: Vec<kairo.Leg> = []
-        let lift = -1.0
-        for i in 0..2 {
-            let side = i.to_f64() * 2.0 - 1.0
-            let (thigh, shin) = kairo.gait_pitch(phase, stride, side)
-            let leg = kairo.swing_leg(kairo.vec(0.097 * side, 0.0, 0.0), thigh, shin, 0.42, 0.40)
-            let shoe = kairo.add(base_hip, kairo.rotate(turn, kairo.add(leg.ankle, shoe_offset)))
-            legs.push(move leg)
-            lift = std.num.max(lift, kairo.support_at(npc.walker, shoe.x, shoe.z) - (shoe.y - 0.063))
-        }
-        let hip = kairo.add(base_hip, kairo.vec(0.0, lift, 0.0))
-        for i in 0..2 {
-            let shoe = kairo.add(hip, kairo.rotate(turn, kairo.add(legs[i].ankle, shoe_offset)))
-            let rise = kairo.shoe_floor_at(npc.walker, i, shoe.x, shoe.z) - (shoe.y - 0.063)
-            kairo.raise_leg(mut legs[i], std.num.max(0.0, rise), 0.42, 0.40)
-        }
+        let build = kairo.SIMPLE_BUILD
+        let shoe_offset = kairo.add(build.sole, kairo.vec(0.0, 0.063, 0.0))
+        let legs = kairo.gait_legs(build, phase, stride, 0.0)
+        let hip = kairo.add(base_hip, kairo.vec(0.0, kairo.leg_lift(npc.walker, build, legs, base_hip, turn), 0.0))
+        kairo.plant_legs(npc.walker, build, mut legs, hip, turn, 0.0)
 
         emit_part(mut w, hip, turn, kairo.vec(0.0, 0.02, 0.0), kairo.vec(0.35, 0.21, 0.24), 0.0, npc.appearance.pants, limb)
         emit_part(mut w, hip, turn, kairo.vec(0.0, 0.30, 0.0), kairo.vec(0.37, 0.50, 0.25), 0.0, npc.appearance.shirt, limb)
@@ -107,8 +91,8 @@ pub fn build_crowd_world(crowd: Vec<StreamedNpc>, mut w: kairo.World, ball: kair
             let arm = -side * swing * 0.38
             let forearm = arm + 0.14
             let shoulder = kairo.vec(0.220 * side, 0.448, 0.0)
-            let elbow = kairo.add(shoulder, bend_x(kairo.vec(0.0, -0.29, 0.0), arm))
-            let wrist = kairo.add(elbow, bend_x(kairo.vec(0.0, -0.25, 0.0), forearm))
+            let elbow = kairo.add(shoulder, kairo.bend(kairo.vec(0.0, -0.29, 0.0), arm))
+            let wrist = kairo.add(elbow, kairo.bend(kairo.vec(0.0, -0.25, 0.0), forearm))
             emit_part(mut w, hip, turn, kairo.lerp(shoulder, elbow, 0.5), kairo.vec(0.132, 0.32, 0.17), arm, npc.appearance.shirt, limb)
             emit_part(mut w, hip, turn, kairo.lerp(elbow, wrist, 0.5), kairo.vec(0.116, 0.27, 0.145), forearm, npc.appearance.shirt, limb)
             emit_part(mut w, hip, turn, wrist, kairo.vec(0.116, 0.175, 0.13), forearm, npc.appearance.skin, ball)

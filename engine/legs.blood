@@ -1,0 +1,82 @@
+namespace kairo
+
+// Leg proportions of one character, in meters. The sole is measured from the
+// ankle. Seat is the thigh pitch of a fully seated pose.
+@derive(Copy)
+pub struct Build { pub upper: f64, pub lower: f64, pub hip: f64, pub sole: Vec3, pub seat: f64 }
+
+pub const SIMPLE_BUILD: Build = Build { upper: 0.42, lower: 0.40, hip: 0.097, sole: Vec3 { x: 0.0, y: -0.089, z: -0.052 }, seat: 1.570796 }
+// Follows the packaged resident meshes.
+pub const DETAILED_BUILD: Build = Build { upper: 0.418, lower: 0.422, hip: 0.107, sole: Vec3 { x: 0.0, y: -0.085, z: -0.05 }, seat: 1.48 }
+
+// Joint positions relative to the pelvis, and pitch angles, of one leg.
+pub struct Leg { pub hip: Vec3, pub knee: Vec3, pub ankle: Vec3, pub thigh: f64, pub shin: f64 }
+
+pub fn bend(p: Vec3, angle: f64) -> Vec3 {
+    return rotate(axis_angle(vec(1.0, 0.0, 0.0), angle), p)
+}
+
+// Thigh and shin pitch of the walking cycle. Foot 0 is left, 1 right.
+priv fn gait_pitch(b: Build, phase: f64, stride: f64, foot: u64, sitting: f64) -> (f64, f64) {
+    let side = foot.to_f64()*2.0 - 1.0
+    let swing = side*phase.sin()*stride*0.40
+    return (swing + b.seat*sitting, swing - 0.46*limit(side*phase.cos(),0.0,1.0)*stride)
+}
+
+// How far a sole is ahead of the pelvis.
+priv fn sole_reach(b: Build, phase: f64, stride: f64, foot: u64, sitting: f64) -> f64 {
+    let (thigh, shin) = gait_pitch(b,phase,stride,foot,sitting)
+    return b.upper*thigh.sin() + b.lower*shin.sin() - b.sole.z
+}
+
+priv fn leg(b: Build, hip: Vec3, thigh: f64, shin: f64) -> Leg {
+    let knee = add(hip,bend(vec(0.0,-b.upper,0.0),thigh))
+    return Leg { hip, knee, ankle: add(knee,bend(vec(0.0,-b.lower,0.0),shin)), thigh, shin }
+}
+
+pub fn gait_legs(b: Build, phase: f64, stride: f64, sitting: f64) -> Vec<Leg> {
+    let legs: Vec<Leg> = []
+    for foot in 0..2 {
+        let (thigh, shin) = gait_pitch(b,phase,stride,foot,sitting)
+        legs.push(leg(b,vec((foot.to_f64()*2.0-1.0)*b.hip,0.0,0.0),thigh,shin))
+    }
+    return legs
+}
+
+// World position of a sole for an upright body.
+priv fn sole_of(b: Build, l: Leg, pelvis: Vec3, turn: Quaternion) -> Vec3 {
+    return add(pelvis,rotate(turn,add(l.ankle,b.sole)))
+}
+
+// Shift that puts the lower sole on the floor carrying the body.
+pub fn leg_lift(a: Walker, b: Build, legs: Vec<Leg>, pelvis: Vec3, turn: Quaternion) -> f64 {
+    let lift = -1.0
+    for l in legs {
+        let sole = sole_of(b,l,pelvis,turn)
+        lift = std.num.max(lift,support_at(a,sole.x,sole.z)-sole.y)
+    }
+    return lift
+}
+
+// Bend each knee so that no sole is below its own floor. Sitting down also
+// reaches for the floor when the seat is higher than the bent legs.
+pub fn plant_legs(a: Walker, b: Build, mut legs: Vec<Leg>, pelvis: Vec3, turn: Quaternion, sitting: f64) {
+    for foot in 0..2 {
+        let sole = sole_of(b,legs[foot],pelvis,turn)
+        let gap = shoe_floor_at(a,foot,sole.x,sole.z)-sole.y
+        raise_leg(b,mut legs[foot],if gap < 0.0 { gap*sitting } else { gap })
+    }
+}
+
+// Move the ankle straight up or down by bending the knee. Bone lengths hold.
+priv fn raise_leg(b: Build, mut l: Leg, rise: f64) {
+    if rise.abs() < 0.000001 {
+        return
+    }
+    let reach = sub(add(l.ankle,vec(0.0,rise,0.0)),l.hip)
+    let length = limit(magnitude(reach),(b.upper-b.lower).abs()+0.001,b.upper+b.lower)
+    let open = limit((b.upper*b.upper+length*length-b.lower*b.lower)/(2.0*b.upper*length),-1.0,1.0).acos()
+    let thigh = (-reach.z).atan2(-reach.y)+open
+    let rest = sub(reach,bend(vec(0.0,-b.upper,0.0),thigh))
+    l = leg(b,l.hip,thigh,(-rest.z).atan2(-rest.y))
+}

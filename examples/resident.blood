@@ -3,38 +3,6 @@ namespace kairo
 // Local +Y follows the spine. Rotate the whole frame onto the bed for sleep.
 priv struct Rig { priv hip: Vec3, priv turn: Quaternion, priv tilt: f64, priv ball: Mesh, priv limb: Mesh, priv index: u64 = 0 }
 
-priv fn bend(p: Vec3, angle: f64) -> Vec3 {
-    return rotate(axis_angle(vec(1.0, 0.0, 0.0), angle), p)
-}
-
-// Joint positions and pitch angles of one leg, relative to the hips.
-pub struct Leg { pub hip: Vec3, pub knee: Vec3, pub ankle: Vec3, pub thigh: f64, pub shin: f64 }
-
-pub fn swing_leg(hip: Vec3, thigh: f64, shin: f64, upper: f64, lower: f64) -> Leg {
-    let knee = add(hip,bend(vec(0.0,-upper,0.0),thigh))
-    return Leg { hip, knee, ankle: add(knee,bend(vec(0.0,-lower,0.0),shin)), thigh, shin }
-}
-
-// Move the ankle straight up or down by bending the knee. Bone lengths hold.
-pub fn raise_leg(mut leg: Leg, rise: f64, upper: f64, lower: f64) {
-    if rise.abs() < 0.000001 {
-        return
-    }
-    let reach = sub(add(leg.ankle,vec(0.0,rise,0.0)),leg.hip)
-    let length = limit(magnitude(reach),(upper-lower).abs()+0.001,upper+lower)
-    let open = limit((upper*upper+length*length-lower*lower)/(2.0*upper*length),-1.0,1.0).acos()
-    let thigh = (-reach.z).atan2(-reach.y)+open
-    let knee = bend(vec(0.0,-upper,0.0),thigh)
-    let rest = sub(reach,knee)
-    leg = swing_leg(leg.hip,thigh,(-rest.z).atan2(-rest.y),upper,lower)
-}
-
-// A sole below its floor always rises to it. Sitting down also reaches for the
-// floor when the seat is higher than the bent legs.
-priv fn sole_rise(gap: f64, sitting: f64) -> f64 {
-    return if gap < 0.0 { gap*sitting } else { gap }
-}
-
 // Allocate each part once, then update its pose in the same traversal order.
 priv fn part(mut w: World, mut r: Rig, center: Vec3, size: Vec3, angle: f64, color: u32, round: bool) {
     let pose = placed(r, center, size, angle)
@@ -77,34 +45,18 @@ pub fn resident_rig(mut a: Walker, ball: Mesh, limb: Mesh) {
     let tilt = sleeping * 1.570796
     let r = Rig { hip, turn: axis_angle(vec(0.0, 1.0, 0.0), yaw), tilt, ball, limb }
     let shoe_size = vec(0.16, 0.126, 0.285)
-    let shoe_offset = vec(0.0, -0.026, -0.052)
-    let legs: Vec<Leg> = []
-    let lift = -1.0
+    let shoe_offset = add(SIMPLE_BUILD.sole, vec(0.0, 0.063, 0.0))
+    let legs = gait_legs(SIMPLE_BUILD, a.phase, a.stride * (1.0 - s), sitting)
+    // Measure the gait upright. Tilting into bed raises the shoes and must not
+    // pull the body down after them.
+    let lift = leg_lift(a, SIMPLE_BUILD, legs, hip, r.turn)
     let clearance = -1.0
-    for i in 0..2 {
-        let side = i.to_f64()*2.0 - 1.0
-        let (walk_thigh, walk_shin) = gait_pitch(a.phase, a.stride, side)
-        let leg = swing_leg(vec(0.097*side, 0.0, 0.0), walk_thigh * (1.0 - s) + 1.570796 * sitting, walk_shin * (1.0 - s), 0.42, 0.40)
-        let shoe_center = add(leg.ankle, shoe_offset)
-        legs.push(move leg)
-        let pose = placed(r, shoe_center, shoe_size, 0.0)
-        let shoe = occupied(pose, false)
-        clearance = std.num.max(clearance, support_at(a, pose.position.x, pose.position.z) - shoe.low.y)
-        // Measure the gait upright. Tilting into bed raises the shoes and
-        // must not pull the body down after them.
-        let upright = add(hip, rotate(r.turn, shoe_center))
-        lift = std.num.max(lift, support_at(a, upright.x, upright.z) - (upright.y - 0.063))
+    for leg in legs {
+        let pose = placed(r, add(leg.ankle, shoe_offset), shoe_size, 0.0)
+        clearance = std.num.max(clearance, support_at(a, pose.position.x, pose.position.z) - occupied(pose, false).low.y)
     }
-    if s < 1.0 {
-        let shift = grounding_shift(lift, clearance, s)
-        r.hip.y += shift
-    }
-    if sleeping == 0.0 {
-        for i in 0..2 {
-            let shoe = add(r.hip, rotate(r.turn, add(legs[i].ankle, shoe_offset)))
-            raise_leg(mut legs[i], sole_rise(shoe_floor_at(a, i, shoe.x, shoe.z) - (shoe.y - 0.063), sitting), 0.42, 0.40)
-        }
-    }
+    if s < 1.0 { r.hip.y += grounding_shift(lift, clearance, s) }
+    if sleeping == 0.0 { plant_legs(a, SIMPLE_BUILD, mut legs, r.hip, r.turn, sitting) }
     let teal: u32 = 0x267775
     let navy: u32 = 0x27334a
     let skin: u32 = 0xd9966e
@@ -153,9 +105,8 @@ pub fn dress_resident(mut a: Walker, mesh: Mesh) {
     a.body = move body
 }
 
-// Sole center from the ankle, then the heel and the raised edge behind it from
-// the sole center. Measured on the packaged resident meshes.
-priv const SOLE: Vec3 = Vec3 { x: 0.0, y: -0.085, z: -0.05 }
+// The heel and the raised edge behind it, from the sole center. Measured on
+// the packaged resident meshes.
 pub const SOLE_HEEL: Vec3 = Vec3 { x: 0.0, y: 0.0, z: 0.07 }
 pub const SOLE_EDGE: Vec3 = Vec3 { x: 0.0, y: 0.012, z: 0.12 }
 
@@ -179,40 +130,28 @@ pub fn add_resident(mut w: World, a: Walker, mesh: Mesh, appearance: ResidentApp
     let root = vec(0.0,0.925,0.0)
     let pelvis = lerp(add(a.feet,root),a.hip,s)
     pelvis.y += 0.023*sleep-0.042*sit
-    let lift = -1.0
-    let clearance = -1.0
-    let legs: Vec<Leg> = []
     let rotation = mul_quat(turn,axis_angle(vec(1.0,0.0,0.0),sleep*1.505796))
-    for i in 0..2 {
-        let side = i.to_f64()*2.0-1.0
-        let (walk_thigh,shin) = gait_pitch(a.phase,stride,side)
-        let thigh = walk_thigh+sit*1.48
-        let leg = swing_leg(vec(side*0.107,root.y,0.0),thigh,shin,0.418,0.422)
-        let sole = add(leg.ankle,SOLE)
-        legs.push(move leg)
-        let foot = add(pelvis,rotate(turn,sub(sole,root)))
-        lift = std.num.max(lift,support_at(a,foot.x,foot.z)-foot.y)
+    let legs = gait_legs(DETAILED_BUILD,a.phase,stride,sit)
+    let lift = leg_lift(a,DETAILED_BUILD,legs,pelvis,turn)
+    let clearance = -1.0
+    for leg in legs {
         // Tilting back pivots on the heel, then on the raised edge behind it.
-        let tilted = add(pelvis,rotate(rotation,sub(sole,root)))
+        let tilted = add(pelvis,rotate(rotation,add(leg.ankle,DETAILED_BUILD.sole)))
         let heel = tilted.y + rotate(rotation,SOLE_HEEL).y
         let edge = tilted.y + rotate(rotation,SOLE_EDGE).y
         clearance = std.num.max(clearance,support_at(a,tilted.x,tilted.z)-std.num.min(heel,edge))
     }
     pelvis.y += grounding_shift(lift, clearance, s)
-    if sleep == 0.0 {
-        for i in 0..2 {
-            let foot = add(pelvis,rotate(turn,sub(add(legs[i].ankle,SOLE),root)))
-            raise_leg(mut legs[i],sole_rise(shoe_floor_at(a,i,foot.x,foot.z)-foot.y,sit),0.418,0.422)
-        }
-    }
+    if sleep == 0.0 { plant_legs(a,DETAILED_BUILD,mut legs,pelvis,turn,sit) }
     let palette: Vec<f64> = []
     bone(mut palette,root,root,0.0)
     for i in 0..2 {
         let side = i.to_f64()*2.0-1.0
         let swing = side*a.phase.sin()*stride
-        bone(mut palette,legs[i].hip,legs[i].hip,legs[i].thigh)
-        bone(mut palette,vec(legs[i].hip.x,0.507,0.0),legs[i].knee,legs[i].shin)
-        bone(mut palette,vec(legs[i].hip.x,0.085,0.0),legs[i].ankle,0.0)
+        let hip = add(root,legs[i].hip)
+        bone(mut palette,hip,hip,legs[i].thigh)
+        bone(mut palette,vec(hip.x,0.507,0.0),add(root,legs[i].knee),legs[i].shin)
+        bone(mut palette,vec(hip.x,0.085,0.0),add(root,legs[i].ankle),0.0)
         let shoulder = vec(side*0.184,1.380,-0.017)
         let elbow = vec(side*0.238,1.14,0.005)
         let arm = -0.38*swing+0.16*sit
