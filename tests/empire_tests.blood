@@ -611,7 +611,7 @@ priv fn alternate_beside(turn: u64) {
     }
 }
 
-test "distance lost while waiting is dropped by a turn or a longer walk" {
+test "distance lost while waiting does not linger after walking on" {
     let (_, w) = plaza()
     let east = kairo.vec(1.0,0.0,0.0)
     let north = kairo.vec(0.0,0.0,-1.0)
@@ -633,6 +633,51 @@ test "distance lost while waiting is dropped by a turn or a longer walk" {
         kairo.walk(mut b,STILL,1,false)
         assert kairo.distance(b.feet,stop) < 0.0101
     }
+}
+
+test "turning around on a multi-step climb takes effect within seven ticks" {
+    let east = kairo.vec(1.0,0.0,0.0)
+    let north = kairo.vec(0.0,0.0,-1.0)
+    let south = kairo.vec(0.0,0.0,1.0)
+    // Run into the plaza terrace, then reverse at walking pace.
+    let (_, p) = plaza()
+    for climb in [6i32,15,28] {
+        let a = walker_at(p,-1.9,0.0,2.46)
+        kairo.walk(mut a,east,20,true)
+        kairo.walk(mut a,north,climb,true)
+        let moved_south = false
+        for tick in 0..7 {
+            let before = a.feet.z
+            kairo.walk(mut a,south,1,false)
+            if a.feet.z > before + 0.0001 { moved_south = true }
+        }
+        assert moved_south
+    }
+    // Three 28 cm steps in a row: reversing never waits past seven ticks, and
+    // walking straight on for half a second drops all owed distance.
+    let w = kairo.world()
+    put_ground_step(mut w,0.0,0.14,-1.0,4.0,0.28,2.0,0,13)
+    put_ground_step(mut w,0.0,0.28,-1.4,4.0,0.56,2.0,0,13)
+    put_ground_step(mut w,0.0,0.42,-1.8,4.0,0.84,2.0,0,13)
+    for (up_fast, back_fast, climb) in [(false,false,32i32),(true,true,22),(true,false,22)] {
+        let a = walker_at(w,-1.0,0.0,0.22)
+        kairo.walk(mut a,east,20,up_fast)
+        kairo.walk(mut a,north,climb,up_fast)
+        let moved_south = false
+        for tick in 0..7 {
+            let before = a.feet.z
+            kairo.walk(mut a,south,1,back_fast)
+            if a.feet.z > before + 0.0001 { moved_south = true }
+        }
+        assert moved_south
+    }
+    let b = walker_at(w,-1.0,0.0,0.22)
+    kairo.walk(mut b,east,20,true)
+    kairo.walk(mut b,north,28,true)
+    kairo.walk(mut b,north,30,false)
+    let stop = b.feet
+    kairo.walk(mut b,STILL,1,false)
+    assert kairo.distance(b.feet,stop) == 0.0
 }
 
 test "residents who arrive on a step stop there" {
@@ -707,6 +752,15 @@ test "residents sitting down in front of a step keep their shoes out of it" {
     let seat = put_box(mut w,0.0,0.225,0.0,0.5,0.45,0.5,0,8,0)
     kairo.add_rest_point(mut w,seat,kairo.RestPoint { approach: kairo.vec(0.0,-0.225,-0.5), hip: kairo.vec(0.0,0.325,0.0), yaw: 0.0, posture: .Sitting })
     sit_and_stand(w,kit,0.0,-0.5)
+    // Holding a direction while starting to sit beside a step must not replay
+    // that input if the resident cancels the sit.
+    let a = walker_at(w,0.0,0.0,-0.5)
+    kairo.interact(mut a)
+    kairo.walk(mut a,kairo.vec(0.0,0.0,-1.0),1,true)
+    kairo.interact(mut a)
+    let stop = a.feet
+    kairo.walk(mut a,STILL,5,false)
+    assert kairo.distance(a.feet,stop) == 0.0
 }
 
 priv fn sit_and_stand(w: kairo.World, kit: kairo.Kit, x: f64, z: f64) {
@@ -841,14 +895,20 @@ priv fn deepest_sink(a: kairo.Walker, soles: Vec<kairo.Vec3>) -> f64 {
 
 // Lowest and highest floor under a whole 28 by 15 cm shoe, not just its center.
 priv fn under_shoe(a: kairo.Walker, sole: kairo.Vec3) -> (f64,f64) {
+    let yaw = if a.blend > 0.0 {
+        let t = a.blend*a.blend*(3.0-2.0*a.blend)
+        a.stand_yaw+kairo.wrap_angle(a.rest_yaw-a.stand_yaw)*t
+    } else {
+        a.yaw
+    }
     let low = 9.0
     let high = 0.0
     for i in 0..3 {
         for j in 0..3 {
             let along = (i.to_f64()-1.0)*0.14
             let across = (j.to_f64()-1.0)*0.075
-            let x = sole.x-a.yaw.sin()*along+a.yaw.cos()*across
-            let z = sole.z-a.yaw.cos()*along-a.yaw.sin()*across
+            let x = sole.x-yaw.sin()*along+yaw.cos()*across
+            let z = sole.z-yaw.cos()*along-yaw.sin()*across
             let floor = kairo.floor_at(a,x,z)
             low = std.num.min(low,floor)
             high = std.num.max(high,floor)

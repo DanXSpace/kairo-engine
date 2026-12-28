@@ -208,7 +208,9 @@ pub fn walk(mut a: Walker, input: Vec3, steps: i32, fast: bool) {
         // distance after a turn or once the input stops.
         if lift_late_shoes(mut a) {
             take_stance(mut a,was)
-            a.owed = add(a.owed,push)
+            let owed = add(a.owed,push)
+            let size = magnitude(owed)
+            a.owed = if size > OWED_LIMIT { scale(owed,OWED_LIMIT/size) } else { owed }
             continue
         }
         // Walking straight on forgets it within about half a second.
@@ -223,12 +225,12 @@ pub fn walk(mut a: Walker, input: Vec3, steps: i32, fast: bool) {
 }
 
 // This tick's movement: the input plus what the walker still owes from waiting,
-// at walking pace. The rest stays owed. Carrying it through turns keeps short
-// key taps and keys that change quickly from losing ground.
+// at the current pace. The rest stays owed. Carrying it through turns keeps
+// short key taps and keys that change quickly from losing ground.
 priv fn pay_owed(mut a: Walker, input: Vec3, pace: f64) -> Vec3 {
     if a.posture != .Standing || a.blend > 0.0 {
         drop_owed(mut a)
-        return input
+        return vec(0.0,0.0,0.0)
     }
     let total = add(a.owed,input)
     let left = magnitude(total)
@@ -302,6 +304,9 @@ priv const PHASE_RATE: f64 = 5.0
 priv const SHOE_RATE: f64 = 0.04
 // A shuffle looks this many 1 cm steps ahead.
 priv const SHUFFLE_STEPS: i32 = 60
+// Most waiting distance kept at once: four walking ticks, so a new direction
+// takes effect within seven ticks and half a second of walking drops it.
+priv const OWED_LIMIT: f64 = 0.11
 
 priv fn moving_stride(stride: f64, travel: f64) -> f64 {
     return stride+(limit(travel*40.0,0.0,1.0)-stride)*0.28
