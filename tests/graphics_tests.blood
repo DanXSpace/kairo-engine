@@ -124,6 +124,8 @@ test "parse_glb_mesh_loads_positions_normals_uvs_indices_and_material" {
     assert (asset.base_color.x - 0.8).abs() < 0.01
     assert (asset.metallic - 0.5).abs() < 0.01
     assert (asset.roughness - 0.3).abs() < 0.01
+    assert g.tangents.len() == 12
+    assert g.tangents[0] == 1.0 && g.tangents[3] == 1.0
     // Normalized positions inside [-0.5, 0.5]^3; vertex 2 UV = (0.5, 1.0) packed into tint.xy.
     assert (g.vertices[0] - (-0.5)).abs() < 0.001
     assert (g.vertices[9] - 0.5).abs() < 0.001
@@ -154,4 +156,29 @@ test "parse_gltf_mesh_decodes_base64_and_rejects_malformed_atomically" {
     assert kairo.parse_gltf_mesh(mut g, "{not valid json", [], .Box) is .None
     assert g.vertices.len() == before_v
     assert g.indices.len() == before_i
+}
+
+test "glTF groups transformed primitives in one coordinate system and rejects a bad second primitive" {
+    let scene = """
+    {"buffers":[{"byteLength":36,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA"}],"bufferViews":[{"buffer":0,"byteLength":36}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}},{"attributes":{"POSITION":0},"material":0}]},{"primitives":[{"attributes":{"POSITION":0}}]}],"materials":[{"pbrMetallicRoughness":{"roughnessFactor":0.25}}],"nodes":[{"mesh":0,"children":[1]},{"translation":[3,0,0],"mesh":1}],"scenes":[{"nodes":[0]}]}
+    """
+    let g = kairo.geometry()
+    let .Some(asset) = kairo.parse_gltf_mesh(mut g, scene, [], .Box) else {
+        assert false
+        return
+    }
+    assert asset.mesh.count == 9
+    assert g.vertices[0] == -0.5
+    assert g.vertices[9] == -0.25
+    assert g.vertices[54] == 0.25
+    assert g.parts.len() == 3 && g.parts[1].rough == 0.25
+    assert g.parts[1].first == 3 && g.parts[2].first == 6
+    let cycle = scene.replace("[1]", "[0]")
+    assert kairo.parse_gltf_mesh(mut g, cycle, [], .Box) is .None
+    let short_view = scene.replace("36}]", "32}]")
+    assert kairo.parse_gltf_mesh(mut g, short_view, [], .Box) is .None
+    assert g.parts.len() == 3
+    let bad = scene.replace("\"material\":0", "\"material\":5")
+    assert kairo.parse_gltf_mesh(mut g, bad, [], .Box) is .None
+    assert g.indices.len() == 9
 }

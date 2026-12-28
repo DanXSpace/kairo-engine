@@ -1,16 +1,20 @@
 namespace kairo
 
-// Pure Blood glTF 2.0 (.glb binary & .gltf JSON/base64/external .bin) static mesh loader.
-// Supports POSITION, optional NORMAL, optional TEXCOORD_0 (packed into vertex tint.xy for
-// mode 19 2D PBR sampling), U8/U16/U32 indices, interleaved byteStride, PBR baseColorFactor,
-// unit [-0.5, 0.5]^3 normalization, and atomic staging so invalid files never mutate Geometry.
+// One normalized mesh per static scene. Draw ranges preserve primitive materials.
+// Image IDs are one-based. Zero requests the shader's neutral value.
+pub struct DrawPart {
+    pub has_uv: bool, pub owner: u32, pub first: u32, pub count: u32,
+    pub base: Vec4, pub metal: f64, pub rough: f64, pub cutoff: f64,
+    pub sided: bool, pub color_map: i32, pub normal_map: i32, pub mr_map: i32, pub ao_map: i32,
+    pub normal_scale: f64, pub ao_strength: f64,
+}
 
-@derive(Copy)
 pub struct GltfAsset {
     pub mesh: Mesh,
     pub base_color: Vec3,
     pub metallic: f64,
     pub roughness: f64,
+    pub extent: Vec3,
     pub has_uv: bool,
 }
 
@@ -39,6 +43,7 @@ priv struct GltfAccessor {
 @derive(Copy, std.Json)
 priv struct GltfAttributes {
     priv POSITION: i64 = -1,
+    priv TANGENT: i64 = -1,
     priv NORMAL: i64 = -1,
     priv TEXCOORD_0: i64 = -1,
 }
@@ -56,20 +61,57 @@ priv struct GltfMeshDef {
     priv primitives: Vec<GltfPrimitive> = [],
 }
 
+@derive(Copy, std.Json)
+priv struct MapRef {
+    priv index: i64 = -1,
+    priv texCoord: u64 = 0,
+    priv scale: f64 = 1.0,
+    priv strength: f64 = 1.0,
+}
+
 @derive(std.Json)
 priv struct GltfPbrMr {
+    priv baseColorTexture: MapRef = MapRef {},
+    priv metallicRoughnessTexture: MapRef = MapRef {},
     priv baseColorFactor: Vec<f64> = [],
-    priv metallicFactor: f64 = 0.0,
-    priv roughnessFactor: f64 = 0.5,
+    priv metallicFactor: f64 = 1.0,
+    priv roughnessFactor: f64 = 1.0,
 }
 
 @derive(std.Json)
 priv struct GltfMaterialDef {
+    priv normalTexture: MapRef = MapRef {},
+    priv occlusionTexture: MapRef = MapRef {},
+    priv alphaMode: str = "OPAQUE",
+    priv alphaCutoff: f64 = 0.5,
+    priv doubleSided: bool = false,
     priv pbrMetallicRoughness: GltfPbrMr = GltfPbrMr {},
 }
 
 @derive(std.Json)
+priv struct GltfNode {
+    priv mesh: i64 = -1,
+    priv children: Vec<u64> = [],
+    priv translation: Vec<f64> = [],
+    priv rotation: Vec<f64> = [],
+    priv scale: Vec<f64> = [],
+    priv matrix: Vec<f64> = [],
+}
+
+@derive(std.Json)
+priv struct GltfScene { priv nodes: Vec<u64> = [] }
+@derive(Copy, std.Json)
+priv struct GltfTexture { priv source: i64 = -1 }
+@derive(std.Json)
+priv struct GltfImage { priv bufferView: i64 = -1, priv uri: str = "" }
+
+@derive(std.Json)
 priv struct GltfDoc {
+    priv scene: u64 = 0,
+    priv scenes: Vec<GltfScene> = [],
+    priv nodes: Vec<GltfNode> = [],
+    priv textures: Vec<GltfTexture> = [],
+    priv images: Vec<GltfImage> = [],
     priv buffers: Vec<GltfBuffer> = [],
     priv bufferViews: Vec<GltfBufferView> = [],
     priv accessors: Vec<GltfAccessor> = [],
@@ -195,6 +237,12 @@ priv fn decode_data_uri(uri: str) -> Option<Vec<u8>> {
     return decode_base64_str(payload)
 }
 
+priv fn fits_view(bv: GltfBufferView, acc: GltfAccessor, stride: u64, width: u64) -> bool {
+    if stride < width || acc.byteOffset > bv.byteLength || acc.count == 0 { return false }
+    let room = bv.byteLength - acc.byteOffset
+    return room >= width && acc.count - 1 <= (room - width) / stride
+}
+
 priv fn read_vec3_accessor(doc: GltfDoc, bin: Vec<u8>, acc_idx: i64) -> Option<Vec<Vec3>> {
     if acc_idx < 0 || acc_idx.to_u64() >= doc.accessors.len() {
         return .None
@@ -208,7 +256,7 @@ priv fn read_vec3_accessor(doc: GltfDoc, bin: Vec<u8>, acc_idx: i64) -> Option<V
     }
     let bv = doc.bufferViews[acc.bufferView.to_u64()]
     let stride = if bv.byteStride > 0 { bv.byteStride } else { 12 }
-    if stride < 12 {
+    if !fits_view(bv, acc, stride, 12) || acc.count > 1000000 {
         return .None
     }
     let base = bv.byteOffset + acc.byteOffset
@@ -237,7 +285,7 @@ priv fn read_uv_accessor(doc: GltfDoc, bin: Vec<u8>, acc_idx: i64) -> Option<Vec
     }
     let bv = doc.bufferViews[acc.bufferView.to_u64()]
     let stride = if bv.byteStride > 0 { bv.byteStride } else { 8 }
-    if stride < 8 {
+    if !fits_view(bv, acc, stride, 8) || acc.count > 1000000 {
         return .None
     }
     let base = bv.byteOffset + acc.byteOffset
@@ -264,6 +312,8 @@ priv fn read_index_accessor(doc: GltfDoc, bin: Vec<u8>, acc_idx: i64, vert_count
         return .None
     }
     let bv = doc.bufferViews[acc.bufferView.to_u64()]
+    let width: u64 = match acc.componentType { 5121 => 1, 5123 => 2, 5125 => 4, _ => return .None }
+    if !fits_view(bv, acc, width, width) || bv.byteStride != 0 || acc.count > 3000000 { return .None }
     let base = bv.byteOffset + acc.byteOffset
     let out: Vec<u64> = []
     out.reserve(acc.count)
@@ -288,131 +338,271 @@ priv fn read_index_accessor(doc: GltfDoc, bin: Vec<u8>, acc_idx: i64, vert_count
     return .Some(out)
 }
 
-// Parse a glTF 2.0 JSON document + binary buffer (or embedded base64 buffer URI) into Geometry.
+priv fn node_matrix(node: GltfNode) -> Option<Mat4> {
+    let m = node.matrix
+    if !m.is_empty() {
+        if m.len() != 16 || m[3] != 0.0 || m[7] != 0.0 || m[11] != 0.0 || m[15] != 1.0 { return .None }
+        return .Some(Mat4 {
+            a: v4(m[0],m[1],m[2],0.0), b: v4(m[4],m[5],m[6],0.0),
+            c: v4(m[8],m[9],m[10],0.0), d: v4(m[12],m[13],m[14],1.0),
+        })
+    }
+    let t = transform(vec(0.0,0.0,0.0), vec(1.0,1.0,1.0), 0.0)
+    if !node.translation.is_empty() {
+        if node.translation.len() != 3 { return .None }
+        t.position = vec(node.translation[0],node.translation[1],node.translation[2])
+    }
+    if !node.scale.is_empty() {
+        if node.scale.len() != 3 { return .None }
+        t.size = vec(node.scale[0],node.scale[1],node.scale[2])
+    }
+    if !node.rotation.is_empty() {
+        if node.rotation.len() != 4 { return .None }
+        t.rotation = Quaternion { v: vec(node.rotation[0],node.rotation[1],node.rotation[2]), w: node.rotation[3] }
+    }
+    return .Some(model_matrix(t))
+}
+
+priv fn map_id(doc: GltfDoc, info: MapRef, offset: u64) -> i32 {
+    if info.index == -1 { return 0 }
+    if info.texCoord != 0 || info.index < 0 || info.index.to_u64() >= doc.textures.len() { return -1 }
+    let src = doc.textures[info.index.to_u64()].source
+    if src < 0 || src.to_u64() >= doc.images.len() { return -1 }
+    return (offset + src.to_u64() + 1).to_i32()
+}
+
+priv fn material_part(doc: GltfDoc, prim: GltfPrimitive, first: u32, count: u32, offset: u64) -> Option<DrawPart> {
+    let mat = GltfMaterialDef {}
+    if prim.material != -1 {
+        if prim.material < 0 || prim.material.to_u64() >= doc.materials.len() { return .None }
+        mat = doc.materials[prim.material.to_u64()].clone()
+    }
+    let pbr = mat.pbrMetallicRoughness
+    let c = pbr.baseColorFactor
+    let base = v4(1.0,1.0,1.0,1.0)
+    if !c.is_empty() {
+        if c.len() != 4 { return .None }
+        base = v4(c[0], c[1], c[2], c[3])
+    }
+    let color_map = map_id(doc, pbr.baseColorTexture, offset)
+    let normal_map = map_id(doc, mat.normalTexture, offset)
+    let mr_map = map_id(doc, pbr.metallicRoughnessTexture, offset)
+    let ao_map = map_id(doc, mat.occlusionTexture, offset)
+    if color_map < 0 || normal_map < 0 || mr_map < 0 || ao_map < 0 { return .None }
+    if color_map + normal_map + mr_map + ao_map > 0 && prim.attributes.TEXCOORD_0 < 0 { return .None }
+    let cutoff = match mat.alphaMode { "MASK" => mat.alphaCutoff, "OPAQUE" => -1.0, _ => return .None }
+    return .Some(DrawPart { has_uv: prim.attributes.TEXCOORD_0 >= 0, owner: 0, first, count, base, color_map, normal_map, mr_map, ao_map, cutoff,
+        sided: mat.doubleSided, metal: pbr.metallicFactor, rough: pbr.roughnessFactor,
+        normal_scale: mat.normalTexture.scale, ao_strength: mat.occlusionTexture.strength })
+}
+
+priv fn read_tangents(doc: GltfDoc, bin: Vec<u8>, index: i64, count: u64) -> Option<Vec<Vec4>> {
+    let out: Vec<Vec4> = []
+    if index == -1 { return .Some(out) }
+    if index < 0 || index.to_u64() >= doc.accessors.len() { return .None }
+    let a = doc.accessors[index.to_u64()]
+    if a.count != count || a.componentType != 5126 || a.bufferView < 0 || a.bufferView.to_u64() >= doc.bufferViews.len() { return .None }
+    let bv = doc.bufferViews[a.bufferView.to_u64()]
+    let stride = if bv.byteStride == 0 { 16 } else { bv.byteStride }
+    if !fits_view(bv,a,stride,16) { return .None }
+    for i in 0..count {
+        let off = bv.byteOffset + a.byteOffset + stride*i
+        let .Some(x) = read_f32_le(bin,off) else { return .None }
+        let .Some(y) = read_f32_le(bin,off+4) else { return .None }
+        let .Some(z) = read_f32_le(bin,off+8) else { return .None }
+        let .Some(w) = read_f32_le(bin,off+12) else { return .None }
+        out.push(v4(x,y,z,w))
+    }
+    return .Some(out)
+}
+
+priv fn append_primitive(mut stage: Geometry, doc: GltfDoc, bin: Vec<u8>, prim: GltfPrimitive, m: Mat4, offset: u64) -> bool {
+    if prim.mode != 4 || stage.parts.len() >= 4096 { return false }
+    let attr = prim.attributes
+    let .Some(pos) = read_vec3_accessor(doc, bin, attr.POSITION) else { return false }
+    let normals: Vec<Vec3> = []
+    if attr.NORMAL != -1 {
+        let .Some(n) = read_vec3_accessor(doc,bin,attr.NORMAL) else { return false }
+        if n.len() != pos.len() { return false }
+        normals = n
+    }
+    let uv: Vec<(f64,f64)> = Vec.filled(pos.len(), (0.0,0.0))
+    if attr.TEXCOORD_0 != -1 {
+        let .Some(coords) = read_uv_accessor(doc,bin,attr.TEXCOORD_0) else { return false }
+        if coords.len() != pos.len() { return false }
+        uv = coords
+    }
+    let .Some(tangents) = read_tangents(doc,bin,attr.TANGENT,pos.len()) else { return false }
+    let ix: Vec<u64> = []
+    if prim.indices != -1 {
+        let .Some(ids) = read_index_accessor(doc,bin,prim.indices,pos.len()) else { return false }
+        ix = ids
+    } else {
+        if pos.len() % 3 != 0 { return false }
+        for i in 0..pos.len() { ix.push(i) }
+    }
+    if stage.indices.len()+ix.len() > 3000000 { return false }
+    let .Some(part) = material_part(doc,prim,stage.indices.len().to_u32(),ix.len().to_u32(),offset) else { return false }
+    let x = xyz(m.a)
+    let y = xyz(m.b)
+    let z = xyz(m.c)
+    let det = dot(x,cross(y,z))
+    if !finite(det) || det.abs() < 1.0e-18 { return false }
+    let sign = if det < 0.0 { -1.0 } else { 1.0 }
+    let normal_x = scale(cross(y,z),sign)
+    let normal_y = scale(cross(z,x),sign)
+    let normal_z = scale(cross(x,y),sign)
+    // Keep authored indexed vertices. Split corners for flat normals or UV-derived tangents.
+    let reuse = !normals.is_empty() && (!tangents.is_empty() || part.normal_map == 0)
+    stage.parts.push(part)
+    let remap = Vec.filled<u32>(pos.len(),0)
+    for tri in 0..(ix.len()/3) {
+        let a = ix[tri*3]
+        let b = ix[tri*3+1]
+        let c = ix[tri*3+2]
+        let e1 = sub(pos[b],pos[a])
+        let e2 = sub(pos[c],pos[a])
+        let du1 = uv[b].0 - uv[a].0
+        let dv1 = uv[b].1 - uv[a].1
+        let du2 = uv[c].0 - uv[a].0
+        let dv2 = uv[c].1 - uv[a].1
+        let orientation = if du1*dv2 < du2*dv1 { -1.0 } else { 1.0 }
+        let fallback = scale(sub(scale(e1,dv2),scale(e2,dv1)),orientation)
+        for j in 0..3 {
+            let corner_id: u64 = if det < 0.0 && j != 0 { 3-j } else { j }
+            let i = ix[tri*3+corner_id]
+            if reuse && remap[i] != 0 {
+                stage.indices.push(remap[i]-1)
+                continue
+            }
+            if stage.vertices.len() >= 9000000 { return false }
+            let p = xyz(apply4(m,homogeneous(pos[i],1.0)))
+            if !finite(p.x) || !finite(p.y) || !finite(p.z) { return false }
+            let n = if normals.is_empty() { cross(e1,e2) } else { normals[i] }
+            let wn = safe_normal(add(add(scale(normal_x,n.x),scale(normal_y,n.y)),scale(normal_z,n.z)))
+            let t = if tangents.is_empty() { homogeneous(fallback,orientation) } else { tangents[i] }
+            let wt = unit(xyz(apply4(m,homogeneous(xyz(t),0.0))))
+            let index = (stage.vertices.len()/9).to_u32()
+            stage.indices.push(index)
+            remap[i] = index+1
+            vertex(mut stage,p.x,p.y,p.z,wn.x,wn.y,wn.z,uv[i].0,uv[i].1,1.0)
+            column(mut stage.tangents,homogeneous(wt,sign*t.w))
+        }
+    }
+    return true
+}
+
+priv fn visit_node(mut stage: Geometry, doc: GltfDoc, bin: Vec<u8>, id: u64, parent: Mat4, mut seen: Vec<bool>, depth: u64, offset: u64) -> bool {
+    if depth > 64 || id >= seen.len() || seen[id] { return false }
+    seen[id] = true
+    let .Some(local) = node_matrix(doc.nodes[id]) else { return false }
+    let m = multiply(parent,local)
+    let mesh = doc.nodes[id].mesh
+    if mesh != -1 {
+        if mesh < 0 || mesh.to_u64() >= doc.meshes.len() { return false }
+        for prim in doc.meshes[mesh.to_u64()].primitives {
+            if !append_primitive(mut stage,doc,bin,prim,m,offset) { return false }
+        }
+    }
+    for child in doc.nodes[id].children {
+        if !visit_node(mut stage,doc,bin,child,m,mut seen,depth+1,offset) { return false }
+    }
+    return true
+}
+
 pub fn parse_gltf_mesh(mut g: Geometry, json_text: str, bin_bytes: Vec<u8>, shape: Shape) -> Option<GltfAsset> {
-    let doc: GltfDoc = try { std.json.decode<GltfDoc>(json_text)? } catch { std.json.Bad { .. } => return .None }
-    if doc.meshes.is_empty() || doc.meshes[0].primitives.is_empty() {
-        return .None
-    }
-    let prim = doc.meshes[0].primitives[0]
-    if prim.mode != 4 {
-        return .None
-    }
+    let doc = try { std.json.decode<GltfDoc>(json_text)? } catch { std.json.Bad { .. } => return .None }
+    if doc.buffers.len() != 1 || doc.meshes.is_empty() || g.images.len()+doc.images.len() > 64 { return .None }
     let bin = bin_bytes.clone()
-    if bin.is_empty() && !doc.buffers.is_empty() && !doc.buffers[0].uri.is_empty() {
-        let .Some(decoded) = decode_data_uri(doc.buffers[0].uri) else {
-            return .None
-        }
-        bin = decoded
-    }
     if bin.is_empty() {
-        return .None
+        let .Some(data) = decode_data_uri(doc.buffers[0].uri) else { return .None }
+        bin = data
     }
-
-    let .Some(positions) = read_vec3_accessor(doc, bin, prim.attributes.POSITION) else {
-        return .None
+    let size = doc.buffers[0].byteLength
+    if size == 0 || size > bin.len() { return .None }
+    for bv in doc.bufferViews {
+        if bv.buffer != 0 || bv.byteOffset > size || bv.byteLength > size-bv.byteOffset { return .None }
     }
-    let normals_opt: Option<Vec<Vec3>> = if prim.attributes.NORMAL >= 0 {
-        read_vec3_accessor(doc, bin, prim.attributes.NORMAL)
+    let stage = geometry()
+    let offset = g.images.len()
+    let identity = model_matrix(transform(vec(0.0,0.0,0.0),vec(1.0,1.0,1.0),0.0))
+    if doc.nodes.is_empty() {
+        for mesh in doc.meshes {
+            for prim in mesh.primitives {
+                if !append_primitive(mut stage,doc,bin,prim,identity,offset) { return .None }
+            }
+        }
     } else {
-        .None
-    }
-    if normals_opt is .Some(nlist) && nlist.len() != positions.len() {
-        return .None
-    }
-    let uvs_opt: Option<Vec<(f64, f64)>> = if prim.attributes.TEXCOORD_0 >= 0 {
-        read_uv_accessor(doc, bin, prim.attributes.TEXCOORD_0)
-    } else {
-        .None
-    }
-    if uvs_opt is .Some(ulist) && ulist.len() != positions.len() {
-        return .None
-    }
-
-    let tri_indices: Vec<u64> = []
-    if prim.indices >= 0 {
-        let .Some(parsed) = read_index_accessor(doc, bin, prim.indices, positions.len()) else {
-            return .None
+        let roots: Vec<u64> = []
+        if !doc.scenes.is_empty() {
+            if doc.scene >= doc.scenes.len() { return .None }
+            roots = doc.scenes[doc.scene].nodes.clone()
+        } else {
+            let child = Vec.filled(doc.nodes.len(),false)
+            for node in doc.nodes {
+                for id in node.children {
+                    if id >= child.len() { return .None }
+                    child[id] = true
+                }
+            }
+            for id in 0..child.len() { if !child[id] { roots.push(id) } }
         }
-        tri_indices = parsed
-    } else {
-        if positions.len() < 3 || positions.len() % 3 != 0 {
-            return .None
-        }
-        tri_indices.reserve(positions.len())
-        for i in 0..positions.len() {
-            tri_indices.push(i)
+        let seen = Vec.filled(doc.nodes.len(),false)
+        for id in roots {
+            if !visit_node(mut stage,doc,bin,id,identity,mut seen,0,offset) { return .None }
         }
     }
-
-    // Extract optional PBR metallic-roughness material factors.
-    let base_color = vec(1.0, 1.0, 1.0)
-    let metallic = 0.0
-    let roughness = 0.5
-    if prim.material >= 0 && prim.material.to_u64() < doc.materials.len() {
-        let pbr = doc.materials[prim.material.to_u64()].pbrMetallicRoughness
-        if pbr.baseColorFactor.len() >= 3 {
-            base_color = vec(
-                limit(pbr.baseColorFactor[0], 0.0, 1.0),
-                limit(pbr.baseColorFactor[1], 0.0, 1.0),
-                limit(pbr.baseColorFactor[2], 0.0, 1.0),
-            )
+    if stage.parts.is_empty() || g.vertices.len()+stage.vertices.len() > 10000000 || g.indices.len()+stage.indices.len() > 10000000 { return .None }
+    let image_bytes: u64 = 0
+    for img in doc.images {
+        let data: Vec<u8> = []
+        if img.bufferView != -1 {
+            if img.bufferView < 0 || img.bufferView.to_u64() >= doc.bufferViews.len() { return .None }
+            let bv = doc.bufferViews[img.bufferView.to_u64()]
+            if bv.byteLength > 33554432 { return .None }
+            data = bin.slice(bv.byteOffset,bv.byteOffset+bv.byteLength)
+        } else {
+            let .Some(decoded) = decode_data_uri(img.uri) else { return .None }
+            data = decoded
         }
-        metallic = limit(pbr.metallicFactor, 0.0, 1.0)
-        roughness = limit(pbr.roughnessFactor, 0.05, 1.0)
+        image_bytes += data.len()
+        if image_bytes > 134217728 || data.len() < 8 { return .None }
+        stage.images.push(data)
     }
-
-    // Compute unit [-0.5, 0.5]^3 normalization bounds before mutating Geometry.
-    let lo = positions[tri_indices[0]]
-    let hi = positions[tri_indices[0]]
-    for idx in tri_indices {
-        let p = positions[idx]
-        lo = vec(std.num.min(lo.x, p.x), std.num.min(lo.y, p.y), std.num.min(lo.z, p.z))
-        hi = vec(std.num.max(hi.x, p.x), std.num.max(hi.y, p.y), std.num.max(hi.z, p.z))
+    let lo = vec(1.0e9,1.0e9,1.0e9)
+    let hi = scale(lo,-1.0)
+    for i in 0..(stage.vertices.len()/9) {
+        let v = i*9
+        let p = vec(stage.vertices[v],stage.vertices[v+1],stage.vertices[v+2])
+        lo = vec(std.num.min(lo.x,p.x),std.num.min(lo.y,p.y),std.num.min(lo.z,p.z))
+        hi = vec(std.num.max(hi.x,p.x),std.num.max(hi.y,p.y),std.num.max(hi.z,p.z))
     }
-    let center = scale(add(lo, hi), 0.5)
-    let span = std.num.max(std.num.max(hi.x - lo.x, hi.y - lo.y), hi.z - lo.z)
-    let inv = if span > 0.000001 { 1.0 / span } else { 1.0 }
-
-    let has_uv = uvs_opt is .Some(_)
+    let center = scale(add(lo,hi),0.5)
+    let dims = sub(hi,lo)
+    let span = std.num.max(0.000001,std.num.max(dims.x,std.num.max(dims.y,dims.z)))
     let first = g.indices.len().to_u32()
-    g.indices.reserve(tri_indices.len())
-    g.vertices.reserve(tri_indices.len() * 9)
-
-    let k: u64 = 0
-    while k + 2 < tri_indices.len() {
-        let i0 = tri_indices[k]
-        let i1 = tri_indices[k + 1]
-        let i2 = tri_indices[k + 2]
-        let p0 = scale(sub(positions[i0], center), inv)
-        let p1 = scale(sub(positions[i1], center), inv)
-        let p2 = scale(sub(positions[i2], center), inv)
-        let flat = safe_normal(cross(sub(p1, p0), sub(p2, p0)))
-        let n0 = match normals_opt { .Some(nl) => safe_normal(nl[i0]), .None => flat }
-        let n1 = match normals_opt { .Some(nl) => safe_normal(nl[i1]), .None => flat }
-        let n2 = match normals_opt { .Some(nl) => safe_normal(nl[i2]), .None => flat }
-        let uv0: (f64, f64) = match uvs_opt { .Some(ul) => ul[i0], .None => (1.0, 1.0) }
-        let uv1: (f64, f64) = match uvs_opt { .Some(ul) => ul[i1], .None => (1.0, 1.0) }
-        let uv2: (f64, f64) = match uvs_opt { .Some(ul) => ul[i2], .None => (1.0, 1.0) }
-
-        let base = (g.vertices.len() / 9).to_u32()
-        vertex(mut g, p0.x, p0.y, p0.z, n0.x, n0.y, n0.z, uv0.0, uv0.1, 1.0)
-        vertex(mut g, p1.x, p1.y, p1.z, n1.x, n1.y, n1.z, uv1.0, uv1.1, 1.0)
-        vertex(mut g, p2.x, p2.y, p2.z, n2.x, n2.y, n2.z, uv2.0, uv2.1, 1.0)
-        g.indices.push(base)
-        g.indices.push(base + 1)
-        g.indices.push(base + 2)
-        k += 3
+    let base = (g.vertices.len()/9).to_u32()
+    while g.tangents.len() < base.to_u64()*4 { g.tangents.push(0.0) }
+    for i in 0..(stage.vertices.len()/9) {
+        let v = i*9
+        stage.vertices[v] = (stage.vertices[v]-center.x)/span
+        stage.vertices[v+1] = (stage.vertices[v+1]-center.y)/span
+        stage.vertices[v+2] = (stage.vertices[v+2]-center.z)/span
     }
-
-    let count = g.indices.len().to_u32() - first
-    return .Some(GltfAsset {
-        mesh: Mesh { first, count, shape },
-        base_color,
-        metallic,
-        roughness,
-        has_uv,
-    })
+    g.vertices.append_copy(stage.vertices)
+    g.tangents.append_copy(stage.tangents)
+    for i in stage.indices { g.indices.push(base+i) }
+    for part in stage.parts {
+        let range = part.clone()
+        range.owner = first
+        range.first += first
+        g.parts.push(range)
+    }
+    for image in stage.images { g.images.push(image.clone()) }
+    let p = stage.parts[0]
+    return .Some(GltfAsset { mesh: Mesh { first, count: stage.indices.len().to_u32(), shape },
+        extent: scale(dims,1.0/span), base_color: xyz(p.base), metallic: p.metal, roughness: p.rough,
+        has_uv: p.has_uv })
 }
 
 // Parse a binary glTF 2.0 (.glb) container (12-byte header + JSON chunk + BIN chunk).
@@ -450,10 +640,7 @@ pub fn parse_glb_mesh(mut g: Geometry, bytes: Vec<u8>, shape: Shape) -> Option<G
             has_json = true
         } else if chunk_type == 0x004e4942 && bin_bytes.is_empty() {
             // BIN chunk ("BIN\0")
-            bin_bytes.reserve(chunk_len)
-            for i in 0..chunk_len {
-                bin_bytes.push(bytes[data_start + i])
-            }
+            bin_bytes = bytes.slice(data_start, data_start + chunk_len)
         }
         pos = data_start + chunk_len
     }

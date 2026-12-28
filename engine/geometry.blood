@@ -1,6 +1,12 @@
 namespace kairo
 
-pub struct Geometry { pub vertices: Vec<f64>, pub indices: Vec<u32> }
+pub struct Geometry {
+    pub vertices: Vec<f64>,
+    pub indices: Vec<u32>,
+    pub tangents: Vec<f64> = [],
+    pub parts: Vec<DrawPart> = [],
+    pub images: Vec<Vec<u8>> = [],
+}
 
 pub fn geometry() -> Geometry {
     let v: Vec<f64> = []
