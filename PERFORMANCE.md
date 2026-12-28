@@ -1,6 +1,25 @@
 # Performance baseline · 2026-12-27
 
-Measured on Intel Core i9-9900X, NVIDIA GeForce RTX 3070 Ti, NVIDIA 595.112.07, OpenGL ES 3.2, Ubuntu 26.04.1 x86-64. Official Blood 0.0.25 --release and Clang 21.1.8. Run `. tools/env.sh` then `make bench` at the repository root.
+Run `. tools/env.sh` then `make bench` at the repository root. Each row records a single 600-iteration run with no warmup exclusion. Timing begins after scene construction, context creation, shader compilation and uploads. Each iteration advances a synthetic 1/60 s tick. Offscreen timing includes `glFinish` before swap and excludes screenshot capture, X11 transfer and physical presentation. These figures do not measure display refresh or GPU-only time. Re-run on target hardware before making capacity claims.
+
+## Instanced + dynamic shadow pass (current engine)
+
+Measured on AMD Radeon RX 9070 XT, Mesa 26.3.1-arch1.3, OpenGL ES 3.2, Arch Linux x86-64. Official Blood 0.0.25 `--release` and Clang 23.1.5. Includes instanced draw batching (`glDrawElementsInstanced`), 6-plane frustum culling, nearest-8 light selection, and a 2048×2048 3×3 PCF directional shadow pass on 3D scenes.
+
+| Workload | Resolution | Draws | Triangles | Mean wall ms/iteration |
+|---|---|---:|---:|---:|
+| 10,000 entities integrating velocity | Headless | 0 | 0 | 0.014 |
+| Triangle | 960×540 | 1 | 1 | 0.116 |
+| First 3D scene | 960×540 | 2 | 110 | 0.172 |
+| Sandbox | 1920×1080 | 4 | 7,118 | 0.245 |
+| Apartment | 1920×1080 | 3 | 30,548 | 0.335 |
+| Grid (1,100 objects) | 1920×1080 | 1 | 13,200 | 0.370 |
+
+Instancing collapsed main-pass draw calls from 302 to 3 in the apartment (one draw per shared mesh range) and from 1,100 to 1 in the 44×25 grid while adding a 2048×2048 directional shadow pass. The headless workload averaged 0.0135 ms per update for 10,000 position integrations (73,691 FPS).
+
+## Historical baseline · uninstanced, no dynamic shadow pass
+
+Measured on Intel Core i9-9900X, NVIDIA GeForce RTX 3070 Ti, NVIDIA 595.112.07, OpenGL ES 3.2, Ubuntu 26.04.1 x86-64. Official Blood 0.0.25 `--release` and Clang 21.1.8, prior to instancing, frustum culling, and the 2048×2048 dynamic shadow pass.
 
 | Workload | Resolution | Draws | Triangles | Mean wall ms/iteration |
 |---|---|---:|---:|---:|
@@ -11,6 +30,4 @@ Measured on Intel Core i9-9900X, NVIDIA GeForce RTX 3070 Ti, NVIDIA 595.112.07, 
 | Apartment | 1920×1080 | 302 | 30,548 | 0.159 |
 | Grid | 1920×1080 | 1,100 | 13,200 | 0.291 |
 
-Each row records a single 600-iteration run with no warmup exclusion. Timing begins after scene construction, context creation, shader compilation and uploads. Each iteration advances a synthetic 1/60 s tick. Offscreen timing includes glFinish before swap and excludes screenshot capture, X11 transfer and physical presentation. These figures do not measure display refresh or GPU-only time. Re-run on target hardware before making capacity claims.
-
-The grid uses one indexed draw per object without instancing. Every eleventh column rotates. Each of the 1,100 projected centers was checked in a separate capture. The headless workload took 0.0608 ms per update for 10,000 position integrations. No AI, physics or economy is involved. GPU timestamps, memory counters, frame percentiles, M3 Pro targets and 100,000 background entities remain unverified.
+The grid benchmark rotates every eleventh column; all 1,100 projected centers are checked in a separate capture. Headless measurements cover position integration only (no AI, physics or economy). GPU timestamps, memory counters, frame percentiles, Apple Silicon targets and 100,000 background entities remain unverified.

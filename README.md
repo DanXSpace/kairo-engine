@@ -1,12 +1,12 @@
 # Kairo Engine
 
-Kairo is an experimental 3D game engine written in [Blood](https://github.com/anomalyco/blood) with a small C bridge for Linux graphics and input. Its first interactive environment is a furnished apartment with an orbit camera, automatic wall cutaways, movable furniture and a playable resident.
+Kairo is an experimental 3D game engine written in [Blood](https://github.com/anomalyco/blood) with a small C bridge for Linux graphics and input (EGL/GLES3 default plus a drop-in SDL3 GPU Vulkan backend). It features instanced rendering, frustum culling, 2048×2048 PCF dynamic directional shadows, parent-child transform hierarchies, OBB capsule collision, pure Blood A* navigation, an OBJ asset loader, a standalone editor with undo/redo, and a playable Empire prototype.
 
 [Build and run](#build-and-run) · [Contributing](CONTRIBUTING.md) · [Roadmap](ROADMAP.md) · [Known limitations](KNOWN_ISSUES.md) · [License status](#license-status)
 
 ![Kairo apartment rendered on the Radeon RX 9070 XT](docs/captures/apartment.png)
 
-[Reverse view](docs/captures/reverse.png) · [Moved table](docs/captures/moved.png) · [Standalone editor](docs/captures/editor.png) · [Editor play mode](docs/captures/editor_play.png) · [Empire prototype](docs/captures/empire.png) · [Empire away at work](docs/captures/empire_away.png) · [Triangle](docs/captures/triangle.png) · [Cubes](docs/captures/cube.png) · [Sandbox](docs/captures/sandbox.png) · [Normals](docs/captures/normals.png) · [Benchmark](docs/captures/grid.png)
+[Reverse view](docs/captures/reverse.png) · [Moved table](docs/captures/moved.png) · [Standalone editor](docs/captures/editor.png) · [Editor play mode](docs/captures/editor_play.png) · [Empire prototype](docs/captures/empire.png) · [Empire away at work](docs/captures/empire_away.png) · [SDL3 GPU scene](docs/captures/sdl3_scene.png) · [Triangle](docs/captures/triangle.png) · [Cubes](docs/captures/cube.png) · [Sandbox](docs/captures/sandbox.png) · [Normals](docs/captures/normals.png) · [Benchmark](docs/captures/grid.png)
 
 ## Build and run
 
@@ -50,7 +50,7 @@ make MODE=release editor
 build/release/kairo-editor
 ```
 
-Select furniture groups from the left **Hierarchy** or directly in the 3D viewport, edit position/yaw/scale in the **Inspector**, drag interactive 3D **Move (`1`) / Rotate (`2`) / Scale (`3`)** gizmos, place or quick-spawn props from the bottom **Asset Browser**, save/reload layout JSON (`K` / `L` or toolbar), and press **P** or **`> PLAY`** to walk through your live edits in full-viewport Play Mode (press **P** / **`STOP`** to restore the pre-play editor state).
+Select furniture groups from the left **Hierarchy** or directly in the 3D viewport, edit position/yaw/scale in the **Inspector**, drag interactive 3D **Move (`1`) / Rotate (`2`) / Scale (`3`)** gizmos, undo/redo edits via **`[UNDO]` / `[REDO]`**, place or quick-spawn props from the bottom **Asset Browser** (or import an ASCII Wavefront OBJ via `KAIRO_OBJ`), save/reload full lot layout JSON including spawned props (`K` / `L` or toolbar), and press **P** or **`> PLAY`** to walk through your live edits in full-viewport Play Mode (press **P** / **`STOP`** to restore the pre-play editor state).
 
 ![Kairo standalone editor](docs/captures/editor.png)
 
@@ -65,7 +65,7 @@ make MODE=release empire
 build/release/kairo-empire
 ```
 
-Manage Ren Takahashi's daily schedule, needs (energy, hunger, comfort, mood), skills (coding, cooking, business), career promotions, Roastery Cafe business upgrades, and studio buyout while unloaded city households evolve each day. Sending Ren to work unloads the 3D resident representation and switches to overview until the shift finishes. Save or reload progress with `K`/`L` or the HUD buttons (`KAIRO_EMPIRE_SAVE`), and optionally load custom furniture layouts with `KAIRO_LAYOUT`.
+Manage Ren Takahashi's daily schedule, needs (energy, hunger, comfort, mood), skills (coding, cooking, business), career promotions, Roastery Cafe business upgrades, and studio buyout while unloaded city households evolve each day. Clicking **COOK** or **STUDY** autonomously routes Ren around furniture via the engine's A* `NavGrid` (manual `WASD` cancels autopilot); sending Ren to work unloads the 3D resident representation and switches to overview until the shift finishes. Save or reload progress with `K`/`L` or the HUD buttons (`KAIRO_EMPIRE_SAVE`), and optionally load custom furniture layouts with `KAIRO_LAYOUT`.
 
 ![Empire prototype in Kairo studio](docs/captures/empire.png)
 
@@ -116,6 +116,7 @@ make MODE=release test
 blood test --engine vm --all-reaching
 make smoke
 make window-test
+make probe-sdl3-backend
 make bench
 KAIRO_HEADLESS=1 KAIRO_ENTITIES=10000 KAIRO_FRAMES=600 build/release/kairo
 ```
