@@ -173,6 +173,7 @@ test "glTF groups transformed primitives in one coordinate system and rejects a 
     assert g.vertices[54] == 0.25
     assert g.parts.len() == 3 && g.parts[1].rough == 0.25
     assert g.parts[1].first == 3 && g.parts[2].first == 6
+    assert g.parts[0].center.x < 0.0 && g.parts[2].center.x > 0.0
     assert kairo.parse_gltf_mesh(mut g,scene.replace("VEC3","SCALAR"),[],.Box) is .None
     // Unsupported features must be refused, not drawn wrongly.
     for (from,to) in [

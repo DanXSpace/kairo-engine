@@ -67,8 +67,9 @@ with tempfile.TemporaryDirectory(dir="build") as tmp:
     asset.write_bytes(glb.replace(b"\x89PNG", b"BAD!"))
     assert subprocess.run([binary], env=env, timeout=30).returncode == 4
 
-    # Exercise glTF emissiveFactor (pure green glow on black albedo) and alphaMode BLEND
-    # (translucent blue pane in front of an opaque red pane -> visible magenta/purple blend).
+    # Exercise glTF emissiveFactor (pure green glow on black albedo) and alphaMode BLEND:
+    # place two translucent panes in deliberately reversed primitive order (near blue before far red)
+    # to verify per-part clip-space back-to-front sorting (near blue 0.70 over far red 0.70 -> blue > red).
     eb_data = bytearray()
     eb_doc = dict(asset={"version": "2.0"}, bufferViews=[], accessors=[],
                   materials=[], meshes=[], nodes=[], scenes=[{"nodes": [0, 1, 2]}])
@@ -81,12 +82,12 @@ with tempfile.TemporaryDirectory(dir="build") as tmp:
     eb_doc["materials"] = [
         dict(doubleSided=True, emissiveFactor=[0.0, 1.0, 0.0],
              pbrMetallicRoughness=dict(baseColorFactor=[0.0, 0.0, 0.0, 1.0], metallicFactor=0.0, roughnessFactor=1.0)),
-        dict(doubleSided=True,
-             pbrMetallicRoughness=dict(baseColorFactor=[1.0, 0.0, 0.0, 1.0], metallicFactor=0.0, roughnessFactor=0.8)),
         dict(doubleSided=True, alphaMode="BLEND",
-             pbrMetallicRoughness=dict(baseColorFactor=[0.0, 0.0, 1.0, 0.50], metallicFactor=0.0, roughnessFactor=0.2)),
+             pbrMetallicRoughness=dict(baseColorFactor=[0.0, 0.0, 1.0, 0.70], metallicFactor=0.0, roughnessFactor=0.2)),
+        dict(doubleSided=True, alphaMode="BLEND",
+             pbrMetallicRoughness=dict(baseColorFactor=[1.0, 0.0, 0.0, 0.70], metallicFactor=0.0, roughnessFactor=0.8)),
     ]
-    for i, tr in enumerate([[0, 0, 0], [1, 0, 0], [1, 0, 0.12]]):
+    for i, tr in enumerate([[0, 0, 0], [1, 0, 0.45], [1, 0, -0.45]]):
         eb_doc["meshes"].append(dict(primitives=[dict(attributes=dict(POSITION=0), material=i)]))
         eb_doc["nodes"].append(dict(mesh=i, translation=tr))
     eb_doc["buffers"] = [dict(byteLength=len(eb_data))]
@@ -106,7 +107,7 @@ with tempfile.TemporaryDirectory(dir="build") as tmp:
     px2 = list(patch2.get_flattened_data() if hasattr(patch2, "get_flattened_data") else patch2.getdata())
     # Emissive green panel: strong green over red and blue.
     green = [i for i, (r, g, b) in enumerate(px2) if g > 150 and g > r + 70 and g > b + 70]
-    # Blended translucent blue over opaque red: both red and blue clearly present above green.
-    purple = [i for i, (r, g, b) in enumerate(px2) if r > 110 and b > 110 and r > g + 40 and b > g + 40]
-    assert len(green) > 100 and len(purple) > 80, (len(green), len(purple))
-    print("Verified independent PNG/JPEG materials, emissiveFactor, alphaMode BLEND, and malformed image rejection")
+    # Back-to-front sorted overlap: near blue (alpha 0.7) drawn AFTER far red (alpha 0.7) -> blue dominates while red still bleeds through.
+    blue_over_red = [i for i, (r, g, b) in enumerate(px2) if b > 140 and b > r + 25 and r > g + 15]
+    assert len(green) > 100 and len(blue_over_red) > 30, (len(green), len(blue_over_red))
+    print("Verified independent PNG/JPEG materials, emissiveFactor, back-to-front BLEND sorting, and malformed image rejection")

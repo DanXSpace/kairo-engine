@@ -4,6 +4,7 @@ namespace kairo
 // Image IDs are one-based. Zero requests the shader's neutral value.
 pub struct DrawPart {
     pub has_uv: bool, pub owner: u32, pub first: u32, pub count: u32,
+    pub center: Vec3,
     pub base: Vec4, pub emissive: Vec3, pub metal: f64, pub rough: f64, pub cutoff: f64,
     pub blend: bool, pub sided: bool, pub color_map: i32, pub normal_map: i32, pub mr_map: i32, pub ao_map: i32,
     pub normal_scale: f64, pub ao_strength: f64,
@@ -465,7 +466,7 @@ priv fn material_part(doc: GltfDoc, prim: GltfPrimitive, first: u32, count: u32,
         "BLEND" => { blend = true },
         _ => return .None,
     }
-    return .Some(DrawPart { has_uv: prim.attributes.TEXCOORD_0 >= 0, owner: 0, first, count, base, emissive, color_map, normal_map, mr_map, ao_map, cutoff,
+    return .Some(DrawPart { has_uv: prim.attributes.TEXCOORD_0 >= 0, owner: 0, first, count, center: vec(0.0, 0.0, 0.0), base, emissive, color_map, normal_map, mr_map, ao_map, cutoff,
         blend, sided: mat.doubleSided, metal: pbr.metallicFactor, rough: pbr.roughnessFactor,
         normal_scale: mat.normalTexture.scale, ao_strength: mat.occlusionTexture.strength })
 }
@@ -708,6 +709,17 @@ pub fn parse_gltf_mesh(mut g: Geometry, json_text: str, bin_bytes: Vec<u8>, shap
     for i in stage.indices { g.indices.push(base+i) }
     for part in stage.parts {
         let range = part.clone()
+        let plo = vec(1.0e9, 1.0e9, 1.0e9)
+        let phi = scale(plo, -1.0)
+        let start = part.first.to_u64()
+        let end = start + part.count.to_u64()
+        for k in start..end {
+            let v = stage.indices[k].to_u64() * 9
+            let p = vec(stage.vertices[v], stage.vertices[v + 1], stage.vertices[v + 2])
+            plo = vec(std.num.min(plo.x, p.x), std.num.min(plo.y, p.y), std.num.min(plo.z, p.z))
+            phi = vec(std.num.max(phi.x, p.x), std.num.max(phi.y, p.y), std.num.max(phi.z, p.z))
+        }
+        range.center = scale(add(plo, phi), 0.5)
         range.owner = first
         range.first += first
         g.parts.push(range)

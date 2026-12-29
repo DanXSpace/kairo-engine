@@ -183,7 +183,7 @@ pub fn render_shadow_pass_with_body(w: World, parts: Vec<DrawPart>, body: World,
 
 priv struct BlendDraw {
     priv part_idx: u64,
-    priv dist2: f64,
+    priv ndc_z: f64,
     priv instance: Vec<f64>,
 }
 
@@ -318,12 +318,12 @@ pub fn draw_camera_pass(
     let frustum = frustum_from_vp(vp)
     let blended: Vec<BlendDraw> = []
     let collect_blend = has_blend_part(parts)
-    if !draw_in_frustum(w, parts, frustum, eye_pos, time, normals, selection, collect_blend, mut blended, mut stats) {
+    if !draw_in_frustum(w, parts, vp, frustum, time, normals, selection, collect_blend, mut blended, mut stats) {
         return false
     }
     let none = Entity { index: 0, generation: 0 }
     for layer in layers {
-        if layer.enabled && !draw_in_frustum(layer.actors, parts, frustum, eye_pos, time, normals, none, collect_blend, mut blended, mut stats) {
+        if layer.enabled && !draw_in_frustum(layer.actors, parts, vp, frustum, time, normals, none, collect_blend, mut blended, mut stats) {
             return false
         }
     }
@@ -374,7 +374,7 @@ pub fn draw_objects_culled(w: World, parts: Vec<DrawPart>, vp: Mat4, time: f64, 
     let frustum = frustum_from_vp(vp)
     let blended: Vec<BlendDraw> = []
     let collect_blend = has_blend_part(parts)
-    if !draw_in_frustum(w, parts, frustum, vec(0.0, 0.0, 0.0), time, normals, selection, collect_blend, mut blended, mut stats) {
+    if !draw_in_frustum(w, parts, vp, frustum, time, normals, selection, collect_blend, mut blended, mut stats) {
         return false
     }
     if collect_blend {
@@ -392,18 +392,18 @@ priv fn draw_blended(parts: Vec<DrawPart>, mut blended: Vec<BlendDraw>, mut stat
     if blended.is_empty() {
         return true
     }
-    // Sort back-to-front by squared distance from camera eye.
+    // Sort back-to-front by clip-space NDC depth (larger Z = further from camera).
     for i in 1..blended.len() {
         let j = i
-        while j > 0 && blended[j].dist2 > blended[j - 1].dist2 {
+        while j > 0 && blended[j].ndc_z > blended[j - 1].ndc_z {
             let tmp = BlendDraw {
                 part_idx: blended[j - 1].part_idx,
-                dist2: blended[j - 1].dist2,
+                ndc_z: blended[j - 1].ndc_z,
                 instance: blended[j - 1].instance.clone(),
             }
             blended[j - 1] = BlendDraw {
                 part_idx: blended[j].part_idx,
-                dist2: blended[j].dist2,
+                ndc_z: blended[j].ndc_z,
                 instance: blended[j].instance.clone(),
             }
             blended[j] = tmp
@@ -420,7 +420,7 @@ priv fn draw_blended(parts: Vec<DrawPart>, mut blended: Vec<BlendDraw>, mut stat
     return true
 }
 
-priv fn draw_in_frustum(w: World, parts: Vec<DrawPart>, frustum: Frustum, eye_pos: Vec3, time: f64, normals: bool, selection: Entity, collect_blend: bool, mut blended: Vec<BlendDraw>, mut stats: FrameStats) -> bool needs { Native } {
+priv fn draw_in_frustum(w: World, parts: Vec<DrawPart>, vp: Mat4, frustum: Frustum, time: f64, normals: bool, selection: Entity, collect_blend: bool, mut blended: Vec<BlendDraw>, mut stats: FrameStats) -> bool needs { Native } {
     let batches: Vec<MeshBatch> = []
     for i in 0..w.slots.len() {
         if !visible(w, i) {
@@ -455,15 +455,14 @@ priv fn draw_in_frustum(w: World, parts: Vec<DrawPart>, frustum: Frustum, eye_po
             batches.push(MeshBatch { first: obj.mesh.first, count: obj.mesh.count, instances: inst })
         }
         if collect_blend {
-            let dx = pose.position.x - eye_pos.x
-            let dy = pose.position.y - eye_pos.y
-            let dz = pose.position.z - eye_pos.z
-            let d2 = dx * dx + dy * dy + dz * dz
             for p_idx in 0..parts.len() {
                 if parts[p_idx].owner == obj.mesh.first && parts[p_idx].blend {
+                    let world_c = apply4(m, homogeneous(parts[p_idx].center, 1.0))
+                    let clip = apply4(vp, world_c)
+                    let ndc_z = if clip.w.abs() > 1.0e-6 { clip.z / clip.w } else { clip.z }
                     let inst: Vec<f64> = []
                     push_instance(mut inst, m, rgb, mode)
-                    blended.push(BlendDraw { part_idx: p_idx, dist2: d2, instance: inst })
+                    blended.push(BlendDraw { part_idx: p_idx, ndc_z, instance: inst })
                 }
             }
         }

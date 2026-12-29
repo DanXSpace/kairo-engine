@@ -4,16 +4,16 @@ Run `. tools/env.sh` then `make bench` at the repository root. Each row records 
 
 ## Current baseline · Path resolution and glTF emissive/blend (2026-12-28)
 
-Measured on an AMD Radeon RX 9070 XT, Mesa 26.3.1-arch1.3, OpenGL ES 3.2, Arch Linux x86-64. Built with official Blood 0.0.25 `--release` (store `#e480e909`) and Clang 23.1.5. Wall times reflect the host GPU's dynamic clock state during this session (even the unchanged 1-triangle demo scaled proportionally from 0.093 ms to 0.161 ms; CPU `update` for the apartment averaged 0.0016 ms). No characters appear in the apartment benchmark.
+Measured on an AMD Radeon RX 9070 XT, Mesa 26.3.1-arch1.3, OpenGL ES 3.2, Arch Linux x86-64. Built with official Blood 0.0.25 `--release` (store `#e480e909`) and Clang 23.1.5. No characters appear in the apartment benchmark, so the result excludes the cost of posing and drawing residents.
 
 | Workload | Resolution | Draws | Triangles | Mean wall ms/iteration |
 |---|---|---:|---:|---:|
-| 10,000 entities integrating velocity | Headless | 0 | 0 | 0.015 |
-| Triangle | 960×540 | 1 | 1 | 0.161 |
-| First 3D scene | 960×540 | 2 | 110 | 0.569 |
-| Sandbox | 1920×1080 | 4 | 7,118 | 1.340 |
-| Apartment | 1920×1080 | 51 | 547,963 | 2.302 |
-| Grid (1,100 objects) | 1920×1080 | 1 | 13,200 | 1.335 |
+| 10,000 entities integrating velocity | Headless | 0 | 0 | 0.016 |
+| Triangle | 960×540 | 1 | 1 | 0.092 |
+| First 3D scene | 960×540 | 2 | 110 | 0.349 |
+| Sandbox | 1920×1080 | 4 | 7,118 | 0.869 |
+| Apartment | 1920×1080 | 51 | 547,963 | 1.554 |
+| Grid (1,100 objects) | 1920×1080 | 1 | 13,200 | 0.811 |
 
 ## Prior baseline · Fitted fixtures and exterior scenery
 
