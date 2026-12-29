@@ -68,24 +68,25 @@ pub fn resident_mesh(mut g: Geometry, path: str, toe_offset: f64) -> Option<Mesh
 pub fn room_kit(mut g: Geometry) -> Option<Kit> needs { std.sys.Fs, std.sys.Env, Native } {
     let kit = apartment_kit(mut g)
     if Native.scene_maps() == 0 || std.sys.Env.var("KAIRO_SIMPLE") is .Some("1") { return .Some(kit) }
-    let .Some(sofa) = fitted_model(mut g,"assets/sofa.glb") else { return .None }
-    let .Some(plant) = fitted_model(mut g,"assets/plant.glb") else { return .None }
-    let .Some(coffee) = fitted_model(mut g,"assets/coffee_table_round_01_1k.glb") else { return .None }
-    let .Some(chair) = fitted_model(mut g,"assets/dining_chair_02_1k.glb") else { return .None }
-    let .Some(tea) = fitted_model(mut g,"assets/tea_set_01_1k.glb") else { return .None }
-    let .Some(person) = resident_mesh(mut g,"assets/resident.glb",-0.040984) else { return .None }
+    let root = data_root()
+    let .Some(sofa) = fitted_model(mut g,join_path(root,"assets/sofa.glb")) else { return .None }
+    let .Some(plant) = fitted_model(mut g,join_path(root,"assets/plant.glb")) else { return .None }
+    let .Some(coffee) = fitted_model(mut g,join_path(root,"assets/coffee_table_round_01_1k.glb")) else { return .None }
+    let .Some(chair) = fitted_model(mut g,join_path(root,"assets/dining_chair_02_1k.glb")) else { return .None }
+    let .Some(tea) = fitted_model(mut g,join_path(root,"assets/tea_set_01_1k.glb")) else { return .None }
+    let .Some(person) = resident_mesh(mut g,join_path(root,"assets/resident.glb"),-0.040984) else { return .None }
     kit.person = person
-    let .Some(cooktop) = fitted_model(mut g,"assets/cooktop.glb") else { return .None }
+    let .Some(cooktop) = fitted_model(mut g,join_path(root,"assets/cooktop.glb")) else { return .None }
     kit.cooktop = cooktop
-    let .Some(fridge) = fitted_model(mut g,"assets/fridge.glb") else { return .None }
+    let .Some(fridge) = fitted_model(mut g,join_path(root,"assets/fridge.glb")) else { return .None }
     kit.fridge = fridge
-    let .Some(tub) = fitted_model(mut g,"assets/tub.glb") else { return .None }
+    let .Some(tub) = fitted_model(mut g,join_path(root,"assets/tub.glb")) else { return .None }
     kit.tub = tub
-    let .Some(basin) = fitted_model(mut g,"assets/basin.glb") else { return .None }
+    let .Some(basin) = fitted_model(mut g,join_path(root,"assets/basin.glb")) else { return .None }
     kit.basin = basin
-    let .Some(wc) = fitted_model(mut g,"assets/wc.glb") else { return .None }
+    let .Some(wc) = fitted_model(mut g,join_path(root,"assets/wc.glb")) else { return .None }
     kit.wc = wc
-    let .Some(bedding) = fitted_model(mut g,"assets/bedding.glb") else { return .None }
+    let .Some(bedding) = fitted_model(mut g,join_path(root,"assets/bedding.glb")) else { return .None }
     kit.bedding = bedding
     kit.tea = tea
     kit.coffee = coffee
@@ -94,12 +95,12 @@ pub fn room_kit(mut g: Geometry) -> Option<Kit> needs { std.sys.Fs, std.sys.Env,
     kit.plant = plant
     g.floor_id = (g.images.len()+1).to_i32()
     for name in ["diff","nor_gl","arm"] {
-        let data = try { std.sys.Fs.read("assets/herringbone_parquet_${name}_2k.jpg")? } catch { std.sys.IoError { .. } => return .None }
+        let data = try { std.sys.Fs.read(join_path(root,"assets/herringbone_parquet_${name}_2k.jpg"))? } catch { std.sys.IoError { .. } => return .None }
         g.images.push(data)
     }
-    let sky = try { std.sys.Fs.read("assets/shanghai.jpg")? } catch { std.sys.IoError { .. } => return .None }
+    let sky = try { std.sys.Fs.read(join_path(root,"assets/shanghai.jpg"))? } catch { std.sys.IoError { .. } => return .None }
     g.images.push(sky)
-    g.environment = try { std.sys.Fs.read("assets/interior.ibl")? } catch { std.sys.IoError { .. } => return .None }
+    g.environment = try { std.sys.Fs.read(join_path(root,"assets/interior.ibl"))? } catch { std.sys.IoError { .. } => return .None }
     // An empty environment means "none requested" to the uploader.
     if g.environment.is_empty() { return .None }
     return .Some(kit)

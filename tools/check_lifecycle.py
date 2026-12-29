@@ -23,7 +23,11 @@ check(3, DEMO=1)
 check(2, HEADLESS=1, CAPTURE="invalid.ppm")
 assert "10000 active" in check(0, HEADLESS=1, ENTITIES=10000, FRAMES=30)
 with tempfile.TemporaryDirectory() as tmp:
-    check(4, cwd=tmp, DEMO=1, OFFSCREEN=1)
+    # Launching outside the repository root resolves shaders/ and assets/ relative to the binary.
+    check(0, cwd=tmp, DEMO=1, OFFSCREEN=1)
+    check(0, cwd=tmp, DEMO=3, OFFSCREEN=1, FRAMES=1)
+    # Explicit KAIRO_ROOT disables fallback so missing shaders still fail with exit 4.
+    check(4, cwd=tmp, ROOT=tmp, DEMO=1, OFFSCREEN=1)
     check(6, DEMO=1, OFFSCREEN=1, CAPTURE=tmp)
     target = Path(tmp, "tiny.ppm")
     check(0, OFFSCREEN=1, WIDTH=341, HEIGHT=239, CAPTURE=target)

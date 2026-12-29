@@ -544,12 +544,58 @@ static int flush_pending(int force_clear) {
     return ok;
 }
 
+static int resolve_sdl3_shader_path(const char *rel, char *out, size_t cap) {
+    const char *env = getenv("KAIRO_ROOT");
+    if (env && *env) {
+        size_t len = strlen(env);
+        while (len > 1 && env[len - 1] == '/') len--;
+        const char *sep = (len == 1 && env[0] == '/') ? "" : "/";
+        int w = snprintf(out, cap, "%.*s%s%s", (int)len, env, sep, rel);
+        return w > 0 && (size_t)w < cap;
+    }
+    SDL_PathInfo info;
+    if (SDL_GetPathInfo(rel, &info)) {
+        int w = snprintf(out, cap, "%s", rel);
+        return w > 0 && (size_t)w < cap;
+    }
+    const char *base = SDL_GetBasePath();
+    if (base && *base) {
+        char dir[4096];
+        size_t len = strlen(base);
+        if (len < sizeof dir) {
+            memcpy(dir, base, len + 1);
+            for (int depth = 0; depth < 6; depth++) {
+                while (len > 1 && (dir[len - 1] == '/' || dir[len - 1] == '\\')) dir[--len] = '\0';
+                const char *sep = (len == 1 && (dir[0] == '/' || dir[0] == '\\')) ? "" : "/";
+                int w = snprintf(out, cap, "%s%s%s", dir, sep, rel);
+                if (w > 0 && (size_t)w < cap && SDL_GetPathInfo(out, &info)) return 1;
+                w = snprintf(out, cap, "%s%sshare/kairo/%s", dir, sep, rel);
+                if (w > 0 && (size_t)w < cap && SDL_GetPathInfo(out, &info)) return 1;
+                char *slash = strrchr(dir, '/');
+                char *bslash = strrchr(dir, '\\');
+                if (bslash && (!slash || bslash > slash)) slash = bslash;
+                if (!slash) break;
+                if (slash == dir) { dir[1] = '\0'; len = 1; }
+                else { *slash = '\0'; len = (size_t)(slash - dir); }
+                if (len == 1 && dir[0] == '/') break;
+            }
+        }
+    }
+    int w = snprintf(out, cap, "%s", rel);
+    return w > 0 && (size_t)w < cap;
+}
+
 static SDL_GPUShader *load_shader(const char *path, SDL_GPUShaderStage stage,
                                   Uint32 num_samplers, Uint32 num_uniforms) {
+    char resolved[4096];
+    if (!resolve_sdl3_shader_path(path, resolved, sizeof resolved)) {
+        fprintf(stderr, "Shader path too long: %s\n", path);
+        return NULL;
+    }
     size_t size = 0;
-    void *code = SDL_LoadFile(path, &size);
+    void *code = SDL_LoadFile(resolved, &size);
     if (!code) {
-        fprintf(stderr, "Failed to read shader %s: %s\n", path, SDL_GetError());
+        fprintf(stderr, "Failed to read shader %s: %s\n", resolved, SDL_GetError());
         return NULL;
     }
     SDL_GPUShaderCreateInfo info = {
@@ -566,7 +612,7 @@ static SDL_GPUShader *load_shader(const char *path, SDL_GPUShaderStage stage,
     SDL_GPUShader *shader = SDL_CreateGPUShader(device, &info);
     SDL_free(code);
     if (!shader) {
-        fprintf(stderr, "SDL_CreateGPUShader(%s) failed: %s\n", path, SDL_GetError());
+        fprintf(stderr, "SDL_CreateGPUShader(%s) failed: %s\n", resolved, SDL_GetError());
     }
     return shader;
 }

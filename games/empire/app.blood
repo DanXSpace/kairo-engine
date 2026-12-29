@@ -167,8 +167,9 @@ pub fn run_empire() -> u8 needs { kairo.Native, std.sys.Env, std.sys.Fs } {
     kairo.plane(mut g)
     let .Some(kit) = kairo.room_kit(mut g) else { return 4 }
     if kit.person.count > 0 {
-        let .Some(neighbor) = kairo.resident_mesh(mut g,"assets/neighbor.glb",-0.05443) else { return 4 }
-        let .Some(fountain) = kairo.fitted_model(mut g,"assets/fountain.glb") else { return 4 }
+        let root = kairo.data_root()
+        let .Some(neighbor) = kairo.resident_mesh(mut g,kairo.join_path(root,"assets/neighbor.glb"),-0.05443) else { return 4 }
+        let .Some(fountain) = kairo.fitted_model(mut g,kairo.join_path(root,"assets/fountain.glb")) else { return 4 }
         kit.neighbor = neighbor
         kit.fountain = fountain
     }

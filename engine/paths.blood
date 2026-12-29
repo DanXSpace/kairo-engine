@@ -1,0 +1,75 @@
+namespace kairo
+
+pub fn normalize_root(path: str) -> str {
+    let end = path.len()
+    while end > 1 && path.byte(end - 1) == 47 {
+        end -= 1
+    }
+    return path[0..end].clone()
+}
+
+priv fn parent_dir(path: str) -> Option<str> {
+    let clean = normalize_root(path)
+    if clean.is_empty() || clean == "/" {
+        return .None
+    }
+    let idx: i64 = -1
+    for i in 0..clean.len() {
+        if clean.byte(i) == 47 {
+            idx = i.to_i64()
+        }
+    }
+    if idx < 0 {
+        return .None
+    }
+    if idx == 0 {
+        return .Some("/")
+    }
+    return .Some(clean[0..idx.to_u64()].clone())
+}
+
+pub fn join_path(dir: str, rel: str) -> str {
+    let clean = normalize_root(dir)
+    if clean.is_empty() || clean == "." {
+        return rel.clone()
+    }
+    if clean == "/" {
+        return "/${rel}"
+    }
+    return "${clean}/${rel}"
+}
+
+// Ordered candidate directories to probe for shaders/forward.vert when KAIRO_ROOT is unset:
+// first cwd, then up to 6 ancestor directories of the executable (plus <prefix>/share/kairo).
+pub fn data_root_candidates(cwd: str, exe_path: Option<str>) -> Vec<str> {
+    let out: Vec<str> = [normalize_root(cwd)]
+    if exe_path is .Some(exe) && !exe.is_empty() {
+        let cur = exe.clone()
+        for _ in 0..6 {
+            let .Some(dir) = parent_dir(cur) else {
+                break
+            }
+            out.push(dir.clone())
+            out.push(join_path(dir, "share/kairo"))
+            cur = dir
+        }
+    }
+    return out
+}
+
+priv fn path_exists(path: str) -> bool needs { std.sys.Fs } {
+    return try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+}
+
+pub fn data_root() -> str needs { std.sys.Fs, std.sys.Env } {
+    if std.sys.Env.var("KAIRO_ROOT") is .Some(raw) && !raw.is_empty() {
+        return normalize_root(raw)
+    }
+    let exe: Option<str> = try { .Some(std.sys.Fs.read_link("/proc/self/exe")?) } catch { std.sys.IoError { .. } => .None }
+    for dir in data_root_candidates("", exe) {
+        if path_exists(join_path(dir, "shaders/forward.vert")) {
+            return dir.clone()
+        }
+    }
+    return ""
+}

@@ -25,3 +25,31 @@ test "triangle stream" {
     triangle(mut g)
     assert g.vertices.len() == 27 && g.indices.len() == 3
 }
+
+test "data root resolves paths and executable ancestors" {
+    assert normalize_root("/custom/kairo///") == "/custom/kairo"
+    assert normalize_root("/") == "/"
+    assert normalize_root("") == ""
+    assert join_path("", "assets/sofa.glb") == "assets/sofa.glb"
+    assert join_path(".", "assets/sofa.glb") == "assets/sofa.glb"
+    assert join_path("/opt/kairo/", "assets/sofa.glb") == "/opt/kairo/assets/sofa.glb"
+    assert join_path("/", "assets/sofa.glb") == "/assets/sofa.glb"
+
+    let cands = data_root_candidates("", .Some("/repo/build/release/kairo"))
+    assert cands.len() >= 7
+    assert cands[0] == ""
+    assert cands[1] == "/repo/build/release"
+    assert cands[2] == "/repo/build/release/share/kairo"
+    assert cands[3] == "/repo/build"
+    assert cands[5] == "/repo"
+    assert cands[6] == "/repo/share/kairo"
+
+    let installed = data_root_candidates("/tmp/run", .Some("/usr/local/bin/kairo"))
+    assert installed[0] == "/tmp/run"
+    assert installed[1] == "/usr/local/bin"
+    assert installed[3] == "/usr/local"
+    assert installed[4] == "/usr/local/share/kairo"
+
+    let bare = data_root_candidates("", .None)
+    assert bare.len() == 1 && bare[0] == ""
+}

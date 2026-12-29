@@ -18,9 +18,10 @@ uniform sampler2D baseMap, normalMap, mrMap, aoMap, woodColor, woodNormal, woodO
 uniform highp samplerCube envSpec, envDiffuse;
 uniform highp sampler2D brdfMap;
 uniform vec4 baseFactor, factors;
+uniform vec3 emissiveFactor;
 uniform float cutoff;
 uniform highp ivec4 maps;
-uniform bool imported, colorMapped, hasEnvironment;
+uniform bool imported, colorMapped, alphaBlended, hasEnvironment;
 layout(location=0) out vec4 pixel;
 layout(location=1) out vec4 surfaceData;
 
@@ -444,7 +445,9 @@ vec3 finishPBR(vec3 nIn, vec3 V) {
     vec3 baseLin = imported ? linearBase : toLinear(clamp(baseSrgb, 0.0, 1.0));
     float coat = (v_mode == 7 || v_mode == 9 || v_mode == 19) ? 0.32 : 0.0;
     float gloss = max(1.0-smoothstep(0.12,0.56,roughness),coat);
-    surfaceData = vec4(N*0.5+0.5,gloss);
+    if (!(imported && alphaBlended)) {
+        surfaceData = vec4(N*0.5+0.5,gloss);
+    }
     vec3 sunDir = normalize(vec3(-0.45, 1.0, 0.46));
     float sf = shadowFactor(N, sunDir);
     vec3 sunRad = toLinear(vec3(1.0, 0.95, 0.86)) * 2.15 * mix(0.22, 1.0, sf);
@@ -495,12 +498,17 @@ vec3 finishPBR(vec3 nIn, vec3 V) {
         result += 0.22*sqrt(baseLin)*sunRad*D*nl/(4.0*(nl+nv-nl*nv));
     }
     if (v_mode == 7 || v_mode == 12 || v_mode == 13) result *= mix(0.52,1.0,dimLin);
+    if (imported) result += emissiveFactor;
     return result;
 }
 
 void main() {
     surfaceData = vec4(0.0);
-    if (imported && cutoff >= 0.0 && baseFactor.a*(colorMapped ? texture(baseMap,albedo.xy).a : 1.0) < cutoff) discard;
+    float alpha = 1.0;
+    if (imported) {
+        alpha = clamp(baseFactor.a*(colorMapped ? texture(baseMap,albedo.xy).a : 1.0), 0.0, 1.0);
+        if (cutoff >= 0.0 && alpha < cutoff) discard;
+    }
     if (v_mode == 0) {
         pixel = vec4(albedo, 1.0);
         return;
@@ -513,7 +521,7 @@ void main() {
     }
     vec3 V = normalize(camTime.xyz - world);
     if (v_mode >= 7) {
-        pixel = vec4(finishPBR(n, V), 1.0);
+        pixel = vec4(finishPBR(n, V), (imported && alphaBlended) ? alpha : 1.0);
         return;
     }
     // Demo 0/2/4/Gizmos: linear PBR with key sun, warm point light, and selection highlight.
@@ -543,5 +551,5 @@ void main() {
         float isEdge = step(1.5, edge.x + edge.y + edge.z);
         col = mix(col, toLinear(vec3(1.0, 0.84, 0.16)) * 1.40, 0.03 + 0.90 * isEdge);
     }
-    pixel = vec4(col, 1.0);
+    pixel = vec4(col, (imported && alphaBlended) ? alpha : 1.0);
 }

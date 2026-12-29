@@ -243,7 +243,7 @@ test "glTF files whose colors, glow or pose would be lost are refused" {
         (false,"\"POSITION\":0","\"POSITION\":0,\"COLOR_0\":2"),
         (false,"\"POSITION\":0","\"POSITION\":0,\"COLOR_0\":9"),
         (true,"\"doubleSided\"","\"emissiveFactor\":[0,0,0],\"doubleSided\""),
-        (false,"\"doubleSided\"","\"emissiveFactor\":[0,0.5,0],\"doubleSided\""),
+        (false,"\"doubleSided\"","\"emissiveTexture\":{\"index\":0},\"doubleSided\""),
         (false,"[{\"mesh\":0}]","[{\"mesh\":0,\"skin\":0}]"),
         (true,"\"meshes\":[{","\"meshes\":[{\"weights\":[0],"),
         (false,"\"meshes\":[{","\"meshes\":[{\"weights\":[0.5],"),
@@ -253,15 +253,52 @@ test "glTF files whose colors, glow or pose would be lost are refused" {
         let loaded = kairo.parse_gltf_mesh(mut g,scene.replace(from,to),[],.Box) is .Some(_)
         assert loaded == loads
     }
-    // Only a cutout uses the alpha of a white vertex color, and cutouts require exact 1.0 alpha.
+    // Only cutouts and blended surfaces use the alpha of a white vertex color, requiring exact 1.0 alpha.
     let clear = scene.replace("////////////////","////AP///wD///8A").replace("\"POSITION\":0","\"POSITION\":0,\"COLOR_0\":1")
     assert kairo.parse_gltf_mesh(mut g,clear,[],.Box) is .Some(_)
     assert kairo.parse_gltf_mesh(mut g,clear.replace("\"doubleSided\"","\"alphaMode\":\"MASK\",\"doubleSided\""),[],.Box) is .None
+    assert kairo.parse_gltf_mesh(mut g,clear.replace("\"doubleSided\"","\"alphaMode\":\"BLEND\",\"doubleSided\""),[],.Box) is .None
     let almost = """
     {"asset":{"version":"2.0"},"buffers":[{"byteLength":84,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAACAPwAAgD8AAIA/O99/PwAAgD8AAIA/AACAPzvffz8AAIA/AACAPwAAgD87338/"}],"bufferViews":[{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":48}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},{"bufferView":1,"componentType":5126,"count":3,"type":"VEC4"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0,"COLOR_0":1},"material":0}]}],"materials":[{"doubleSided":true}],"nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}]}
     """
     assert kairo.parse_gltf_mesh(mut g,almost,[],.Box) is .Some(_)
     assert kairo.parse_gltf_mesh(mut g,almost.replace("\"doubleSided\"","\"alphaMode\":\"MASK\",\"alphaCutoff\":1.0,\"doubleSided\""),[],.Box) is .None
+    assert kairo.parse_gltf_mesh(mut g,almost.replace("\"doubleSided\"","\"alphaMode\":\"BLEND\",\"doubleSided\""),[],.Box) is .None
+}
+
+test "glTF loads emissiveFactor and BLEND alphaMode and validates bounds atomically" {
+    let base = """
+    {"asset":{"version":"2.0"},"buffers":[{"byteLength":36,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA"}],"bufferViews":[{"buffer":0,"byteLength":36}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"material":0}]}],"materials":[{"doubleSided":true,"alphaMode":"BLEND","emissiveFactor":[0.2,0.8,0.4],"pbrMetallicRoughness":{"baseColorFactor":[0.1,0.2,0.9,0.5]}}],"nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}]}
+    """
+    let g = kairo.geometry()
+    let .Some(asset) = kairo.parse_gltf_mesh(mut g, base, [], .Box) else {
+        assert false
+        return
+    }
+    assert asset.mesh.count == 3
+    assert g.parts.len() == 1
+    assert g.parts[0].blend
+    assert g.parts[0].cutoff < 0.0
+    assert (g.parts[0].base.w - 0.5).abs() < 0.001
+    assert (g.parts[0].emissive.x - 0.2).abs() < 0.001
+    assert (g.parts[0].emissive.y - 0.8).abs() < 0.001
+    assert (g.parts[0].emissive.z - 0.4).abs() < 0.001
+
+    // Out-of-range emissiveFactor, wrong length, unknown alphaMode, negative alphaCutoff fail atomically.
+    let before_v = g.vertices.len()
+    let before_p = g.parts.len()
+    for (from, to) in [
+        ("[0.2,0.8,0.4]", "[0.2,1.5,0.4]"),
+        ("[0.2,0.8,0.4]", "[-0.1,0.8,0.4]"),
+        ("[0.2,0.8,0.4]", "[0.2,0.8]"),
+        ("\"BLEND\"", "\"UNKNOWN\""),
+        ("\"BLEND\"", "\"MASK\",\"alphaCutoff\":-0.1"),
+    ] {
+        assert base.contains(from)
+        assert kairo.parse_gltf_mesh(mut g, base.replace(from, to), [], .Box) is .None
+    }
+    assert g.vertices.len() == before_v
+    assert g.parts.len() == before_p
 }
 
 test "resident binding packs joint indices and rejects an invalid palette index atomically" {

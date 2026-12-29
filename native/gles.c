@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 #include <GLES3/gl3.h>
 #include <stdint.h>
 #include <png.h>
@@ -5,6 +6,8 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
+#include <limits.h>
 
 static GLuint program, buffers[3], vao, texture;
 static GLuint mat_tex[3]; // 0=albedo, 1=normal, 2=orm
@@ -94,9 +97,15 @@ int32_t kairo_tangents(const double *data,size_t n) {
 void kairo_surface(const int32_t *ids,size_t count,const double *params,size_t n) {
     GLuint prog=in_shadow_pass ? shadow_program : program;
     GLint active=glGetUniformLocation(prog,"imported");
-    if (count!=5 || n!=9) {
+    if (count!=6 || n!=12) {
         glUniform1i(active,0);
-        if (!in_shadow_pass) glEnable(GL_CULL_FACE);
+        if (!in_shadow_pass) {
+            glEnable(GL_CULL_FACE);
+            glDisable(GL_BLEND);
+            glDepthMask(GL_TRUE);
+            glUniform1i(glGetUniformLocation(prog,"alphaBlended"),0);
+            glUniform3f(glGetUniformLocation(prog,"emissiveFactor"),0.0f,0.0f,0.0f);
+        }
         return;
     }
     for (int i=0;i<4;i++) {
@@ -107,12 +116,22 @@ void kairo_surface(const int32_t *ids,size_t count,const double *params,size_t n
     glActiveTexture(GL_TEXTURE0);
     if (!in_shadow_pass) {
         if (ids[4]) glDisable(GL_CULL_FACE); else glEnable(GL_CULL_FACE);
+        if (ids[5]) {
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+            glDepthMask(GL_FALSE);
+        } else {
+            glDisable(GL_BLEND);
+            glDepthMask(GL_TRUE);
+        }
         glUniform4i(glGetUniformLocation(prog,"maps"),ids[0],ids[1],ids[2],ids[3]);
-        glUniform4f(glGetUniformLocation(prog,"factors"),params[4],params[5],params[6],params[7]);
+        glUniform4f(glGetUniformLocation(prog,"factors"),(float)params[4],(float)params[5],(float)params[6],(float)params[7]);
+        glUniform3f(glGetUniformLocation(prog,"emissiveFactor"),(float)params[9],(float)params[10],(float)params[11]);
+        glUniform1i(glGetUniformLocation(prog,"alphaBlended"),ids[5]!=0);
     }
     glUniform1i(active,1);
-    glUniform4f(glGetUniformLocation(prog,"baseFactor"),params[0],params[1],params[2],params[3]);
-    glUniform1f(glGetUniformLocation(prog,"cutoff"),params[8]);
+    glUniform4f(glGetUniformLocation(prog,"baseFactor"),(float)params[0],(float)params[1],(float)params[2],(float)params[3]);
+    glUniform1f(glGetUniformLocation(prog,"cutoff"),(float)params[8]);
     glUniform1i(glGetUniformLocation(prog,"colorMapped"),ids[0]!=0);
 }
 
@@ -153,13 +172,67 @@ int32_t kairo_environment(const uint8_t *data,size_t len,int32_t floor_id) {
     return glGetError()==GL_NO_ERROR;
 }
 
+static int resolve_shader_root(char *out, size_t cap) {
+    out[0] = '\0';
+    const char *env = getenv("KAIRO_ROOT");
+    if (env && *env) {
+        size_t len = strlen(env);
+        while (len > 1 && env[len - 1] == '/') len--;
+        if (len >= cap) {
+            fprintf(stderr, "KAIRO_ROOT path too long\n");
+            return 0;
+        }
+        memcpy(out, env, len);
+        out[len] = '\0';
+        return 1;
+    }
+    if (access("shaders/forward.vert", R_OK) == 0) return 1;
+    char exe[PATH_MAX];
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    if (n <= 0) return 1;
+    exe[n] = '\0';
+    char probe[PATH_MAX];
+    for (int depth = 0; depth < 6; depth++) {
+        char *slash = strrchr(exe, '/');
+        if (!slash) break;
+        if (slash == exe) exe[1] = '\0';
+        else *slash = '\0';
+        const char *sep = (exe[0] == '/' && exe[1] == '\0') ? "" : "/";
+        int w = snprintf(probe, sizeof probe, "%s%sshaders/forward.vert", exe, sep);
+        if (w > 0 && (size_t)w < sizeof probe && access(probe, R_OK) == 0) {
+            if (strlen(exe) >= cap) return 0;
+            strcpy(out, exe);
+            return 1;
+        }
+        w = snprintf(probe, sizeof probe, "%s%sshare/kairo/shaders/forward.vert", exe, sep);
+        if (w > 0 && (size_t)w < sizeof probe && access(probe, R_OK) == 0) {
+            int rw = snprintf(out, cap, "%s%sshare/kairo", exe, sep);
+            return rw > 0 && (size_t)rw < cap;
+        }
+        if (exe[0] == '/' && exe[1] == '\0') break;
+    }
+    return 1;
+}
+
 static int read_shader(const char *path, char *source, size_t capacity) {
-    FILE *file=fopen(path,"rb");
-    if (!file) { perror(path); return 0; }
+    char root[PATH_MAX], full[PATH_MAX];
+    if (!resolve_shader_root(root, sizeof root)) return 0;
+    const char *target = path;
+    if (root[0]) {
+        const char *sep = (root[0] == '/' && root[1] == '\0') ? "" : "/";
+        int w = snprintf(full, sizeof full, "%s%s%s", root, sep, path);
+        if (w <= 0 || (size_t)w >= sizeof full) {
+            fprintf(stderr, "Shader path too long: %s/%s\n", root, path);
+            return 0;
+        }
+        target = full;
+    }
+    FILE *file=fopen(target,"rb");
+    if (!file) { perror(target); return 0; }
     size_t n=fread(source,1,capacity,file);
     int ok=n<capacity && feof(file) && !ferror(file);
     fclose(file);
-    if (!ok) { fprintf(stderr,"Shader unreadable or too large: %s\n",path); return 0; }
+    if (!ok) { fprintf(stderr,"Shader unreadable or too large: %s\n",target); return 0; }
     source[n]='\0';
     return 1;
 }
@@ -570,6 +643,7 @@ void kairo_shadow_begin(const double *light_vp,size_t n) {
     glViewport(0,0,2048,2048);
     glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
     glDisable(GL_CULL_FACE);
     glEnable(GL_POLYGON_OFFSET_FILL);
     glPolygonOffset(1.5f,2.0f);
@@ -678,6 +752,7 @@ void kairo_post(int32_t enabled) {
     glBindVertexArray(vao);
     glUseProgram(program);
     glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
     glEnable(GL_CULL_FACE);
 }
 
@@ -686,6 +761,7 @@ void kairo_begin(int32_t depth,double r,double g,double b) {
     int w=(int)kairo_axis(0), h=(int)kairo_axis(1);
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_BLEND);
+    glDepthMask(GL_TRUE);
     glDisable(GL_POLYGON_OFFSET_FILL);
     glCullFace(GL_BACK);
     // depth == 1: render 3D into HDR FBO for screen-space effects + bloom + tone mapping + FXAA.

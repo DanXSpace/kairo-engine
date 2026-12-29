@@ -181,23 +181,57 @@ pub fn render_shadow_pass_with_body(w: World, parts: Vec<DrawPart>, body: World,
     return draw_shadow_pass(w, parts, layers, focus, 18.0, time, mut scratch)
 }
 
+priv struct BlendDraw {
+    priv part_idx: u64,
+    priv dist2: f64,
+    priv instance: Vec<f64>,
+}
+
+priv fn has_owner_part(parts: Vec<DrawPart>, owner: u32) -> bool {
+    for p in parts {
+        if p.owner == owner { return true }
+    }
+    return false
+}
+
+priv fn has_blend_part(parts: Vec<DrawPart>) -> bool {
+    for p in parts {
+        if p.blend { return true }
+    }
+    return false
+}
+
+priv fn submit_part(p: DrawPart, instances: Vec<f64>) -> bool needs { Native } {
+    let ids: Vec<i32> = [p.color_map, p.normal_map, p.mr_map, p.ao_map, if p.sided { 1 } else { 0 }, if p.blend { 1 } else { 0 }]
+    let params = [p.base.x, p.base.y, p.base.z, p.base.w, p.metal, p.rough, p.normal_scale, p.ao_strength, p.cutoff, p.emissive.x, p.emissive.y, p.emissive.z]
+    Native.surface(ids, params)
+    if Native.draw_instanced(p.first, p.count, instances) == 0 {
+        Native.surface([], [])
+        return false
+    }
+    return true
+}
+
 // A logical mesh remains a single entity for placement, picking and collision.
 // Only submission splits it at the imported material boundaries.
-priv fn submit_batch(b: MeshBatch, parts: Vec<DrawPart>) -> i32 needs { Native } {
+// Returns >= 0 draws submitted, or -1 on GPU error.
+priv fn submit_batch(b: MeshBatch, parts: Vec<DrawPart>, blend_pass: bool) -> i32 needs { Native } {
+    if !has_owner_part(parts, b.first) {
+        if blend_pass { return 0 }
+        let ok = Native.draw_instanced(b.first, b.count, b.instances)
+        return if ok == 0 { -1 } else { 1 }
+    }
     let draws: i32 = 0
     for p in parts {
-        if p.owner != b.first { continue }
-        let ids: Vec<i32> = [p.color_map,p.normal_map,p.mr_map,p.ao_map,if p.sided { 1 } else { 0 }]
-        let params = [p.base.x,p.base.y,p.base.z,p.base.w,p.metal,p.rough,p.normal_scale,p.ao_strength,p.cutoff]
-        Native.surface(ids,params)
-        if Native.draw_instanced(p.first,p.count,b.instances) == 0 {
-            Native.surface([],[])
-            return 0
+        if p.owner != b.first || p.blend != blend_pass { continue }
+        if !submit_part(p, b.instances) {
+            return -1
         }
         draws += 1
     }
-    if draws == 0 { return Native.draw_instanced(b.first,b.count,b.instances) }
-    Native.surface([],[])
+    if draws > 0 {
+        Native.surface([], [])
+    }
     return draws
 }
 
@@ -209,7 +243,7 @@ priv fn skin_visible(skin: Skin, view: Option<Frustum>) -> bool {
 
 // Each animated mesh has its own joint palette. Both passes use the same pose
 // and split the mesh at the same material and alpha-mask boundaries.
-priv fn draw_skins(w: World, parts: Vec<DrawPart>, view: Option<Frustum>, normals: bool, mut stats: FrameStats) -> bool needs { Native } {
+priv fn draw_skins(w: World, parts: Vec<DrawPart>, view: Option<Frustum>, normals: bool, blend_pass: bool, mut stats: FrameStats) -> bool needs { Native } {
     for skin in posed_skins(w) {
         if !skin_visible(skin,view) { continue }
         if skin.palette.len() != 208 { return false }
@@ -217,10 +251,12 @@ priv fn draw_skins(w: World, parts: Vec<DrawPart>, view: Option<Frustum>, normal
         let inst: Vec<f64> = []
         push_instance(mut inst,model_matrix(skin.pose),vec(1.0,1.0,1.0),if normals { 25 } else { 24 })
         let b = MeshBatch { first: skin.mesh.first, count: skin.mesh.count, instances: inst }
-        let draws = submit_batch(b,parts)
-        if draws == 0 { return false }
+        let draws = submit_batch(b, parts, blend_pass)
+        if draws < 0 { return false }
         stats.draws += draws
-        stats.triangles += skin.mesh.count.to_i32()/3
+        if !blend_pass {
+            stats.triangles += skin.mesh.count.to_i32()/3
+        }
     }
     return true
 }
@@ -246,12 +282,12 @@ pub fn draw_shadow_casters(w: World, parts: Vec<DrawPart>, time: f64) -> bool ne
         }
     }
     for b in batches {
-        if submit_batch(b, parts) == 0 {
+        if submit_batch(b, parts, false) < 0 {
             return false
         }
     }
     let ignored = FrameStats { draws: 0, triangles: 0 }
-    return draw_skins(w,parts,.None,false,mut ignored)
+    return draw_skins(w, parts, .None, false, false, mut ignored)
 }
 
 pub fn submit_environment(w: World, focus: Vec3, time: f64, mut scratch: Vec<f64>) needs { Native } {
@@ -280,13 +316,28 @@ pub fn draw_camera_pass(
     submit_environment(w, focus, time, mut scratch)
     stats = FrameStats { draws: 0, triangles: 0 }
     let frustum = frustum_from_vp(vp)
-    if !draw_in_frustum(w, parts, frustum, time, normals, selection, mut stats) {
+    let blended: Vec<BlendDraw> = []
+    let collect_blend = has_blend_part(parts)
+    if !draw_in_frustum(w, parts, frustum, eye_pos, time, normals, selection, collect_blend, mut blended, mut stats) {
         return false
     }
     let none = Entity { index: 0, generation: 0 }
     for layer in layers {
-        if layer.enabled && !draw_in_frustum(layer.actors, parts, frustum, time, normals, none, mut stats) {
+        if layer.enabled && !draw_in_frustum(layer.actors, parts, frustum, eye_pos, time, normals, none, collect_blend, mut blended, mut stats) {
             return false
+        }
+    }
+    if collect_blend {
+        if !draw_blended(parts, mut blended, mut stats) {
+            return false
+        }
+        if !draw_skins(w, parts, .Some(frustum.clone()), normals, true, mut stats) {
+            return false
+        }
+        for layer in layers {
+            if layer.enabled && !draw_skins(layer.actors, parts, .Some(frustum.clone()), normals, true, mut stats) {
+                return false
+            }
         }
     }
     return true
@@ -320,10 +371,56 @@ pub fn render_with_body(w: World, parts: Vec<DrawPart>, body: World, vp: Mat4, f
 // Retain the single-world entry point for callers managing their own pass.
 pub fn draw_objects_culled(w: World, parts: Vec<DrawPart>, vp: Mat4, time: f64, mut scratch: Vec<f64>, normals: bool, selection: Entity, mut stats: FrameStats) -> bool needs { Native } {
     let _ = scratch.len()
-    return draw_in_frustum(w, parts, frustum_from_vp(vp), time, normals, selection, mut stats)
+    let frustum = frustum_from_vp(vp)
+    let blended: Vec<BlendDraw> = []
+    let collect_blend = has_blend_part(parts)
+    if !draw_in_frustum(w, parts, frustum, vec(0.0, 0.0, 0.0), time, normals, selection, collect_blend, mut blended, mut stats) {
+        return false
+    }
+    if collect_blend {
+        if !draw_blended(parts, mut blended, mut stats) {
+            return false
+        }
+        if !draw_skins(w, parts, .Some(frustum.clone()), normals, true, mut stats) {
+            return false
+        }
+    }
+    return true
 }
 
-priv fn draw_in_frustum(w: World, parts: Vec<DrawPart>, frustum: Frustum, time: f64, normals: bool, selection: Entity, mut stats: FrameStats) -> bool needs { Native } {
+priv fn draw_blended(parts: Vec<DrawPart>, mut blended: Vec<BlendDraw>, mut stats: FrameStats) -> bool needs { Native } {
+    if blended.is_empty() {
+        return true
+    }
+    // Sort back-to-front by squared distance from camera eye.
+    for i in 1..blended.len() {
+        let j = i
+        while j > 0 && blended[j].dist2 > blended[j - 1].dist2 {
+            let tmp = BlendDraw {
+                part_idx: blended[j - 1].part_idx,
+                dist2: blended[j - 1].dist2,
+                instance: blended[j - 1].instance.clone(),
+            }
+            blended[j - 1] = BlendDraw {
+                part_idx: blended[j].part_idx,
+                dist2: blended[j].dist2,
+                instance: blended[j].instance.clone(),
+            }
+            blended[j] = tmp
+            j -= 1
+        }
+    }
+    for d in blended {
+        if !submit_part(parts[d.part_idx], d.instance) {
+            return false
+        }
+        stats.draws += 1
+    }
+    Native.surface([], [])
+    return true
+}
+
+priv fn draw_in_frustum(w: World, parts: Vec<DrawPart>, frustum: Frustum, eye_pos: Vec3, time: f64, normals: bool, selection: Entity, collect_blend: bool, mut blended: Vec<BlendDraw>, mut stats: FrameStats) -> bool needs { Native } {
     let batches: Vec<MeshBatch> = []
     for i in 0..w.slots.len() {
         if !visible(w, i) {
@@ -357,14 +454,27 @@ priv fn draw_in_frustum(w: World, parts: Vec<DrawPart>, frustum: Frustum, time: 
             push_instance(mut inst, m, rgb, mode)
             batches.push(MeshBatch { first: obj.mesh.first, count: obj.mesh.count, instances: inst })
         }
+        if collect_blend {
+            let dx = pose.position.x - eye_pos.x
+            let dy = pose.position.y - eye_pos.y
+            let dz = pose.position.z - eye_pos.z
+            let d2 = dx * dx + dy * dy + dz * dz
+            for p_idx in 0..parts.len() {
+                if parts[p_idx].owner == obj.mesh.first && parts[p_idx].blend {
+                    let inst: Vec<f64> = []
+                    push_instance(mut inst, m, rgb, mode)
+                    blended.push(BlendDraw { part_idx: p_idx, dist2: d2, instance: inst })
+                }
+            }
+        }
         stats.triangles += obj.mesh.count.to_i32() / 3
     }
     for b in batches {
-        let count = submit_batch(b,parts)
-        if count == 0 {
+        let count = submit_batch(b, parts, false)
+        if count < 0 {
             return false
         }
         stats.draws += count
     }
-    return draw_skins(w,parts,.Some(frustum.clone()),normals,mut stats)
+    return draw_skins(w, parts, .Some(frustum.clone()), normals, false, mut stats)
 }

@@ -4,8 +4,8 @@ namespace kairo
 // Image IDs are one-based. Zero requests the shader's neutral value.
 pub struct DrawPart {
     pub has_uv: bool, pub owner: u32, pub first: u32, pub count: u32,
-    pub base: Vec4, pub metal: f64, pub rough: f64, pub cutoff: f64,
-    pub sided: bool, pub color_map: i32, pub normal_map: i32, pub mr_map: i32, pub ao_map: i32,
+    pub base: Vec4, pub emissive: Vec3, pub metal: f64, pub rough: f64, pub cutoff: f64,
+    pub blend: bool, pub sided: bool, pub color_map: i32, pub normal_map: i32, pub mr_map: i32, pub ao_map: i32,
     pub normal_scale: f64, pub ao_strength: f64,
 }
 
@@ -94,6 +94,7 @@ priv struct GltfPbrMr {
 priv struct GltfMaterialDef {
     priv normalTexture: MapRef = MapRef {},
     priv occlusionTexture: MapRef = MapRef {},
+    priv emissiveTexture: MapRef = MapRef {},
     priv alphaMode: str = "OPAQUE",
     priv alphaCutoff: f64 = 0.5,
     priv doubleSided: bool = false,
@@ -426,7 +427,16 @@ priv fn material_part(doc: GltfDoc, prim: GltfPrimitive, first: u32, count: u32,
         if prim.material < 0 || prim.material.to_u64() >= doc.materials.len() { return .None }
         mat = doc.materials[prim.material.to_u64()].clone()
     }
-    if !all_zero(mat.emissiveFactor) { return .None }
+    // GLES3 already allocates all 16 guaranteed fragment texture units; refuse emissive maps.
+    if mat.emissiveTexture.index != -1 { return .None }
+    let emissive = vec(0.0, 0.0, 0.0)
+    if !mat.emissiveFactor.is_empty() {
+        if mat.emissiveFactor.len() != 3 { return .None }
+        for value in mat.emissiveFactor {
+            if !finite(value) || value < 0.0 || value > 1.0 { return .None }
+        }
+        emissive = vec(mat.emissiveFactor[0], mat.emissiveFactor[1], mat.emissiveFactor[2])
+    }
     let pbr = mat.pbrMetallicRoughness
     let c = pbr.baseColorFactor
     let base = v4(1.0,1.0,1.0,1.0)
@@ -444,9 +454,19 @@ priv fn material_part(doc: GltfDoc, prim: GltfPrimitive, first: u32, count: u32,
     let ao_map = map_id(doc, mat.occlusionTexture, offset)
     if color_map < 0 || normal_map < 0 || mr_map < 0 || ao_map < 0 { return .None }
     if color_map + normal_map + mr_map + ao_map > 0 && prim.attributes.TEXCOORD_0 < 0 { return .None }
-    let cutoff = match mat.alphaMode { "MASK" => mat.alphaCutoff, "OPAQUE" => -1.0, _ => return .None }
-    return .Some(DrawPart { has_uv: prim.attributes.TEXCOORD_0 >= 0, owner: 0, first, count, base, color_map, normal_map, mr_map, ao_map, cutoff,
-        sided: mat.doubleSided, metal: pbr.metallicFactor, rough: pbr.roughnessFactor,
+    let cutoff = -1.0
+    let blend = false
+    match mat.alphaMode {
+        "OPAQUE" => (),
+        "MASK" => {
+            if !finite(mat.alphaCutoff) || mat.alphaCutoff < 0.0 { return .None }
+            cutoff = mat.alphaCutoff
+        },
+        "BLEND" => { blend = true },
+        _ => return .None,
+    }
+    return .Some(DrawPart { has_uv: prim.attributes.TEXCOORD_0 >= 0, owner: 0, first, count, base, emissive, color_map, normal_map, mr_map, ao_map, cutoff,
+        blend, sided: mat.doubleSided, metal: pbr.metallicFactor, rough: pbr.roughnessFactor,
         normal_scale: mat.normalTexture.scale, ao_strength: mat.occlusionTexture.strength })
 }
 
@@ -479,8 +499,9 @@ priv fn append_primitive(mut stage: Geometry, doc: GltfDoc, bin: Vec<u8>, prim: 
         if id >= 0 && id.to_u64() < doc.accessors.len() && doc.accessors[id.to_u64()].sparse is .Some(_) { return false }
     }
     let .Some(pos) = read_vec3_accessor(doc, bin, attr.POSITION) else { return false }
-    let cutout = prim.material >= 0 && prim.material.to_u64() < doc.materials.len() && doc.materials[prim.material.to_u64()].alphaMode == "MASK"
-    if attr.COLOR_0 != -1 && !all_white(doc,bin,attr.COLOR_0,pos.len(),cutout) { return false }
+    let uses_alpha = prim.material >= 0 && prim.material.to_u64() < doc.materials.len() &&
+        (doc.materials[prim.material.to_u64()].alphaMode == "MASK" || doc.materials[prim.material.to_u64()].alphaMode == "BLEND")
+    if attr.COLOR_0 != -1 && !all_white(doc,bin,attr.COLOR_0,pos.len(),uses_alpha) { return false }
     let normals: Vec<Vec3> = []
     if attr.NORMAL != -1 {
         let .Some(n) = read_vec3_accessor(doc,bin,attr.NORMAL) else { return false }
