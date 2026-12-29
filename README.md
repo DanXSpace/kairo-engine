@@ -23,7 +23,7 @@ git clone https://github.com/DanXSpace/kairo-engine.git
 cd kairo-engine
 ```
 
-Follow the [pinned Blood installation instructions](BLOOD_NOTES.md#installation). If you already have Blood 0.0.25 on PATH, skip the download. Run the following commands from the repository root so the engine can locate its shaders.
+Follow the [pinned Blood installation instructions](BLOOD_NOTES.md#installation). If you already have Blood 0.0.25 on PATH, skip the download. Build from the repository root; the compiled binaries resolve `shaders/` and `assets/` automatically relative to the executable (or from `KAIRO_ROOT` when set).
 
 ```sh
 . tools/env.sh
@@ -37,7 +37,7 @@ The last command opens an X11 window. Right-drag to rotate, scroll to zoom and c
 
 ### Inspect the apartment
 
-Run from the repository root. The shipped GLBs, 2K parquet maps, window panorama and prefiltered lighting data load from `assets/` without a network connection. This camera starts inside the room.
+The shipped GLBs, 2K parquet maps, window panorama and prefiltered lighting data load from `assets/` without a network connection (from any working directory, or from `KAIRO_ROOT`). This camera starts inside the room.
 
 ```sh
 KAIRO_DEMO=3 KAIRO_ROOM_VIEW=1 KAIRO_WIDTH=1600 KAIRO_HEIGHT=1000 build/release/kairo
@@ -139,7 +139,7 @@ Official runs include the hello probe, check, native tests, build and lint. Smok
 
 ## Configuration
 
-Numeric flags use 1 for enabled. KAIRO_WIDTH and KAIRO_HEIGHT default to 960 and 540. KAIRO_FRAMES bounds a run. KAIRO_OFFSCREEN creates an EGL pbuffer. KAIRO_FIXED feeds 1/60 second per frame. KAIRO_CAPTURE overwrites its target with a binary PPM of the final frame before swap. Offscreen, capture and headless runs default to one frame. KAIRO_PICK selects the screen center on frame one. KAIRO_NORMALS starts in normal view. KAIRO_LAYOUT specifies a JSON furniture layout path loaded at startup (if present) and used by K/L in demo 3.
+Numeric flags use 1 for enabled. KAIRO_WIDTH and KAIRO_HEIGHT default to 960 and 540. KAIRO_FRAMES bounds a run. KAIRO_OFFSCREEN creates an EGL pbuffer. KAIRO_FIXED feeds 1/60 second per frame. KAIRO_CAPTURE overwrites its target with a binary PPM of the final frame before swap. Offscreen, capture and headless runs default to one frame. KAIRO_PICK selects the screen center on frame one. KAIRO_NORMALS starts in normal view. KAIRO_ROOT overrides the data root directory for `shaders/` and `assets/` (disabling working-directory and executable-ancestor fallback). KAIRO_LAYOUT specifies a JSON furniture layout path loaded at startup (if present) and used by K/L in demo 3.
 
 See [architecture](ARCHITECTURE.md), [graphics decision](GRAPHICS_BACKEND.md), [measurements](PERFORMANCE.md), [open issues](KNOWN_ISSUES.md), [roadmap](ROADMAP.md), [development history](DEVELOPMENT_LOG.md), [agent guidance](AGENTS.md) and [Empire](EMPIRE_DESIGN.md).
 

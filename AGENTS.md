@@ -1,6 +1,6 @@
 # Working on Kairo
 
-Read README.md, BLOOD_NOTES.md and KNOWN_ISSUES.md before editing. The next milestone is Milestone 8 (persistent Empire neighborhood with visitable lots and streamed visual residents). See CONTRIBUTING.md for the public collaboration workflow.
+Read README.md, BLOOD_NOTES.md, ROADMAP.md and KNOWN_ISSUES.md before editing. Milestones 0 through 9.2 are complete; see ROADMAP.md for the next planned work (Empire district expansion, visual realism follow-ups, and SDL3 material parity / Apple Silicon verification). See CONTRIBUTING.md for the public collaboration workflow.
 
 1. Check git status and preserve unrelated work. Use focused local commits. Keep temporary builds and raw PPMs in build/.
 2. Treat package.blood as the version authority. Read the matching upstream [Blood skill](https://github.com/anomalyco/blood/blob/v0.0.25/skills/blood/SKILL.md) and relevant language guide. Verify syntax and ABI with the compiler. Capture an isolated reproduction for any upstream failure.
